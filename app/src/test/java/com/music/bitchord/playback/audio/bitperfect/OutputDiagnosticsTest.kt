@@ -67,6 +67,30 @@ class OutputDiagnosticsTest {
     }
 
     @Test
+    fun healthReportsFaultDetailAndAdaptiveRingSlots() {
+        val soft = UsbHealth.of(intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 101, 12, 12, 2))
+        assertTrue(soft.needsLine)
+        assertEquals(
+            "USB self-heal: recoveries=0, reason=none, took=0ms, clockReady=no, " +
+                "rateCheck=none, layoutShift=0, reprogrammed=0, detail=pkt_ERROR, slots=12/12, glitches=2",
+            soft.line(),
+        )
+        val submit = UsbHealth.of(intArrayOf(1, 2, 23, 1, 0, 0, 0, 0, 0, 0, 0, 0, -1, 8, 8, 0))
+        assertTrue(submit.needsLine)
+        assertEquals(
+            "USB self-heal: recoveries=1, reason=submit_failed, took=23ms, clockReady=yes, " +
+                "rateCheck=none, layoutShift=0, reprogrammed=0, detail=submit_IO, slots=8/8",
+            submit.line(),
+        )
+        assertEquals("urb_TIMED_OUT", UsbHealth.faultDetailName(2))
+        assertEquals("short_out", UsbHealth.faultDetailName(200))
+        assertEquals("submit_NO_MEM", UsbHealth.faultDetailName(-11))
+        // Clean steady stream with active/ceiling slots reported does not trigger a diagnostic line.
+        val cleanWithSlots = UsbHealth.of(intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 0))
+        assertFalse(cleanWithSlots.needsLine)
+    }
+
+    @Test
     fun speedRatioShowsADacPlayingAtAnotherSpeed() {
         assertEquals(1.0, UsbHealth.speedRatio(192_000, 4_000_000_000L, 48_000), 1e-9)
         assertEquals(0.5, UsbHealth.speedRatio(96_000, 4_000_000_000L, 48_000), 1e-9)

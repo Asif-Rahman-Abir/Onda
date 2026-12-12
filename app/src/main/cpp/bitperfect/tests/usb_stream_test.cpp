@@ -174,15 +174,16 @@ static void primeTargetCoversInFlightWindow() {
     const size_t frames[] = {4, 6, 8};
     for (uint32_t rate : rates) {
         for (size_t frame : frames) {
-            const size_t rawCap = std::max<size_t>((static_cast<size_t>(rate) * frame * 3) / 5, 512 * 1024);
+            const size_t oneSecond = static_cast<size_t>(rate) * frame;
+            const size_t rawCap = std::clamp<size_t>(oneSecond, 768 * 1024, 2 * 1024 * 1024);
             const size_t capacity = (rawCap / frame) * frame;
             EXPECT(capacity % frame == 0);
             const size_t primeTarget = std::min(
                 capacity / 2,
-                std::max<size_t>(static_cast<size_t>(rate) * frame / 10, 8192)
+                std::max<size_t>(static_cast<size_t>(rate) * frame / 4, 16384)
             ) / frame * frame;
-            const size_t inFlight16Slots = (static_cast<size_t>(rate) * 64 / 1000) * frame;
-            EXPECT(primeTarget >= inFlight16Slots);
+            const size_t inFlightMaxSlots = (static_cast<size_t>(rate) * (kTargetTransferSlots * 4) / 1000) * frame;
+            EXPECT(primeTarget >= inFlightMaxSlots);
         }
     }
 }
@@ -286,7 +287,7 @@ static void unverifiedRescaledFeedbackFallsBackToNominalWithoutHidingWrongFamily
 static void completionWindowHandlesOver512ScatteredGaps() {
     MusicCompletions completions;
     completions.restart(1, 0);
-    // Complete 700 non-adjacent ranges (> old 512 cap, well within 48 x 32 = 1536) leaving odd slots missing.
+    // Complete 700 non-adjacent ranges (> old 512 cap, well within 32 x 32 = 1024) leaving odd slots missing.
     for (uint64_t i = 1; i <= 700; ++i) {
         EXPECT(completions.complete({1, i * 20, 10}, 10));
     }
@@ -297,6 +298,64 @@ static void completionWindowHandlesOver512ScatteredGaps() {
     }
     EXPECT(completions.complete({1, 0, 10}, 10));
     EXPECT(completions.frames() == 701 * 20);
+}
+
+static void ringControllerStartsConservativePromotesAndLocksCeilingOnFault() {
+    // 1. Fresh host starts at 16 slots and promotes 16 -> 24 -> 32 on clean playback.
+    TransferRingController fresh(kTargetTransferSlots);
+    EXPECT(fresh.active() == 16);
+    EXPECT(fresh.ceiling() == 32);
+    EXPECT(!fresh.probing());
+    EXPECT(fresh.maybePromote());
+    EXPECT(fresh.active() == 24 && fresh.probing());
+    fresh.confirmProbe();
+    EXPECT(!fresh.probing());
+    EXPECT(fresh.maybePromote());
+    EXPECT(fresh.active() == 32 && fresh.probing());
+    fresh.confirmProbe();
+    EXPECT(!fresh.maybePromote());
+    EXPECT(fresh.active() == 32);
+
+    // 2. Promotion probe rollback restores previous tier and locks ceiling ONLY for current-epoch URBs.
+    TransferRingController probeFail(kTargetTransferSlots);
+    const uint64_t prePromoteEpoch = probeFail.epoch();
+    EXPECT(probeFail.maybePromote());
+    EXPECT(probeFail.active() == 24 && probeFail.probing());
+    EXPECT(probeFail.epoch() > prePromoteEpoch);
+    EXPECT(probeFail.onFault(probeFail.epoch())); // true = rolled back promotion probe
+    EXPECT(probeFail.active() == 16 && probeFail.ceiling() == 16 && !probeFail.probing());
+    EXPECT(!probeFail.maybePromote());
+
+    // 2b. Fault from a stale pre-promotion URB during probing steps down below the old tier (not a probe blame).
+    TransferRingController staleFault(kTargetTransferSlots);
+    const uint64_t oldEpoch = staleFault.epoch();
+    EXPECT(staleFault.maybePromote());
+    EXPECT(staleFault.active() == 24 && staleFault.probing());
+    EXPECT(!staleFault.onFault(oldEpoch)); // false = old 16-slot tier itself faulted -> 12
+    EXPECT(staleFault.active() == 12 && staleFault.ceiling() == 12 && !staleFault.probing());
+
+    // 3. Constrained host steps down 16 -> 12 -> 8 -> 6 and stays locked at each step.
+    TransferRingController tight(kTargetTransferSlots);
+    EXPECT(!tight.onFault());
+    EXPECT(tight.active() == 12 && tight.ceiling() == 12);
+    EXPECT(!tight.onFault());
+    EXPECT(tight.active() == 8 && tight.ceiling() == 8);
+    EXPECT(!tight.onFault());
+    EXPECT(tight.active() == 6 && tight.ceiling() == 6);
+    EXPECT(!tight.onFault());
+    EXPECT(tight.active() == 6 && tight.ceiling() == 6);
+    EXPECT(!tight.maybePromote());
+
+    // 4. Seeded host-learned ceiling opens directly at the proven depth and never promotes past it.
+    TransferRingController seeded(kTargetTransferSlots, 8);
+    EXPECT(seeded.active() == 8 && seeded.ceiling() == 8);
+    EXPECT(!seeded.maybePromote());
+
+    // 5. Submit ring cap locks both active and ceiling.
+    TransferRingController capped(kTargetTransferSlots);
+    capped.onSubmitCap(10);
+    EXPECT(capped.active() == 10 && capped.ceiling() == 10 && !capped.probing());
+    EXPECT(!capped.maybePromote());
 }
 
 static void applyPcmGainIsBitExactAtUnityAndScalesAllWidthsCleanly() {
@@ -363,6 +422,7 @@ int main() {
     uac2RangeHonorsStepResolution();
     unverifiedRescaledFeedbackFallsBackToNominalWithoutHidingWrongFamily();
     completionWindowHandlesOver512ScatteredGaps();
+    ringControllerStartsConservativePromotesAndLocksCeilingOnFault();
     applyPcmGainIsBitExactAtUnityAndScalesAllWidthsCleanly();
     dopMarkersAlternateAcrossTransfersAndUnderruns();
     dop32PaddingAndChannelMarkersMatch();

@@ -46,7 +46,7 @@ internal object UsbDirectNative {
     }
 
     /** [candidates] holds [CANDIDATE_INTS] values per candidate, in preference order. */
-    external fun open(fd: Int, candidates: IntArray): Long
+    external fun open(fd: Int, candidates: IntArray, maxSlots: Int = 0): Long
     /** Moves a stopped stream to another format with the DAC still claimed. */
     external fun retune(handle: Long, candidates: IntArray)
     external fun chosen(handle: Long): Int
@@ -72,7 +72,8 @@ internal object UsbDirectNative {
     external fun close(handle: Long): Long
 
     const val CANDIDATE_INTS = 22
-    const val STATS_INTS = 12
+    const val STATS_INTS = 16
+    const val TARGET_SLOTS = 32
 
     fun encode(plans: List<UsbDescriptors.Plan>): IntArray = plans.flatMap { plan ->
         val a = plan.alternate
@@ -312,16 +313,28 @@ internal class UsbDirectTransport private constructor(
         }
     }
 
+    private val healthLock = Any()
+    private val ceilingEpoch = ringResetEpoch.get()
     /** Writes a line only when a counter moved: a clean stream never gets here with anything to say. */
-    private fun recordHealth(active: Long) {
+    private fun recordHealth(active: Long) = synchronized(healthLock) {
         val now = runCatching { UsbDirectNative.stats(active) }.getOrNull() ?: return
         val before = seenHealth
         if (before != null && before.contentEquals(now)) return
         seenHealth = now
         speedWindow.reset()
         val health = UsbHealth.of(now)
-        val healed = now.copyOfRange(0, UsbHealth.HEAL_INTS)
-        if (health.needsLine && (before == null || !healed.contentEquals(before.copyOfRange(0, UsbHealth.HEAL_INTS)))) {
+        if (health.ringCeiling in 1 until UsbDirectNative.TARGET_SLOTS) {
+            recordLearnedRingCeiling(usbDeviceId, health.ringCeiling, ceilingEpoch)
+        }
+        val healedChanged = before == null ||
+            !now.copyOfRange(0, UsbHealth.HEAL_INTS).contentEquals(before.copyOfRange(0, UsbHealth.HEAL_INTS)) ||
+            UsbHealth.of(before).let {
+                it.lastFaultDetail != health.lastFaultDetail ||
+                    it.activeSlots != health.activeSlots ||
+                    it.ringCeiling != health.ringCeiling ||
+                    it.softGlitches != health.softGlitches
+            }
+        if (health.needsLine && healedChanged) {
             com.music.bitchord.data.AppDiagnostics.recordUsb(health.line())
         }
         if (!reportedUnderruns && health.underruns >= UsbHealth.UNDERRUN_REPORT) {
@@ -495,6 +508,7 @@ internal class UsbDirectTransport private constructor(
     override fun close() {
         val closing = handle
         if (closing == 0L) return
+        recordHealth(closing)
         SilentKeepAlive.pause()
         UsbHintSession.stop(closing)
         handle = 0
@@ -619,10 +633,36 @@ internal class UsbDirectTransport private constructor(
             }
         }
 
+        /**
+         * Per-attachment xHCI safe ring-slot ceiling learned from transfer/submit faults
+         * (keyed by Android UsbDevice.deviceId; cleared on physical unplug or DAC reset).
+         * [ringResetEpoch] prevents a closing transport from writing back a pre-reset cap.
+         */
+        private val learnedRingCeilings = ConcurrentHashMap<Int, Int>()
+        private val ringResetEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+
+        internal fun learnedRingCeiling(deviceId: Int): Int = learnedRingCeilings[deviceId] ?: 0
+
+        internal fun recordLearnedRingCeiling(deviceId: Int, ceiling: Int, epoch: Int = ringResetEpoch.get()) {
+            if (ceiling <= 0 || ceiling >= UsbDirectNative.TARGET_SLOTS) return
+            if (epoch != ringResetEpoch.get()) return
+            learnedRingCeilings.compute(deviceId) { _, current ->
+                if (epoch != ringResetEpoch.get()) current
+                else if (current != null && current in 1..ceiling) current
+                else ceiling
+            }
+        }
+
+        internal fun resetLearnedRingCeiling() {
+            ringResetEpoch.incrementAndGet()
+            learnedRingCeilings.clear()
+        }
+
         internal fun clearDeviceSession(deviceId: Int) {
             hardwareVolumeRejected.remove(deviceId)
             hardwareVolumeFailures.remove(deviceId)
             openRetrySince.remove(deviceId)
+            learnedRingCeilings.remove(deviceId)
         }
 
         private fun isPermanentVolumeRejection(error: Exception): Boolean {
@@ -767,7 +807,11 @@ internal class UsbDirectTransport private constructor(
                 // A native open that fails may already have detached Android's driver.
                 claimed = true
                 handle = try {
-                    UsbDirectNative.open(connection.fileDescriptor, UsbDirectNative.encode(plans))
+                    UsbDirectNative.open(
+                        connection.fileDescriptor,
+                        UsbDirectNative.encode(plans),
+                        learnedRingCeiling(device.deviceId),
+                    )
                 } catch (error: IllegalStateException) {
                     // The native message is `<reason>` or `<reason> | <attempts>`; the reason decides.
                     when (OutputDiagnostics.splitNative(error.message).first) {
@@ -1168,13 +1212,30 @@ internal data class UsbHealth(
     val feedbackRatioMilli: Int = 0,
     /** Transfers held silent while the clock looked suspect. */
     val clockHolds: Int = 0,
+    /** Last native USB fault detail (URB status, 100+packet status, 200 short OUT, <0 libusb submit error). */
+    val lastFaultDetail: Int = 0,
+    /** Active xHCI transfer ring slot budget. */
+    val activeSlots: Int = 0,
+    /** Locked xHCI transfer ring slot ceiling. */
+    val ringCeiling: Int = 0,
+    /** Isochronous packets absorbed on soft single-packet glitches without alt-0 teardown. */
+    val softGlitches: Int = 0,
 ) {
-    /** A recovery ran, or the clock or feedback needed more than the plain path. */
-    val needsLine: Boolean get() = recoveries > 0 || rateCheck >= 2 || layoutShift > 0 || reprogrammed > 0
+    /** A recovery ran, a soft iso fault stepped down the ring, or the clock/feedback needed more than the plain path. */
+    val needsLine: Boolean
+        get() = recoveries > 0 || lastFaultDetail != 0 || softGlitches > 0 || rateCheck >= 2 || layoutShift > 0 || reprogrammed > 0
 
-    fun line(): String = "USB self-heal: recoveries=$recoveries, reason=${reasonName(lastReason)}, " +
-        "took=${lastRecoveryMs}ms, clockReady=${when (lastReady) { 1 -> "yes"; else -> "no" }}, " +
-        "rateCheck=${rateCheckName(rateCheck)}, layoutShift=$layoutShift, reprogrammed=$reprogrammed"
+    fun line(): String {
+        val base = "USB self-heal: recoveries=$recoveries, reason=${reasonName(lastReason)}, " +
+            "took=${lastRecoveryMs}ms, clockReady=${when (lastReady) { 1 -> "yes"; else -> "no" }}, " +
+            "rateCheck=${rateCheckName(rateCheck)}, layoutShift=$layoutShift, reprogrammed=$reprogrammed"
+        val extras = buildString {
+            if (lastFaultDetail != 0) append(", detail=${faultDetailName(lastFaultDetail)}")
+            if (activeSlots > 0 || ringCeiling > 0) append(", slots=$activeSlots/$ringCeiling")
+            if (softGlitches > 0) append(", glitches=$softGlitches")
+        }
+        return base + extras
+    }
 
     companion object {
         const val UNDERRUN_REPORT = 3
@@ -1204,7 +1265,45 @@ internal data class UsbHealth(
 
         fun of(values: IntArray): UsbHealth {
             fun at(i: Int) = values.getOrElse(i) { 0 }
-            return UsbHealth(at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8), at(9), at(10), at(11))
+            return UsbHealth(
+                at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8), at(9), at(10), at(11),
+                at(12), at(13), at(14), at(15),
+            )
+        }
+
+        fun faultDetailName(code: Int): String = when {
+            code == 200 -> "short_out"
+            code in 101..109 -> "pkt_${transferStatusName(code - 100)}"
+            code in 1..9 -> "urb_${transferStatusName(code)}"
+            code < 0 -> "submit_${libusbErrorName(code)}"
+            else -> "none"
+        }
+
+        private fun transferStatusName(status: Int): String = when (status) {
+            1 -> "ERROR"
+            2 -> "TIMED_OUT"
+            3 -> "CANCELLED"
+            4 -> "STALL"
+            5 -> "NO_DEVICE"
+            6 -> "OVERFLOW"
+            else -> status.toString()
+        }
+
+        private fun libusbErrorName(error: Int): String = when (error) {
+            -1 -> "IO"
+            -2 -> "INVALID_PARAM"
+            -3 -> "ACCESS"
+            -4 -> "NO_DEVICE"
+            -5 -> "NOT_FOUND"
+            -6 -> "BUSY"
+            -7 -> "TIMEOUT"
+            -8 -> "OVERFLOW"
+            -9 -> "PIPE"
+            -10 -> "INTERRUPTED"
+            -11 -> "NO_MEM"
+            -12 -> "NOT_SUPPORTED"
+            -99 -> "OTHER"
+            else -> error.toString()
         }
 
         fun reasonName(code: Int) = when (code) {

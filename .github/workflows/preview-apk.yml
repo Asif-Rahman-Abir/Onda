@@ -147,13 +147,9 @@ jobs:
             echo "::error::Preview APK version does not match Gradle ($expected_version)"
             exit 1
           fi
-          branch_slug=$(printf '%s' "${GITHUB_REF_NAME}" |
-            sed -E 's#^(feat|feature|fix)/##; s/[^A-Za-z0-9._-]+/-/g; s/^-+//; s/-+$//' |
-            cut -c1-40)
-          [ -n "$branch_slug" ] || branch_slug="preview"
           build_date=$(date -u +%Y%m%d)
           mkdir -p preview-assets
-          apk_out="preview-assets/ReChord-Preview-v${expected_version}-b${GITHUB_RUN_NUMBER}-${branch_slug}-${build_date}-arm64.apk"
+          apk_out="preview-assets/ReChord-Preview-v${expected_version}-b${GITHUB_RUN_NUMBER}-${build_date}-arm64.apk"
           cp "${apks[0]}" "$apk_out"
           echo "apk_path=$apk_out" >> "$GITHUB_OUTPUT"
           echo "Preview signer, package and version verified: $(basename "$apk_out")"
