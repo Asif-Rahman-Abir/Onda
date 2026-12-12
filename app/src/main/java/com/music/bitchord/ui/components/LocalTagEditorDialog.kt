@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.R
 import com.music.bitchord.data.LocalFileOps
 import com.music.bitchord.data.LocalTagWriter
@@ -86,6 +88,8 @@ internal fun LocalTagEditorDialog(
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val useGlass = LocalLiquidGlassEnabled.current && isGlassSupported() && !reduceDynamicBlur
     val directWrite = remember(song) { LocalTagWriter.supportsDirectFileWrite(song) }
 
     var title by remember(song) { mutableStateOf(song.title) }
@@ -213,14 +217,21 @@ internal fun LocalTagEditorDialog(
             val dialogWidth = if (isLandscape) (maxWidth * 0.90f).coerceAtMost(640.dp) else maxWidth.coerceAtMost(480.dp)
             val dialogMaxHeight = (maxHeight * 0.92f).coerceAtMost(if (isLandscape) 480.dp else 700.dp)
 
+            val dialogShape = RoundedCornerShape(24.dp)
+
             Surface(
                 modifier = Modifier
                     .width(dialogWidth)
-                    .heightIn(max = dialogMaxHeight),
-                shape = RoundedCornerShape(24.dp),
-                color = scheme.surface,
+                    .heightIn(max = dialogMaxHeight)
+                    .then(if (useGlass) Modifier.liquidGlassRim(dialogShape) else Modifier),
+                shape = dialogShape,
+                color = if (useGlass) scheme.surface.copy(alpha = 0.86f) else scheme.surface,
                 contentColor = scheme.onSurface,
-                border = BorderStroke(1.dp, scheme.outline),
+                border = if (useGlass) {
+                    BorderStroke(GLASS_EDGE_WIDTH, GLASS_EDGE_COLOR)
+                } else {
+                    BorderStroke(1.dp, scheme.outline)
+                },
                 tonalElevation = 0.dp,
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -317,12 +328,30 @@ internal fun LocalTagEditorDialog(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                androidx.compose.material3.FilledTonalButton(
-                                    onClick = onChangeArtwork,
-                                    enabled = !saving,
+                                val artworkPillShape = CircleShape
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 38.dp)
+                                        .clip(artworkPillShape)
+                                        .background(
+                                            if (useGlass) glassIndicatorColor() else scheme.onSurface.copy(alpha = 0.08f)
+                                        )
+                                        .then(
+                                            if (useGlass) {
+                                                Modifier.liquidGlassRim(artworkPillShape)
+                                            } else {
+                                                Modifier.border(1.dp, scheme.outline.copy(alpha = 0.55f), artworkPillShape)
+                                            }
+                                        )
+                                        .clickable(enabled = !saving, onClick = onChangeArtwork)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         text = stringResource(R.string.change_artwork),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (!saving) scheme.onSurface else scheme.onSurface.copy(alpha = 0.4f),
                                         maxLines = 1,
                                         softWrap = false,
                                     )

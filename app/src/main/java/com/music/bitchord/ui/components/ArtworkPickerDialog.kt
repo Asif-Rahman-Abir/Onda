@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,9 +48,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,6 +57,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,7 +89,7 @@ import com.music.bitchord.data.LocalFileOps
 import com.music.bitchord.data.LocalTagWriter
 import com.music.bitchord.data.NormalizedJpeg
 import com.music.bitchord.data.model.Song
-import com.music.bitchord.ui.theme.AccentRed
+import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.launch
 
 /** Target payload for [ArtworkPickerDialog] — either a single local song or a whole local album. */
@@ -122,6 +121,8 @@ internal fun ArtworkPickerDialog(
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val useGlass = LocalLiquidGlassEnabled.current && isGlassSupported() && !reduceDynamicBlur
 
     var query by remember(request) { mutableStateOf(request.initialQuery) }
     var selectedSource by remember(request) { mutableStateOf<ArtworkSource?>(null) }
@@ -286,14 +287,19 @@ internal fun ArtworkPickerDialog(
             val dialogWidth = if (isLandscape) (maxWidth * 0.90f).coerceAtMost(680.dp) else maxWidth.coerceAtMost(500.dp)
             val dialogMaxHeight = (maxHeight * 0.92f).coerceAtMost(if (isLandscape) 520.dp else 720.dp)
 
+            val dialogShape = RoundedCornerShape(24.dp)
             Surface(
                 modifier = Modifier
                     .width(dialogWidth)
-                    .heightIn(max = dialogMaxHeight),
-                shape = RoundedCornerShape(24.dp),
-                color = scheme.surface,
+                    .heightIn(max = dialogMaxHeight)
+                    .then(if (useGlass) Modifier.liquidGlassRim(dialogShape) else Modifier),
+                shape = dialogShape,
+                color = if (useGlass) scheme.surface.copy(alpha = 0.86f) else scheme.surface,
                 contentColor = scheme.onSurface,
-                border = BorderStroke(1.dp, scheme.outline),
+                border = BorderStroke(
+                    if (useGlass) GLASS_EDGE_WIDTH else 1.dp,
+                    if (useGlass) GLASS_EDGE_COLOR else scheme.outline,
+                ),
                 tonalElevation = 0.dp,
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -409,7 +415,8 @@ internal fun ArtworkPickerDialog(
                                     LinearProgressIndicator(
                                         progress = { (progressDone.toFloat() / progressTotal.coerceAtLeast(1)).coerceIn(0f, 1f) },
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = AccentRed,
+                                        color = scheme.primary,
+                                        trackColor = scheme.onSurface.copy(alpha = 0.14f),
                                     )
                                     Spacer(Modifier.height(6.dp))
                                     Text(
@@ -420,7 +427,8 @@ internal fun ArtworkPickerDialog(
                                 } else {
                                     LinearProgressIndicator(
                                         modifier = Modifier.fillMaxWidth(),
-                                        color = AccentRed,
+                                        color = scheme.primary,
+                                        trackColor = scheme.onSurface.copy(alpha = 0.14f),
                                     )
                                 }
                             }
@@ -434,6 +442,7 @@ internal fun ArtworkPickerDialog(
                             TextButton(
                                 onClick = { preview = null },
                                 enabled = !saving,
+                                colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
                             ) {
                                 Text(stringResource(R.string.back), maxLines = 1, softWrap = false)
                             }
@@ -460,7 +469,11 @@ internal fun ArtworkPickerDialog(
                                     }
                                 },
                                 enabled = !saving,
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentRed, contentColor = Color.White),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = scheme.primary,
+                                    contentColor = scheme.onPrimary,
+                                ),
                             ) {
                                 Text(stringResource(R.string.artwork_apply), maxLines = 1, softWrap = false)
                             }
@@ -487,69 +500,59 @@ internal fun ArtworkPickerDialog(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { runSearch(query) }),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = AccentRed,
-                                unfocusedBorderColor = scheme.outline,
-                                cursorColor = AccentRed,
+                                focusedBorderColor = scheme.primary,
+                                unfocusedBorderColor = if (useGlass) GLASS_EDGE_COLOR else scheme.outline,
+                                focusedTextColor = scheme.onSurface,
+                                unfocusedTextColor = scheme.onSurface,
+                                cursorColor = scheme.primary,
                             ),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
 
-                        // Source filter pills
+                        // Source filter pills (ReChord monochrome / Liquid Glass style)
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(end = 4.dp),
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             item("all") {
-                                FilterChip(
+                                ArtworkSourcePill(
+                                    label = stringResource(R.string.artwork_source_all),
                                     selected = selectedSource == null,
+                                    useGlass = useGlass,
                                     onClick = { selectedSource = null },
-                                    label = { Text(stringResource(R.string.artwork_source_all), maxLines = 1, softWrap = false) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AccentRed.copy(alpha = 0.16f),
-                                        selectedLabelColor = AccentRed,
-                                    ),
                                 )
                             }
                             item("itunes") {
-                                FilterChip(
+                                ArtworkSourcePill(
+                                    label = stringResource(R.string.artwork_source_itunes),
                                     selected = selectedSource == ArtworkSource.ITUNES,
+                                    useGlass = useGlass,
                                     onClick = { selectedSource = ArtworkSource.ITUNES },
-                                    label = { Text(stringResource(R.string.artwork_source_itunes), maxLines = 1, softWrap = false) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AccentRed.copy(alpha = 0.16f),
-                                        selectedLabelColor = AccentRed,
-                                    ),
                                 )
                             }
                             item("deezer") {
-                                FilterChip(
+                                ArtworkSourcePill(
+                                    label = stringResource(R.string.artwork_source_deezer),
                                     selected = selectedSource == ArtworkSource.DEEZER,
+                                    useGlass = useGlass,
                                     onClick = { selectedSource = ArtworkSource.DEEZER },
-                                    label = { Text(stringResource(R.string.artwork_source_deezer), maxLines = 1, softWrap = false) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AccentRed.copy(alpha = 0.16f),
-                                        selectedLabelColor = AccentRed,
-                                    ),
                                 )
                             }
                             item("ytm") {
-                                FilterChip(
+                                ArtworkSourcePill(
+                                    label = stringResource(R.string.artwork_source_ytm),
                                     selected = selectedSource == ArtworkSource.YOUTUBE_MUSIC,
+                                    useGlass = useGlass,
                                     onClick = { selectedSource = ArtworkSource.YOUTUBE_MUSIC },
-                                    label = { Text(stringResource(R.string.artwork_source_ytm), maxLines = 1, softWrap = false) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AccentRed.copy(alpha = 0.16f),
-                                        selectedLabelColor = AccentRed,
-                                    ),
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         // Manual device upload + optional Reset cover row
                         Row(
@@ -557,15 +560,31 @@ internal fun ArtworkPickerDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            FilledTonalButton(
-                                onClick = ::launchPhotoPicker,
-                                enabled = !saving,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            val pillBg = if (useGlass) glassIndicatorColor() else scheme.onSurface.copy(alpha = 0.09f)
+                            val pillBorder = if (useGlass) GLASS_EDGE_COLOR else scheme.outline
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .clip(CircleShape)
+                                    .background(pillBg)
+                                    .then(if (useGlass) Modifier.liquidGlassRim(CircleShape) else Modifier)
+                                    .border(if (useGlass) GLASS_EDGE_WIDTH else 1.dp, pillBorder, CircleShape)
+                                    .clickable(enabled = !saving, onClick = ::launchPhotoPicker)
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Image,
+                                    contentDescription = null,
+                                    tint = scheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     stringResource(R.string.choose_from_device),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Medium,
+                                    color = scheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
@@ -575,6 +594,7 @@ internal fun ArtworkPickerDialog(
                                 TextButton(
                                     onClick = ::executeResetAppOnly,
                                     enabled = !saving,
+                                    colors = ButtonDefaults.textButtonColors(contentColor = scheme.onSurface),
                                 ) {
                                     Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -583,12 +603,13 @@ internal fun ArtworkPickerDialog(
                             }
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         if (saving) {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth(),
-                                color = AccentRed,
+                                color = scheme.primary,
+                                trackColor = scheme.onSurface.copy(alpha = 0.14f),
                             )
                             Spacer(Modifier.height(8.dp))
                         }
@@ -606,7 +627,7 @@ internal fun ArtworkPickerDialog(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(28.dp),
                                         strokeWidth = 2.5.dp,
-                                        color = AccentRed,
+                                        color = scheme.primary,
                                     )
                                 }
                                 filteredResults.isEmpty() -> {
@@ -637,6 +658,47 @@ internal fun ArtworkPickerDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ArtworkSourcePill(
+    label: String,
+    selected: Boolean,
+    useGlass: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val bg = when {
+        selected -> scheme.primary
+        useGlass -> glassIndicatorColor()
+        else -> scheme.onSurface.copy(alpha = 0.08f)
+    }
+    val fg = if (selected) scheme.onPrimary else scheme.onSurfaceVariant
+    val borderColor = when {
+        selected -> scheme.primary
+        useGlass -> GLASS_EDGE_COLOR
+        else -> scheme.outline
+    }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 36.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .then(if (!selected && useGlass) Modifier.liquidGlassRim(CircleShape) else Modifier)
+            .border(if (useGlass && !selected) GLASS_EDGE_WIDTH else 1.dp, borderColor, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
