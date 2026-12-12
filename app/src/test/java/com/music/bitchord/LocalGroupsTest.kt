@@ -732,4 +732,28 @@ class LocalGroupsTest {
         val featAlbumArtists = LocalGroups.artistsOf("local:all", untaggedWithFeatures, albumArtists = true)
         assertEquals(listOf("Tyler, The Creator"), featAlbumArtists.map { it.title })
     }
+
+    @Test
+    fun hubAlbumCountsOf_matchesAlbumsAndAlbumArtistsTabs() {
+        val library = listOf(
+            // Untagged compilation (1 album, routes to Various Artists)
+            Song(videoId = "c1", title = "C1", artist = "Singer A", thumbnailUrl = null, albumName = "OST", localPath = "/Music/OST/01.flac"),
+            Song(videoId = "c2", title = "C2", artist = "Singer B", thumbnailUrl = null, albumName = "OST", localPath = "/Music/OST/02.flac"),
+            // VA alias compilation (1 album, merges into same Various Artists entry)
+            Song(videoId = "v1", title = "V1", artist = "Singer C", thumbnailUrl = null, albumName = "Club Mix", localAlbumArtist = "VA", localPath = "/Music/Club/01.mp3"),
+            Song(videoId = "v2", title = "V2", artist = "Singer D", thumbnailUrl = null, albumName = "Club Mix", localAlbumArtist = "various artists", localPath = "/Music/Club/02.mp3"),
+            // Two separate "Greatest Hits" albums in different folders (2 albums, 2 album artists)
+            Song(videoId = "q1", title = "Q1", artist = "Queen", thumbnailUrl = null, albumName = "Greatest Hits", localPath = "/Music/Queen/GH/01.flac"),
+            Song(videoId = "b1", title = "B1", artist = "Bon Jovi", thumbnailUrl = null, albumName = "Greatest Hits", localPath = "/Music/BonJovi/GH/01.flac"),
+        )
+        val expectedAlbums = LocalGroups.albumsOf("local:all", library, emptyList()).size
+        val expectedAlbumArtists = LocalGroups.artistsOf("local:all", library, albumArtists = true).size
+        val (hubAlbums, hubAlbumArtists) = LocalGroups.hubAlbumCountsOf(library)
+        assertEquals(4, expectedAlbums)
+        assertEquals(3, expectedAlbumArtists)
+        assertEquals(expectedAlbums, hubAlbums)
+        assertEquals(expectedAlbumArtists, hubAlbumArtists)
+        assertEquals(expectedAlbums, LocalGroups.albumCountOf(library))
+        assertEquals(expectedAlbumArtists, LocalGroups.albumArtistCountOf(library))
+    }
 }

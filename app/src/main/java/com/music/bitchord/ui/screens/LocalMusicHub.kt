@@ -143,29 +143,26 @@ internal fun computeStaticHubCounts(
     playlistsCount: Int,
 ): LocalHubCounts {
     var hiRes = 0
-    val albums = HashSet<String>(minOf(songs.size, 256))
     val artists = HashSet<String>(minOf(songs.size, 256))
-    val albumArtists = HashSet<String>(minOf(songs.size, 256))
     val genres = HashSet<String>(64)
     val years = HashSet<Int>(64)
     var hasUnknownGenre = false
     var hasUnknownYear = false
     for (s in songs) {
         if (s.sourceHiRes) hiRes++
-        s.albumName?.takeIf { it.isNotBlank() }?.let { albums += it }
         if (s.artist.isNotBlank()) artists += s.artist
-        (s.localAlbumArtist ?: s.artist).takeIf { it.isNotBlank() }?.let { albumArtists += it }
         val g = s.localGenre?.trim()?.takeIf { it.isNotEmpty() }
         if (g != null) genres += g.lowercase(java.util.Locale.ROOT) else hasUnknownGenre = true
         val y = s.localYear?.takeIf { it > 0 }
         if (y != null) years += y else hasUnknownYear = true
     }
+    val (albumsCount, albumArtistsCount) = LocalGroups.hubAlbumCountsOf(songs)
     return LocalHubCounts(
         songs = songs.size,
         hiRes = hiRes,
-        albums = albums.size,
+        albums = albumsCount,
         artists = artists.size,
-        albumArtists = albumArtists.size,
+        albumArtists = albumArtistsCount,
         genres = genres.size + if (hasUnknownGenre) 1 else 0,
         years = years.size + if (hasUnknownYear) 1 else 0,
         folders = LocalGroups.folderRootsOf("local:all", songs).size,
