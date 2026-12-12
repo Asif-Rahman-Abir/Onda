@@ -1085,6 +1085,508 @@ fun NowPlayingScreen(
     previewPlayerTheme: PlayerTheme? = null,
     wantsPlayback: Boolean = isPlaying,
 ) {
+    NowPlayingScreenBody(
+        NowPlayingArgs(
+            song = song,
+            playedBy = playedBy,
+            isPlaying = isPlaying,
+            isLoading = isLoading,
+            position = position,
+            durationMs = durationMs,
+            audioVersionSwitching = audioVersionSwitching,
+            qualityUpgraded = qualityUpgraded,
+            queue = queue,
+            queueIndex = queueIndex,
+            hasPrevious = hasPrevious,
+            hasNext = hasNext,
+            repeatMode = repeatMode,
+            shuffleEnabled = shuffleEnabled,
+            autoplayEnabled = autoplayEnabled,
+            autoplayMode = autoplayMode,
+            onAutoplayModeChange = onAutoplayModeChange,
+            signedIn = signedIn,
+            accountName = accountName,
+            likeStatus = likeStatus,
+            onToggleLike = onToggleLike,
+            onPlayPause = onPlayPause,
+            onNext = onNext,
+            onPrevious = onPrevious,
+            onSwipePrevious = onSwipePrevious,
+            previousRestarts = previousRestarts,
+            currentPlaybackSong = currentPlaybackSong,
+            onBlockedControl = onBlockedControl,
+            onSeek = onSeek,
+            onSeekFraction = onSeekFraction,
+            onToggleShuffle = onToggleShuffle,
+            onCycleRepeat = onCycleRepeat,
+            onToggleAutoplay = onToggleAutoplay,
+            onJumpTo = onJumpTo,
+            onRemoveFromQueue = onRemoveFromQueue,
+            onMoveInQueue = onMoveInQueue,
+            onQueueDragActiveChange = onQueueDragActiveChange,
+            onClearQueue = onClearQueue,
+            onQueueSongMenu = onQueueSongMenu,
+            onQueueSwipeToQueue = onQueueSwipeToQueue,
+            queueUndoNotice = queueUndoNotice,
+            onQueueBulkAction = onQueueBulkAction,
+            onQueueRemoveEntries = onQueueRemoveEntries,
+            onQueueAddAllToPlaylist = onQueueAddAllToPlaylist,
+            queueSelectTarget = queueSelectTarget,
+            onConsumeQueueSelect = onConsumeQueueSelect,
+            onOpenMenu = onOpenMenu,
+            onOpenAlbum = onOpenAlbum,
+            onOpenArtist = onOpenArtist,
+            onOpenPlaybackSource = onOpenPlaybackSource,
+            onListenTogether = onListenTogether,
+            lyrics = lyrics,
+            lyricsSource = lyricsSource,
+            lyricsProviderStates = lyricsProviderStates,
+            onSelectLyricsProvider = onSelectLyricsProvider,
+            lyricsUnavailable = lyricsUnavailable,
+            lyricsOffsetOpen = lyricsOffsetOpen,
+            onDismissLyricsOffset = onDismissLyricsOffset,
+            windowWidth = windowWidth,
+            windowHeight = windowHeight,
+            menuOpen = menuOpen,
+            onLiveCanvasChanged = onLiveCanvasChanged,
+            modifier = modifier,
+            companionVideoId = companionVideoId,
+            layout = layout,
+            onOpenLayoutPicker = onOpenLayoutPicker,
+            onToggleRotate = onToggleRotate,
+            fullVideoMode = fullVideoMode,
+            fullVideoSearching = fullVideoSearching,
+            onExitVideoMode = onExitVideoMode,
+            layoutPreview = layoutPreview,
+            previewHideVolume = previewHideVolume,
+            previewFullBleedArtwork = previewFullBleedArtwork,
+            previewPlayerTheme = previewPlayerTheme,
+            wantsPlayback = wantsPlayback,
+        ),
+    )
+}
+
+private class NowPlayingArgs(
+    val song: Song,
+    val playedBy: String?,
+    val isPlaying: Boolean,
+    val isLoading: Boolean,
+    val position: PlaybackPosition,
+    val durationMs: Long,
+    val audioVersionSwitching: Boolean,
+    val qualityUpgraded: Boolean,
+    val queue: List<Song>,
+    val queueIndex: Int,
+    val hasPrevious: Boolean,
+    val hasNext: Boolean,
+    val repeatMode: Int,
+    val shuffleEnabled: Boolean,
+    val autoplayEnabled: Boolean,
+    val autoplayMode: com.music.bitchord.data.model.AutoplayMode,
+    val onAutoplayModeChange: ((com.music.bitchord.data.model.AutoplayMode) -> Unit)?,
+    val signedIn: Boolean,
+    val accountName: String?,
+    val likeStatus: LikeStatus,
+    val onToggleLike: () -> Unit,
+    val onPlayPause: () -> Unit,
+    val onNext: () -> Unit,
+    val onPrevious: () -> Unit,
+    val onSwipePrevious: () -> Unit,
+    val previousRestarts: () -> Boolean,
+    val currentPlaybackSong: () -> Song?,
+    val onBlockedControl: () -> Unit,
+    val onSeek: (Long) -> Unit,
+    val onSeekFraction: (Float) -> Unit,
+    val onToggleShuffle: () -> Unit,
+    val onCycleRepeat: () -> Unit,
+    val onToggleAutoplay: () -> Unit,
+    val onJumpTo: (Int) -> Unit,
+    val onRemoveFromQueue: (Int) -> Unit,
+    val onMoveInQueue: (Int, Int) -> Unit,
+    val onQueueDragActiveChange: (Boolean) -> Unit,
+    val onClearQueue: () -> Unit,
+    val onQueueSongMenu: (Int, Song) -> Unit,
+    val onQueueSwipeToQueue: suspend (Int, Song) -> Boolean,
+    val queueUndoNotice: @Composable (HazeState) -> Unit,
+    val onQueueBulkAction: suspend (List<Song>, QueueBulkAction) -> Boolean,
+    val onQueueRemoveEntries: suspend (List<QueueEntryIdentity>) -> Unit,
+    val onQueueAddAllToPlaylist: (List<Song>) -> Unit,
+    val queueSelectTarget: Pair<Int, Song>?,
+    val onConsumeQueueSelect: () -> Unit,
+    val onOpenMenu: () -> Unit,
+    val onOpenAlbum: (String) -> Unit,
+    val onOpenArtist: (browseId: String?, name: String) -> Unit,
+    val onOpenPlaybackSource: () -> Unit,
+    val onListenTogether: () -> Unit,
+    val lyrics: List<LyricLine>?,
+    val lyricsSource: LyricsSource?,
+    val lyricsProviderStates: Map<LyricsSource, LyricsProviderState>,
+    val onSelectLyricsProvider: (LyricsSource) -> Unit,
+    val lyricsUnavailable: Boolean,
+    val lyricsOffsetOpen: Boolean,
+    val onDismissLyricsOffset: () -> Unit,
+    val windowWidth: Dp,
+    val windowHeight: Dp,
+    val menuOpen: () -> Boolean,
+    val onLiveCanvasChanged: (Boolean) -> Unit,
+    val modifier: Modifier,
+    val companionVideoId: String?,
+    val layout: NowPlayingLayout,
+    val onOpenLayoutPicker: (() -> Unit)?,
+    val onToggleRotate: (() -> Unit)?,
+    val fullVideoMode: Boolean,
+    val fullVideoSearching: Boolean,
+    val onExitVideoMode: () -> Unit,
+    val layoutPreview: Boolean,
+    val previewHideVolume: Boolean?,
+    val previewFullBleedArtwork: Boolean?,
+    val previewPlayerTheme: PlayerTheme?,
+    val wantsPlayback: Boolean,
+)
+
+private class NowPlayingModals {
+    var showAudioPipeline by mutableStateOf(false)
+    var showCast by mutableStateOf(false)
+    var showAudioOutput by mutableStateOf(false)
+    var showVideoQuality by mutableStateOf(false)
+    var showLyricsProviders by mutableStateOf(false)
+    var showListenTogetherMembers by mutableStateOf(false)
+}
+
+private class NowPlayingPrefs(
+    val hideStatusBar: Boolean,
+    val syncedLyricsEnabled: Boolean,
+    val hideLyricsPreview: Boolean,
+    val lyricsOffsetMs: Int,
+    val lyricsStyle: LyricsStyle,
+    val reduceAnimation: Boolean,
+    val hideVolumeBar: Boolean,
+    val disableBlendEffects: Boolean,
+    val lyricSlotHeight: Dp,
+    val hideSongStatus: Boolean,
+    val spotifyCanvasAutoHide: Boolean,
+    val mixing: Boolean,
+    val sideways: Boolean,
+    val compactPortrait: Boolean,
+    val heroFadeFraction: Float,
+    val artTitleGap: Dp,
+    val deckBottomPadding: Dp,
+    val transportTopGap: Dp,
+    val transportBottomGap: Dp,
+    val volumeBottomGap: Dp,
+    val portraitHeaderHeight: Dp,
+    val fullBleedArt: Boolean,
+    val playerTheme: PlayerTheme,
+)
+
+@Composable
+private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
+    val density = LocalDensity.current
+    val hideStatusBar by PlayerSettings.hideStatusBar.collectAsStateWithLifecycle()
+    val syncedLyricsEnabled by PlayerSettings.syncedLyrics.collectAsStateWithLifecycle()
+    val hideLyricsPreview by PlayerSettings.hideLyricsPreview.collectAsStateWithLifecycle()
+    val perSongOffsets by PlayerSettings.perSongLyricsOffsets.collectAsStateWithLifecycle()
+    val lyricsStyle by PlayerSettings.lyricsStyle.collectAsStateWithLifecycle()
+    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val savedHideVolumeBar by PlayerSettings.hideVolumeBarFor(args.layout).collectAsStateWithLifecycle()
+    val disableBlendEffects by PlayerSettings.disableBlendEffects.collectAsStateWithLifecycle()
+    val hideSongStatus by PlayerSettings.hideSongStatus.collectAsStateWithLifecycle()
+    val spotifyCanvasAutoHide by PlayerSettings.spotifyCanvasAutoHide.collectAsStateWithLifecycle()
+    val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
+    val savedFullBleed by PlayerSettings.fullBleedArtwork.collectAsStateWithLifecycle()
+    val savedPlayerTheme by PlayerSettings.playerTheme.collectAsStateWithLifecycle()
+
+    val lyricSlotHeight = with(density) {
+        MaterialTheme.typography.titleMedium.lineHeight.takeIf { it.isSpecified }?.toDp() ?: 24.dp
+    } + 8.dp
+    val sideways = landscapePlayerAvailable(args.windowWidth, args.windowHeight)
+    val compactPortrait = !sideways && args.windowHeight < 680.dp
+    val portraitHeaderHeight = with(density) {
+        val lineHeight = MaterialTheme.typography.titleLarge.lineHeight
+        maxOf(HEADER_HEIGHT, (lineHeight.takeIf { it.isSpecified }?.toDp() ?: 28.dp) * 2)
+    }
+
+    return NowPlayingPrefs(
+        hideStatusBar = hideStatusBar,
+        syncedLyricsEnabled = syncedLyricsEnabled,
+        hideLyricsPreview = hideLyricsPreview,
+        lyricsOffsetMs = perSongOffsets[args.song.videoId] ?: 0,
+        lyricsStyle = lyricsStyle,
+        reduceAnimation = reduceAnimation,
+        hideVolumeBar = args.previewHideVolume ?: savedHideVolumeBar,
+        disableBlendEffects = disableBlendEffects,
+        lyricSlotHeight = lyricSlotHeight,
+        hideSongStatus = hideSongStatus,
+        spotifyCanvasAutoHide = spotifyCanvasAutoHide,
+        mixing = mixing,
+        sideways = sideways,
+        compactPortrait = compactPortrait,
+        heroFadeFraction = if (compactPortrait) 0.30f else HERO_FADE_FRACTION,
+        artTitleGap = if (compactPortrait) 8.dp else ART_TITLE_GAP,
+        deckBottomPadding = if (compactPortrait) 6.dp else 18.dp,
+        transportTopGap = if (compactPortrait) 4.dp else 8.dp,
+        transportBottomGap = if (compactPortrait) 6.dp else 12.dp,
+        volumeBottomGap = if (compactPortrait) 3.dp else 6.dp,
+        portraitHeaderHeight = portraitHeaderHeight,
+        fullBleedArt = args.previewFullBleedArtwork ?: savedFullBleed,
+        playerTheme = args.previewPlayerTheme ?: savedPlayerTheme,
+    )
+}
+
+private class NowPlayingMediaState(
+    val playerHaze: HazeState,
+    val queueHaze: HazeState,
+    val openAudioOutput: () -> Unit,
+    val controlsLocked: Boolean,
+    val openListenTogetherMembers: () -> Unit,
+    val lyricsPlayhead: LyricPlayhead,
+    val seekToLyric: (Long) -> Unit,
+    val alternateLayout: Boolean,
+    val pictureId: String,
+    val videoAllowed: Boolean,
+    val videoMode: Boolean,
+    val videoPresentation: Boolean,
+    val squareVideo: Boolean,
+    val fullCanvasWindow: Boolean,
+    val sessionCanvas: CanvasArtwork?,
+    val coverEntry: QueueEntryIdentity?,
+    val videoRenderedState: androidx.compose.runtime.MutableState<Boolean>,
+    val videoAspectState: State<Float>,
+    val artworkGate: AutoMixArtworkGate,
+    val canvasPair: AutoMixCanvasPair,
+    val pair: AutoMixCanvasTracks?,
+    val promotedCanvas: AutoMixCanvasTracks?,
+    val retiringCanvas: CanvasArtwork?,
+    val canvasRetire: Animatable<Float, AnimationVector1D>,
+    val canvasRetiring: Boolean,
+    val retiringCanvasAlpha: () -> Float,
+    val canvas: CanvasArtwork?,
+    val staticCanvasMix: Boolean,
+    val freezeOutgoingCanvas: Boolean,
+    val incomingFullWindow: Boolean,
+    val fullscreenInPlace: Boolean,
+    val fullscreenRequested: Boolean,
+    val videoFullscreen: Boolean,
+    val enterFullscreen: () -> Unit,
+    val exitFullscreen: () -> Unit,
+    val videoStatus: String?,
+    val canvasAspectState: MutableFloatState,
+    val canvasRenderedState: androidx.compose.runtime.MutableState<Boolean>,
+    val canvasRendered: Boolean,
+    val canvasFrameState: androidx.compose.runtime.MutableState<ImageBitmap?>,
+    val canvasOwnsAmbient: Boolean,
+    val ambientCanvasKey: Triple<QueueEntryIdentity?, String?, String>?,
+    val spotifyCanvasControlsOpenState: androidx.compose.runtime.MutableState<Boolean>,
+    val spotifyCanvasDeckHeightState: androidx.compose.runtime.MutableState<Dp>,
+    val spotifyCanvasExpandedTopHeightState: androidx.compose.runtime.MutableState<Dp>,
+    val canvasCover: MutableFloatState,
+    val tintsOffClip: Boolean,
+    val meshRefreshMs: Long?,
+    val scrub: PlayerScrub,
+    val shown: () -> Float,
+    val pastRestartPoint: Boolean,
+    val restoredPlayerScreen: LastPlayerScreen,
+    val queueOpenState: androidx.compose.runtime.MutableState<Boolean>,
+    val queueSelection: QueueSelectionState,
+    val lyricsOpenState: androidx.compose.runtime.MutableState<Boolean>,
+    val queueSlide: MutableFloatState,
+    val playerPrewarmStageState: androidx.compose.runtime.MutableIntState,
+) {
+    var videoRendered by videoRenderedState
+    var canvasAspect by canvasAspectState
+    var canvasSurfaceRendered by canvasRenderedState
+    var canvasFrame by canvasFrameState
+    var spotifyCanvasControlsOpen by spotifyCanvasControlsOpenState
+    var spotifyCanvasDeckHeight by spotifyCanvasDeckHeightState
+    var spotifyCanvasExpandedTopHeight by spotifyCanvasExpandedTopHeightState
+    var queueOpen by queueOpenState
+    var lyricsOpen by lyricsOpenState
+    var playerPrewarmStage by playerPrewarmStageState
+}
+
+@Composable
+private fun rememberNowPlayingMediaState(
+    args: NowPlayingArgs,
+    prefs: NowPlayingPrefs,
+    modals: NowPlayingModals,
+    remoteArt: String?,
+): NowPlayingMediaState = with(args) {
+    with(prefs) {
+        val playerHaze = remember { HazeState() }
+        val queueHaze = remember { HazeState() }
+        val openAudioOutput = rememberOutputPicker { modals.showAudioOutput = true }
+        val controlsLocked = rememberControlsLocked()
+        val openListenTogetherMembers: () -> Unit = { modals.showListenTogetherMembers = true }
+        val lyricsPlayhead = rememberLyricPlayhead(position, song.videoId)
+        val seekToLyric: (Long) -> Unit = { lineTimeMs ->
+            onSeek(adjustedLyricsSeekTarget(lineTimeMs, lyricsOffsetMs))
+        }
+        val alternateLayout = layout != NowPlayingLayout.DEFAULT
+        val pictureId = companionVideoId ?: song.videoId
+        val videoAllowed = layout == NowPlayingLayout.DEFAULT && !layoutPreview
+        val videoMode = videoAllowed && (companionVideoId != null || showsMusicVideo(song))
+        val videoPresentation = videoAllowed && (videoMode || fullVideoMode)
+        val squareVideo = videoMode && VideoThumbnails.square
+        val fullCanvasWindow = playerFillsWindow(windowWidth)
+        val sessionCanvas = if (!layoutPreview && !alternateLayout && !videoPresentation) {
+            rememberCanvasArtwork(song)?.nowPlayingRendition(fullCanvasWindow)
+        } else null
+        val coverEntry = remember(song.videoId, song.queueEntryId, queue, queueIndex) {
+            coverOccurrence(song, queue, queueIndex)
+        }
+        val videoRenderedState = remember(pictureId) { mutableStateOf(false) }
+        val videoAspectState = PlayerPlatform.host.musicVideoAspect.collectAsStateWithLifecycle()
+        var fullscreenRequested by remember(song.swipeIdentity) { mutableStateOf(false) }
+        val baseArtworkGate = autoMixArtworkGate()
+        val artworkGate = if (!alternateLayout && !videoPresentation && !layoutPreview) {
+            baseArtworkGate
+        } else {
+            AutoMixArtworkGate(enabled = false)
+        }
+        val canvasPair = rememberAutoMixCanvasPair(coverEntry, queue, isPlaying, sideways, fullCanvasWindow, fullBleedArt, artworkGate)
+        val pair = canvasPair.visual?.takeIf { artworkGate.allows(it.generation) && it.contains(coverEntry) }
+        val promotedCanvas = canvasPair.promoted?.takeIf { it.incoming == coverEntry && !videoPresentation && !alternateLayout }
+        val retiringCanvas = pair?.retiringClip?.takeIf { pair.started }
+        val canvasRetire = remember { Animatable(0f) }
+        LaunchedEffect(retiringCanvas?.url) {
+            canvasRetire.snapTo(0f)
+            if (retiringCanvas != null) {
+                canvasRetire.animateTo(1f, tween(AUTOMIX_CANVAS_RETIRE_MS, easing = FastOutSlowInEasing))
+            }
+        }
+        val canvasRetired by remember { derivedStateOf { canvasRetire.value >= 1f } }
+        val canvasRetiring = retiringCanvas != null && !canvasRetired
+        val retiringCanvasAlpha: () -> Float = { 1f - canvasRetire.value }
+        val canvas = if (pair?.started == true) {
+            pair.pinnedClip ?: retiringCanvas.takeIf { canvasRetiring }
+        } else promotedCanvas?.incomingClip ?: sessionCanvas
+        val staticCanvasMix = pair?.started == true && !pair.liveOutgoing
+        val freezeOutgoingCanvas = pair?.liveOutgoing == true && pair.freezeOutgoing
+        val incomingFullWindow = !sideways && fullCanvasWindow && pair?.incomingClip?.source == CanvasSource.SPOTIFY
+        val fullscreenInPlace = videoFullscreenInPlace(windowWidth, windowHeight)
+        var inPlaceFullscreen by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(fullscreenInPlace, videoPresentation) {
+            if (!fullscreenInPlace || !videoPresentation) inPlaceFullscreen = false
+        }
+        val videoFullscreen = videoPresentation && if (fullscreenInPlace) inPlaceFullscreen else fullscreenRequested
+        val enterFullscreen = {
+            if (fullscreenInPlace) inPlaceFullscreen = true else fullscreenRequested = true
+        }
+        val exitFullscreen = {
+            if (fullscreenInPlace) inPlaceFullscreen = false else fullscreenRequested = false
+        }
+        val videoStatus = if (fullVideoMode && !videoMode) stringResource(
+            if (fullVideoSearching) Res.string.video_searching else Res.string.video_missing,
+        ) else null
+        val canvasAspectState = remember(canvas?.url) { mutableFloatStateOf(promotedCanvas?.incomingAspect ?: 0f) }
+        val canvasRenderedState = remember(canvas?.url) { mutableStateOf(promotedCanvas?.incomingReady == true) }
+        val canvasRendered = canvasRenderedState.value && !staticCanvasMix
+        RememberDisplayedAutoMixCanvas(canvasPair, coverEntry, canvas, canvasRendered)
+        val canvasFrameState = remember(coverEntry, remoteArt, canvas?.url) { mutableStateOf<ImageBitmap?>(null) }
+        val canvasOwnsAmbient = pair?.started != true
+        val ambientCanvasKey = canvas?.url?.takeIf { canvasOwnsAmbient }?.let { Triple(coverEntry, remoteArt, it) }
+        val spotifyCanvasControlsOpenState = remember(canvas?.url) { mutableStateOf(true) }
+        val spotifyCanvasDeckHeightState = remember(canvas?.url) { mutableStateOf(0.dp) }
+        val spotifyCanvasExpandedTopHeightState = remember(canvas?.url) { mutableStateOf(0.dp) }
+        val canvasCover = remember(canvas?.url) { mutableFloatStateOf(if (promotedCanvas?.incomingReady == true) 1f else 0f) }
+        val tintsOffClip = playerTheme != PlayerTheme.SIMPLE
+        val meshRefreshMs = MESH_REFRESH_MS.takeIf { tintsOffClip }
+        val scrub = rememberPlayerScrub(song.videoId, position, durationMs)
+        val shown: () -> Float = { scrub.shown(position.positionMs, durationMs) }
+        val pastRestartPoint by remember(position) {
+            derivedStateOf { position.positionMs > BACK_RESTARTS_AFTER_MS }
+        }
+        val restoredPlayerScreen = remember { PlayerSettings.lastPlayerScreen.value }
+        val queueOpenState = remember {
+            mutableStateOf(restoredPlayerScreen == LastPlayerScreen.QUEUE)
+        }
+        val queueSelection = remember { QueueSelectionState() }
+        LaunchedEffect(queueOpenState.value, controlsLocked) {
+            if (!queueOpenState.value || controlsLocked) queueSelection.clear()
+        }
+        val lyricsOpenState = remember {
+            mutableStateOf(restoredPlayerScreen == LastPlayerScreen.LYRICS)
+        }
+        val queueSlide = remember { mutableFloatStateOf(0f) }
+        val playerPrewarmStageState = remember(song.videoId) { mutableIntStateOf(0) }
+        LaunchedEffect(song.videoId, alternateLayout, layoutPreview) {
+            if (alternateLayout || layoutPreview) return@LaunchedEffect
+            delay(600)
+            playerPrewarmStageState.intValue = 1
+            delay(650)
+            playerPrewarmStageState.intValue = 2
+            delay(650)
+            playerPrewarmStageState.intValue = 3
+        }
+        NowPlayingMediaState(
+            playerHaze = playerHaze,
+            queueHaze = queueHaze,
+            openAudioOutput = openAudioOutput,
+            controlsLocked = controlsLocked,
+            openListenTogetherMembers = openListenTogetherMembers,
+            lyricsPlayhead = lyricsPlayhead,
+            seekToLyric = seekToLyric,
+            alternateLayout = alternateLayout,
+            pictureId = pictureId,
+            videoAllowed = videoAllowed,
+            videoMode = videoMode,
+            videoPresentation = videoPresentation,
+            squareVideo = squareVideo,
+            fullCanvasWindow = fullCanvasWindow,
+            sessionCanvas = sessionCanvas,
+            coverEntry = coverEntry,
+            videoRenderedState = videoRenderedState,
+            videoAspectState = videoAspectState,
+            artworkGate = artworkGate,
+            canvasPair = canvasPair,
+            pair = pair,
+            promotedCanvas = promotedCanvas,
+            retiringCanvas = retiringCanvas,
+            canvasRetire = canvasRetire,
+            canvasRetiring = canvasRetiring,
+            retiringCanvasAlpha = retiringCanvasAlpha,
+            canvas = canvas,
+            staticCanvasMix = staticCanvasMix,
+            freezeOutgoingCanvas = freezeOutgoingCanvas,
+            incomingFullWindow = incomingFullWindow,
+            fullscreenInPlace = fullscreenInPlace,
+            fullscreenRequested = fullscreenRequested,
+            videoFullscreen = videoFullscreen,
+            enterFullscreen = enterFullscreen,
+            exitFullscreen = exitFullscreen,
+            videoStatus = videoStatus,
+            canvasAspectState = canvasAspectState,
+            canvasRenderedState = canvasRenderedState,
+            canvasRendered = canvasRendered,
+            canvasFrameState = canvasFrameState,
+            canvasOwnsAmbient = canvasOwnsAmbient,
+            ambientCanvasKey = ambientCanvasKey,
+            spotifyCanvasControlsOpenState = spotifyCanvasControlsOpenState,
+            spotifyCanvasDeckHeightState = spotifyCanvasDeckHeightState,
+            spotifyCanvasExpandedTopHeightState = spotifyCanvasExpandedTopHeightState,
+            canvasCover = canvasCover,
+            tintsOffClip = tintsOffClip,
+            meshRefreshMs = meshRefreshMs,
+            scrub = scrub,
+            shown = shown,
+            pastRestartPoint = pastRestartPoint,
+            restoredPlayerScreen = restoredPlayerScreen,
+            queueOpenState = queueOpenState,
+            queueSelection = queueSelection,
+            lyricsOpenState = lyricsOpenState,
+            queueSlide = queueSlide,
+            playerPrewarmStageState = playerPrewarmStageState,
+        )
+    }
+}
+
+@Composable
+@OptIn(ExperimentalHazeApi::class, ExperimentalHazeMaterialsApi::class)
+private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
+    val prefs = rememberNowPlayingPrefs(args)
+    val modals = remember { NowPlayingModals() }
+    with(prefs) {
+    with(modals) {
     val density = LocalDensity.current
     val artPx = remember(windowWidth, density.density) { playerArtPx(windowWidth.value, density.density) }
     val haptics = rememberHaptics()
@@ -1132,228 +1634,10 @@ fun NowPlayingScreen(
     if (!layoutPreview) StatusBarIcons(dark = false)
     // Composed only while the player is, so closing it brings the bar back.
     // The layout below reads [stableStatusBarInsets] and keeps its place.
-    val hideStatusBar by PlayerSettings.hideStatusBar.collectAsStateWithLifecycle()
     HideStatusBar(hideStatusBar)
 
-    // Kept local to the player: a modal player is not in the page's Haze
-    // source tree, so it needs its own source for the same frosted material as
-    // the bottom navigation pill.
-    val playerHaze = remember { HazeState() }
-    // Only sibling backdrop/list sources: queue actions never capture themselves.
-    val queueHaze = remember { HazeState() }
-    var showAudioPipeline by remember { mutableStateOf(false) }
-    var showCast by remember { mutableStateOf(false) }
-    var showAudioOutput by remember { mutableStateOf(false) }
-    var showVideoQuality by remember { mutableStateOf(false) }
-    var showLyricsProviders by remember { mutableStateOf(false) }
-    // Gated on the Bluetooth permission the first time — see [rememberOutputPicker].
-    val openAudioOutput = rememberOutputPicker { showAudioOutput = true }
-    // Listening in a party whose host has taken the controls: the transport
-    // keeps only play/pause, which from here moves this device alone.
-    val controlsLocked = rememberControlsLocked()
-    var showListenTogetherMembers by remember { mutableStateOf(false) }
-    // Who's actually in the party is worth a look before the settings page —
-    // see [ListenTogetherMembersSheet]. Only meaningful once there is a party
-    // to show, so the pill and the caption fall back to [onListenTogether]
-    // itself (create/join) when there isn't one.
-    val openListenTogetherMembers: () -> Unit = { showListenTogetherMembers = true }
-
-    val syncedLyricsEnabled by PlayerSettings.syncedLyrics.collectAsStateWithLifecycle()
-    val hideLyricsPreview by PlayerSettings.hideLyricsPreview.collectAsStateWithLifecycle()
-    val perSongOffsets by PlayerSettings.perSongLyricsOffsets.collectAsStateWithLifecycle()
-    val lyricsOffsetMs = perSongOffsets[song.videoId] ?: 0
-    val lyricsStyle by PlayerSettings.lyricsStyle.collectAsStateWithLifecycle()
-    val reduceAnimation by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
-    // A lambda, not a value: read by the lyric strip and panel in scopes of
-    // their own, so a tick recomposes them and not the player around them.
-    val lyricsPlayhead = rememberLyricPlayhead(position, song.videoId)
-    val seekToLyric: (Long) -> Unit = { lineTimeMs ->
-        onSeek(adjustedLyricsSeekTarget(lineTimeMs, lyricsOffsetMs))
-    }
-    val savedHideVolumeBar by PlayerSettings.hideVolumeBarFor(layout).collectAsStateWithLifecycle()
-    val hideVolumeBar = previewHideVolume ?: savedHideVolumeBar
-    val disableBlendEffects by PlayerSettings.disableBlendEffects.collectAsStateWithLifecycle()
-    // The lyric slot above the scrubber: the tallest line it holds — titleMedium's
-    // own line box — and the 4dp each of them is padded by above and below.
-    val lyricSlotHeight = with(density) {
-        MaterialTheme.typography.titleMedium.lineHeight.takeIf { it.isSpecified }?.toDp() ?: 24.dp
-    } + 8.dp
-    val hideSongStatus by PlayerSettings.hideSongStatus.collectAsStateWithLifecycle()
-
-    // Animated cover art: the looping video some labels publish alongside a
-    // release, laid over the sleeve. A miss is the normal answer — see
-    // CanvasRepository, which is also where the "is this actually the right
-    // track" check lives.
-    val spotifyCanvasAutoHide by PlayerSettings.spotifyCanvasAutoHide.collectAsStateWithLifecycle()
-    val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
-    // A music video plays its own picture where the sleeve is — see
-    // [MusicVideoSurface] — and takes the place of any animated cover.
-    val sideways = landscapePlayerAvailable(windowWidth, windowHeight)
-    val compactPortrait = !sideways && windowHeight < 680.dp
-    val heroFadeFraction = if (compactPortrait) 0.30f else HERO_FADE_FRACTION
-    val artTitleGap = if (compactPortrait) 8.dp else ART_TITLE_GAP
-    val deckBottomPadding = if (compactPortrait) 6.dp else 18.dp
-    val transportTopGap = if (compactPortrait) 4.dp else 8.dp
-    val transportBottomGap = if (compactPortrait) 6.dp else 12.dp
-    val volumeBottomGap = if (compactPortrait) 3.dp else 6.dp
-    val portraitHeaderHeight = with(density) {
-        val lineHeight = MaterialTheme.typography.titleLarge.lineHeight
-        maxOf(HEADER_HEIGHT, (lineHeight.takeIf { it.isSpecified }?.toDp() ?: 28.dp) * 2)
-    }
-    val alternateLayout = layout != NowPlayingLayout.DEFAULT
-    val pictureId = companionVideoId ?: song.videoId
-    val videoAllowed = layout == NowPlayingLayout.DEFAULT && !layoutPreview
-    val videoMode = videoAllowed && (companionVideoId != null || showsMusicVideo(song))
-    val videoPresentation = videoAllowed && (videoMode || fullVideoMode)
-    // Square video thumbnails: the picture takes the sleeve's own slot, cropped
-    // to it, in place of the full-width box at the video's shape.
-    val squareVideo = videoMode && VideoThumbnails.square
-    val fullCanvasWindow = playerFillsWindow(windowWidth)
-    val savedFullBleed by PlayerSettings.fullBleedArtwork.collectAsStateWithLifecycle()
-    val fullBleedArt = previewFullBleedArtwork ?: savedFullBleed
-    val sessionCanvas = if (!layoutPreview && !alternateLayout && !videoPresentation) {
-        rememberCanvasArtwork(song)?.nowPlayingRendition(fullCanvasWindow)
-    } else null
-    val coverEntry = remember(song.videoId, song.queueEntryId, queue, queueIndex) {
-        coverOccurrence(song, queue, queueIndex)
-    }
-    // Whether the picture has a frame on screen; the still frame shows until then.
-    var videoRendered by remember(pictureId) { mutableStateOf(false) }
-    // The picture's shape, read only at layout (see the sleeve's card rect), so
-    // a new aspect re-lays the sleeve out without recomposing the player.
-    val videoAspectState = PlayerPlatform.host.musicVideoAspect.collectAsStateWithLifecycle()
-    var fullscreenRequested by remember(song.swipeIdentity) { mutableStateOf(false) }
-    val baseArtworkGate = autoMixArtworkGate()
-    // AutoMix artwork transitions are enabled for the default skin only (and off in video mode).
-    val artworkGate = if (!alternateLayout && !videoPresentation && !layoutPreview) {
-        baseArtworkGate
-    } else {
-        AutoMixArtworkGate(enabled = false)
-    }
-    val canvasPair = rememberAutoMixCanvasPair(coverEntry, queue, isPlaying, sideways, fullCanvasWindow, fullBleedArt, artworkGate)
-    val pair = canvasPair.visual?.takeIf { artworkGate.allows(it.generation) && it.contains(coverEntry) }
-    val promotedCanvas = canvasPair.promoted?.takeIf { it.incoming == coverEntry && !videoPresentation && !alternateLayout }
-    val retiringCanvas = pair?.retiringClip?.takeIf { pair.started }
-    val canvasRetire = remember { Animatable(0f) }
-    LaunchedEffect(retiringCanvas?.url) {
-        canvasRetire.snapTo(0f)
-        if (retiringCanvas != null) {
-            canvasRetire.animateTo(1f, tween(AUTOMIX_CANVAS_RETIRE_MS, easing = FastOutSlowInEasing))
-        }
-    }
-    val canvasRetired by remember { derivedStateOf { canvasRetire.value >= 1f } }
-    val canvasRetiring = retiringCanvas != null && !canvasRetired
-    val retiringCanvasAlpha: () -> Float = { 1f - canvasRetire.value }
-    val canvas = if (pair?.started == true) {
-        pair.pinnedClip ?: retiringCanvas.takeIf { canvasRetiring }
-    } else promotedCanvas?.incomingClip ?: sessionCanvas
-    val staticCanvasMix = pair?.started == true && !pair.liveOutgoing
-    val freezeOutgoingCanvas = pair?.liveOutgoing == true && pair.freezeOutgoing
-    val incomingFullWindow = !sideways && fullCanvasWindow && pair?.incomingClip?.source == CanvasSource.SPOTIFY
-    val fullscreenInPlace = videoFullscreenInPlace(windowWidth, windowHeight)
-    var inPlaceFullscreen by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(fullscreenInPlace, videoPresentation) {
-        if (!fullscreenInPlace || !videoPresentation) inPlaceFullscreen = false
-    }
-    val videoFullscreen = videoPresentation && if (fullscreenInPlace) inPlaceFullscreen else fullscreenRequested
-    val enterFullscreen = {
-        if (fullscreenInPlace) {
-            inPlaceFullscreen = true
-        } else {
-            fullscreenRequested = true
-        }
-    }
-    val exitFullscreen = {
-        if (fullscreenInPlace) {
-            inPlaceFullscreen = false
-        } else {
-            fullscreenRequested = false
-        }
-    }
-    val videoStatus = if (fullVideoMode && !videoMode) stringResource(
-        if (fullVideoSearching) Res.string.video_searching else Res.string.video_missing,
-    ) else null
-    var canvasAspect by remember(canvas?.url) { mutableFloatStateOf(promotedCanvas?.incomingAspect ?: 0f) }
-    // Whether the clip actually has a frame on screen right now, and one of
-    // them — used to blow the sleeve out to the full-bleed hero treatment and
-    // to re-tint the backdrop off the clip's own colours rather than the
-    // still sleeve's.
-    // All five keyed on the clip rather than the song, so a switch that keeps
-    // the same clip — the common case, same title, same search — carries them
-    // through untouched: the player never re-reports a first frame, the
-    // sleeve never flashes back in under a clip that never went away, and
-    // the Spotify deck keeps its state and captured measurements instead of
-    // snapping open mid-loop. A different clip resets them with itself.
-    val canvasRenderedState = remember(canvas?.url) { mutableStateOf(promotedCanvas?.incomingReady == true) }
-    var canvasSurfaceRendered by canvasRenderedState
-    val canvasRendered = canvasSurfaceRendered && !staticCanvasMix
-    RememberDisplayedAutoMixCanvas(canvasPair, coverEntry, canvas, canvasRendered)
-    var canvasFrame by remember(coverEntry, remoteArt, canvas?.url) { mutableStateOf<ImageBitmap?>(null) }
-    val canvasOwnsAmbient = pair?.started != true
-    val ambientCanvasKey = canvas?.url?.takeIf { canvasOwnsAmbient }?.let { Triple(coverEntry, remoteArt, it) }
-    // Spotify's phone presentation starts with the full control deck over its
-    // video. It leaves on a Canvas tap, or after the optional idle timeout.
-    var spotifyCanvasControlsOpen by remember(canvas?.url) { mutableStateOf(true) }
-    // Captured while the deck is fully laid out. SlidingPlayerDeck collapses
-    // that deck's measured height, which makes the weighted region grow;
-    // retaining both measurements keeps the credits' destination stationary.
-    var spotifyCanvasDeckHeight by remember(canvas?.url) { mutableStateOf(0.dp) }
-    var spotifyCanvasExpandedTopHeight by remember(canvas?.url) { mutableStateOf(0.dp) }
-    // How much of the still artwork the clip is covering, reported by the clip
-    // itself. Read from a draw scope rather than in composition: it moves every
-    // frame of the fade, and the still art it governs is an AsyncImage whose
-    // request is rebuilt on each pass and so would not be skipped.
-    val canvasCover = remember(canvas?.url) { mutableFloatStateOf(if (promotedCanvas?.incomingReady == true) 1f else 0f) }
-    // What the main player stands on — see [PlayerTheme].
-    val savedPlayerTheme by PlayerSettings.playerTheme.collectAsStateWithLifecycle()
-    val playerTheme = previewPlayerTheme ?: savedPlayerTheme
-    // Both meshes follow a playing clip's colours. The blurred still cover has
-    // nothing to re-tint, and each read is a GPU readback.
-    val tintsOffClip = playerTheme != PlayerTheme.SIMPLE
-    // How often those colours are re-read — see CanvasArtworkPlayer's
-    // refreshFrameEveryMs.
-    val meshRefreshMs = MESH_REFRESH_MS.takeIf { tintsOffClip }
-
-    val scrub = rememberPlayerScrub(song.videoId, position, durationMs)
-    // Read by the scrubber itself — see [PlayerScrubber.shown].
-    val shown: () -> Float = { scrub.shown(position.positionMs, durationMs) }
-    // Back restarts the track rather than stepping back once it is a few
-    // seconds in. Derived, so this scope hears about the playhead once, when
-    // it crosses that point, rather than on every tick.
-    val pastRestartPoint by remember(position) {
-        derivedStateOf { position.positionMs > BACK_RESTARTS_AFTER_MS }
-    }
-    // The queue lives inside the player, Apple-style, rather than in a sheet.
-    // Read once when this expanded-player instance is created. Every change is
-    // written below, so reopening the player (and a process restart) returns to
-    // the same surface on phones and tablets without making this UI state a
-    // continuously collected setting.
-    val restoredPlayerScreen = remember { PlayerSettings.lastPlayerScreen.value }
-    var queueOpen by remember {
-        mutableStateOf(restoredPlayerScreen == LastPlayerScreen.QUEUE)
-    }
-    val queueSelection = remember { QueueSelectionState() }
-    LaunchedEffect(queueOpen, controlsLocked) {
-        if (!queueOpen || controlsLocked) queueSelection.clear()
-    }
-    var lyricsOpen by remember {
-        mutableStateOf(restoredPlayerScreen == LastPlayerScreen.LYRICS)
-    }
-    val queueSlide = remember { mutableFloatStateOf(0f) }
-    // Expensive, song-scoped preparation is deliberately staggered. The small
-    // backdrop decode runs after the track hand-off has settled; lyrics and
-    // queue are then composed offscreen on separate beats rather than all three
-    // competing with the song change. Opening a panel early bypasses its wait.
-    var playerPrewarmStage by remember(song.videoId) { mutableIntStateOf(0) }
-    LaunchedEffect(song.videoId, alternateLayout, layoutPreview) {
-        if (alternateLayout || layoutPreview) return@LaunchedEffect
-        delay(600)
-        playerPrewarmStage = 1 // 128px backdrop decode + CPU blur
-        delay(650)
-        playerPrewarmStage = 2 // lyrics layout
-        delay(650)
-        playerPrewarmStage = 3 // queue layout and initial scroll
-    }
+    val media = rememberNowPlayingMediaState(args, prefs, modals, remoteArt)
+    with(media) {
     // Whether the lyrics or queue list is actively mid-scroll. The player's own
     // swipe gestures — skip-by-drag and the dismiss band — are suppressed for
     // as long as either is true, so a scroll that grazes past a list's edge
@@ -4330,7 +4614,7 @@ fun NowPlayingScreen(
                                                 else if (staticCanvasMix) {
                                                     if (clip.url == retiringCanvas?.url) retiringCanvasAlpha() else 0f
                                                 }
-                                                else if (incomingFullWindow) 1f - pair.standbyOpacity()
+                                                else if (incomingFullWindow) 1f - (pair?.standbyOpacity() ?: 0f)
                                                 else if (clip.source == CanvasSource.APPLE && coverLoaded()) clipTransitionAlpha()
                                                 else 1f
                                             },
@@ -5099,6 +5383,9 @@ fun NowPlayingScreen(
                 }
             }
         }
+    }
+    }
+    }
     }
     }
 }
