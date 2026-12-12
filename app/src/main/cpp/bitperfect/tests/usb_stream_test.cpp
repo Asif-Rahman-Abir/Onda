@@ -316,14 +316,18 @@ static void ringControllerStartsConservativePromotesAndLocksCeilingOnFault() {
     EXPECT(!fresh.maybePromote());
     EXPECT(fresh.active() == 32);
 
-    // 2. Promotion probe rollback restores previous tier and locks ceiling ONLY for current-epoch URBs.
+    // 2. Promotion probe rollback restores previous tier and locks ceiling ONLY for current-epoch URBs,
+    // and additional in-flight URBs from that same rejected probe do not cascade further step-downs.
     TransferRingController probeFail(kTargetTransferSlots);
     const uint64_t prePromoteEpoch = probeFail.epoch();
     EXPECT(probeFail.maybePromote());
+    const uint64_t probeEpoch = probeFail.epoch();
     EXPECT(probeFail.active() == 24 && probeFail.probing());
-    EXPECT(probeFail.epoch() > prePromoteEpoch);
-    EXPECT(probeFail.onFault(probeFail.epoch())); // true = rolled back promotion probe
+    EXPECT(probeEpoch > prePromoteEpoch);
+    EXPECT(probeFail.onFault(probeEpoch)); // true = rolled back promotion probe
     EXPECT(probeFail.active() == 16 && probeFail.ceiling() == 16 && !probeFail.probing());
+    EXPECT(probeFail.onFault(probeEpoch)); // still part of the same rejected probe -> no cascade to 12
+    EXPECT(probeFail.active() == 16 && probeFail.ceiling() == 16);
     EXPECT(!probeFail.maybePromote());
 
     // 2b. Fault from a stale pre-promotion URB during probing steps down below the old tier (not a probe blame).
@@ -333,6 +337,19 @@ static void ringControllerStartsConservativePromotesAndLocksCeilingOnFault() {
     EXPECT(staleFault.active() == 24 && staleFault.probing());
     EXPECT(!staleFault.onFault(oldEpoch)); // false = old 16-slot tier itself faulted -> 12
     EXPECT(staleFault.active() == 12 && staleFault.ceiling() == 12 && !staleFault.probing());
+
+    // 2c. Multiple in-flight URBs from an already-stepped-down epoch do not cascade 16 -> 12 -> 8 -> 6.
+    TransferRingController burst(kTargetTransferSlots);
+    const uint64_t initialEpoch = burst.epoch();
+    EXPECT(!burst.onFault(initialEpoch));
+    EXPECT(burst.active() == 12 && burst.ceiling() == 12);
+    EXPECT(!burst.onFault(initialEpoch)); // stale epoch ignored
+    EXPECT(burst.active() == 12 && burst.ceiling() == 12);
+    EXPECT(!burst.onFault(initialEpoch)); // stale epoch ignored
+    EXPECT(burst.active() == 12 && burst.ceiling() == 12);
+    // A fault from the new 12-slot epoch DOES step down to 8.
+    EXPECT(!burst.onFault(burst.epoch()));
+    EXPECT(burst.active() == 8 && burst.ceiling() == 8);
 
     // 3. Constrained host steps down 16 -> 12 -> 8 -> 6 and stays locked at each step.
     TransferRingController tight(kTargetTransferSlots);

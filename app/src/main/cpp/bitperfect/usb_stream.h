@@ -41,6 +41,7 @@ class TransferRingController {
     size_t active_;
     size_t previousActive_;
     uint64_t epoch_ = 1;
+    uint64_t rejectedProbeEpoch_ = 0;
     bool probing_ = false;
 
 public:
@@ -78,6 +79,7 @@ public:
         }
         previousActive_ = active_;
         active_ = next;
+        rejectedProbeEpoch_ = 0;
         ++epoch_;
         probing_ = true;
         return true;
@@ -85,15 +87,23 @@ public:
 
     // Steps active down and locks ceiling on any transfer or submit fault.
     // [faultEpoch] is the ring epoch when the failing URB was submitted (0 = current).
-    // Returns true ONLY if this fault came from an URB submitted at the newly promoted tier.
+    // Returns true ONLY if this fault came from an URB submitted at a promoted tier
+    // (including remaining in-flight URBs from an already-rolled-back promotion probe).
     bool onFault(uint64_t faultEpoch = 0) {
+        if (faultEpoch != 0 && faultEpoch == rejectedProbeEpoch_) {
+            return true;
+        }
         const bool fromCurrentEpoch = (faultEpoch == 0 || faultEpoch == epoch_);
         if (probing_ && fromCurrentEpoch) {
+            rejectedProbeEpoch_ = epoch_;
             active_ = std::clamp(previousActive_, kMinTransferSlots, active_);
             ceiling_ = active_;
             probing_ = false;
             ++epoch_;
             return true;
+        }
+        if (!probing_ && faultEpoch != 0 && faultEpoch < epoch_) {
+            return false;
         }
         const size_t failedTier = probing_ ? previousActive_ : active_;
         size_t next = kMinTransferSlots;
@@ -104,6 +114,7 @@ public:
         previousActive_ = active_;
         ceiling_ = active_;
         probing_ = false;
+        rejectedProbeEpoch_ = 0;
         ++epoch_;
         return false;
     }
@@ -115,6 +126,7 @@ public:
         previousActive_ = std::min(previousActive_, capped);
         ceiling_ = std::min(ceiling_, capped);
         probing_ = false;
+        rejectedProbeEpoch_ = 0;
         ++epoch_;
     }
 };

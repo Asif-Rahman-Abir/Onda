@@ -1042,6 +1042,7 @@ public:
             softFaultsInWindow = 0;
             softFaultWindowStart = primingSince;
             lastCleanSince = primingSince;
+            lastPromotedAt = primingSince;
             publishRingStats();
         };
         libusb_set_pollfd_notifiers(context, onPollFdChanged, onPollFdRemoved, &pollFdsDirty);
@@ -1094,6 +1095,7 @@ public:
                     primingSince = std::chrono::steady_clock::now();
                     softFaultWindowStart = primingSince;
                     lastCleanSince = primingSince;
+                    lastPromotedAt = primingSince;
                     state.changed.notify_all();
                 }
                 // Account for transfers that completed, playing or not, so a pause
@@ -1148,7 +1150,7 @@ public:
                 } else if (rec.hadCleanCompletion && state.playing) {
                     consecutiveBadUrbs = 0;
                     const auto now = std::chrono::steady_clock::now();
-                    if (ringController.probing() && now - lastPromotedAt >= std::chrono::milliseconds(1500)) {
+                    if (ringController.probing() && !priming && now - lastPromotedAt >= std::chrono::milliseconds(1500)) {
                         ringController.confirmProbe();
                     } else if (!ringController.probing() && !priming && !clockSuspect &&
                                now - lastCleanSince >= std::chrono::seconds(3)) {
@@ -1186,6 +1188,7 @@ public:
                     primingSince = std::chrono::steady_clock::now();
                     softFaultWindowStart = primingSince;
                     lastCleanSince = primingSince;
+                    lastPromotedAt = primingSince;
                     if (state.playing) continue;
                     state.fenced = true;
                 }

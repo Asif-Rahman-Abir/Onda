@@ -124,6 +124,8 @@ internal class UsbDirectTransport private constructor(
     private val volumeFeature: UsbVolume.Feature?,
     /** Vendor and product ids in hex, `VVVV:PPPP`: names the DAC without a name or serial. */
     val usbIds: String,
+    /** Ring-reset epoch captured at open/retune so a reset is never overwritten by a live handle. */
+    private val ceilingEpoch: Int = ringResetEpoch.get(),
 ) : BitPerfectTransport {
 
     /** The setup the DAC is streaming on, in fixed tokens, for diagnostics. */
@@ -275,7 +277,7 @@ internal class UsbDirectTransport private constructor(
     }
 
     private val openedAtMs = android.os.SystemClock.elapsedRealtime()
-    private var seenHealth: IntArray? = null
+    @Volatile private var seenHealth: IntArray? = null
     private var reportedUnderruns = false
     private var reportedRingCaps = false
     private var reportedFeedback = false
@@ -314,26 +316,30 @@ internal class UsbDirectTransport private constructor(
     }
 
     private val healthLock = Any()
-    private val ceilingEpoch = ringResetEpoch.get()
     /** Writes a line only when a counter moved: a clean stream never gets here with anything to say. */
-    private fun recordHealth(active: Long) = synchronized(healthLock) {
+    private fun recordHealth(active: Long, fromClose: Boolean = false) = synchronized(healthLock) {
         val now = runCatching { UsbDirectNative.stats(active) }.getOrNull() ?: return
         val before = seenHealth
         if (before != null && before.contentEquals(now)) return
         seenHealth = now
-        speedWindow.reset()
         val health = UsbHealth.of(now)
-        if (health.ringCeiling in 1 until UsbDirectNative.TARGET_SLOTS) {
+        val prev = before?.let(UsbHealth::of)
+        val onlyCleanSlotChange = prev != null &&
+            now.copyOfRange(0, 12).contentEquals(before.copyOfRange(0, 12)) &&
+            prev.lastFaultDetail == health.lastFaultDetail &&
+            prev.softGlitches == health.softGlitches
+        if (!fromClose && !onlyCleanSlotChange) {
+            speedWindow.reset()
+        }
+        if (!detached && health.ringCeiling in 1 until UsbDirectNative.TARGET_SLOTS) {
             recordLearnedRingCeiling(usbDeviceId, health.ringCeiling, ceilingEpoch)
         }
-        val healedChanged = before == null ||
+        val healedChanged = prev == null ||
             !now.copyOfRange(0, UsbHealth.HEAL_INTS).contentEquals(before.copyOfRange(0, UsbHealth.HEAL_INTS)) ||
-            UsbHealth.of(before).let {
-                it.lastFaultDetail != health.lastFaultDetail ||
-                    it.activeSlots != health.activeSlots ||
-                    it.ringCeiling != health.ringCeiling ||
-                    it.softGlitches != health.softGlitches
-            }
+            prev.lastFaultDetail != health.lastFaultDetail ||
+            prev.activeSlots != health.activeSlots ||
+            prev.ringCeiling != health.ringCeiling ||
+            prev.softGlitches != health.softGlitches
         if (health.needsLine && healedChanged) {
             com.music.bitchord.data.AppDiagnostics.recordUsb(health.line())
         }
@@ -499,6 +505,7 @@ internal class UsbDirectTransport private constructor(
             keepAliveSpeaker = keepAliveSpeaker,
             volumeFeature = volumeFeature,
             usbIds = usbIds,
+            ceilingEpoch = ceilingEpoch,
         )
         next.releaseLevel = releaseLevel
         handle = 0
@@ -508,7 +515,7 @@ internal class UsbDirectTransport private constructor(
     override fun close() {
         val closing = handle
         if (closing == 0L) return
-        recordHealth(closing)
+        recordHealth(closing, fromClose = true)
         SilentKeepAlive.pause()
         UsbHintSession.stop(closing)
         handle = 0
