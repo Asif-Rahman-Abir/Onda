@@ -729,7 +729,7 @@ fun DetailScreen(
     // (including in Pure Local Mode) and falls back silently when offline.
     val isGenericArtistName = remember(page.title) {
         val norm = page.title.trim().lowercase(java.util.Locale.ROOT)
-        norm.isEmpty() || norm in setOf("unknown", "unknown artist", "various", "various artists", "<unknown>")
+        norm.isEmpty() || norm in GENERIC_ARTIST_NAMES
     }
     var appleArt by remember(page.browseId) {
         mutableStateOf(if (isArtistLayout && !isGenericArtistName) AppleArtistArtRepository.cached(page.browseId) else null)
@@ -2285,7 +2285,11 @@ private fun ReleaseHeader(
     val artist = songs.firstOrNull()
     val localRoot = LocalGroups.folderOf(page.browseId)
     val artistTargetId = if (localRoot != null && page.type == BrowseType.ALBUM && credit.isNotBlank()) {
-        LocalGroups.artistPageId(localRoot, credit)
+        if (credit.equals(LocalGroups.VARIOUS_ARTISTS, ignoreCase = true)) {
+            LocalGroups.albumArtistPageId(localRoot, LocalGroups.VARIOUS_ARTISTS)
+        } else {
+            LocalGroups.artistPageId(localRoot, credit)
+        }
     } else {
         artist?.artistId
     }
@@ -4584,6 +4588,9 @@ internal fun primaryArtistForArtworkLookup(raw: String): String {
 }
 
 private fun resolveLocalAlbumCanvasCredit(songs: List<Song>): String {
+    if (LocalGroups.resolvedAlbumCredit(songs) == LocalGroups.VARIOUS_ARTISTS) {
+        return LocalGroups.VARIOUS_ARTISTS
+    }
     val albumArtist = songs
         .mapNotNull { it.localAlbumArtist?.let(::primaryArtistForArtworkLookup)?.takeIf(String::isNotEmpty) }
         .groupingBy { it }
@@ -4604,7 +4611,16 @@ private val ARTIST_CREDIT_SPLIT_REGEX = Regex(
     """(?i)(?:\s*;\s*|\s+/\s+|\s+\bfeat\.?\b|\s+\bft\.?\b|\s+\bfeaturing\b)""",
 )
 private val TRACK_NUMBER_PREFIX_REGEX = Regex("""^\d{1,3}\s*(?:[-._)]\s+)""")
-private val GENERIC_ARTIST_NAMES = setOf("unknown", "unknown artist", "various", "various artists", "<unknown>")
+private val GENERIC_ARTIST_NAMES = setOf(
+    "unknown",
+    "unknown artist",
+    "various",
+    "various artists",
+    "va",
+    "v.a.",
+    "v.a",
+    "<unknown>",
+)
 
 internal fun localArtistAppleCatalogue(
     songs: List<Song>,

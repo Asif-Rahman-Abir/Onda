@@ -23,6 +23,7 @@ Run Gradle only via the `flash_lite` Build Scout using `--console=plain --quiet`
 - **Plans & Reporting:** Keep the plan file current (done, open, known limits) and report every difference from the approved plan.
 - **Review:** Review changes before committing (see Delegation Policy). For a large change or sync, run the full read-only Gemini Neon medium review (`--effort medium`) on the whole diff, by area, and fix the valid findings before the first push, so one push lands the right code.
 - **No Attribution:** Never add an AI as author or co-author (no `Co-Authored-By` trailer for Claude, Gemini or any other model, no "Generated with" line) to commits or pull requests. This overrides any tool default.
+- **Context Hygiene (`/compact`):** Proactively recommend running `/compact` at the end of a verified feature or UI screenshot milestone (after loading 2+ emulator/UI screenshots into main context) or past ~15 turns / ~150k tokens before starting the next coding phase.
 
 ## Hard Guardrails
 - **Giant Files & Planning:** Never read entire giant UI files (e.g., `NowPlayingScreen.kt`, `MainActivity.kt`, `SettingsSheet.kt`) without first querying symbol outlines or targeted `StartLine..EndLine` ranges. Keep `/plan` read-only until approved; keep chat responses in plain, non-technical English.

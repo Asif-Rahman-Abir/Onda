@@ -513,4 +513,223 @@ class LocalGroupsTest {
             com.music.bitchord.data.canvas.CanvasRepository.cleanArtistForLookup("AC/DC"),
         )
     }
+
+    @Test
+    fun variousArtists_untaggedMultiDiscCompilationGroupsIntoSingleAlbum() {
+        val tracks = listOf(
+            Song(
+                videoId = "ost1",
+                title = "Opening",
+                artist = "Artist One",
+                thumbnailUrl = null,
+                albumName = "Movie OST",
+                trackNumber = 1,
+                localPath = "/storage/emulated/0/Music/Movie OST/CD1/01.flac",
+            ),
+            Song(
+                videoId = "ost2",
+                title = "Chase",
+                artist = "Artist Two",
+                thumbnailUrl = null,
+                albumName = "Movie OST",
+                trackNumber = 2,
+                localPath = "/storage/emulated/0/Music/Movie OST/CD1/02.flac",
+            ),
+            Song(
+                videoId = "ost3",
+                title = "Finale",
+                artist = "Artist Three",
+                thumbnailUrl = null,
+                albumName = "Movie OST",
+                trackNumber = 3,
+                localPath = "/storage/emulated/0/Music/Movie OST/CD2/01.flac",
+            ),
+        )
+
+        val albums = LocalGroups.albumsOf("local:all", tracks, emptyList())
+        assertEquals(1, albums.size)
+        assertEquals("Movie OST", albums.single().title)
+        assertEquals(LocalGroups.VARIOUS_ARTISTS, albums.single().subtitle)
+        assertEquals(
+            listOf("ost1", "ost2", "ost3"),
+            LocalGroups.songsOf(albums.single().browseId, tracks, useCachedGroup = false).map { it.videoId },
+        )
+
+        // Album Artists routes auto-detected compilation tracks under Various Artists;
+        // Artists keeps every individual performing artist browsable.
+        val albumArtists = LocalGroups.artistsOf("local:all", tracks, albumArtists = true)
+        assertEquals(listOf(LocalGroups.VARIOUS_ARTISTS), albumArtists.map { it.title })
+        assertEquals(
+            setOf("ost1", "ost2", "ost3"),
+            LocalGroups.songsOf(albumArtists.single().browseId, tracks, useCachedGroup = false).map { it.videoId }.toSet(),
+        )
+
+        val performers = LocalGroups.artistsOf("local:all", tracks, albumArtists = false)
+        assertEquals(listOf("Artist One", "Artist Three", "Artist Two"), performers.map { it.title })
+    }
+
+    @Test
+    fun variousArtists_mergesAliasesAndBlankTagsIntoOneAlbumAndAlbumArtist() {
+        val tracks = listOf(
+            Song(
+                videoId = "va1",
+                title = "Track 1",
+                artist = "Singer A",
+                thumbnailUrl = null,
+                albumName = "Summer Hits",
+                localAlbumArtist = "Various Artists",
+                trackNumber = 1,
+                localPath = "/storage/emulated/0/Music/Summer Hits/01.mp3",
+            ),
+            Song(
+                videoId = "va2",
+                title = "Track 2",
+                artist = "Singer B",
+                thumbnailUrl = null,
+                albumName = "Summer Hits",
+                localAlbumArtist = "various artists",
+                trackNumber = 2,
+                localPath = "/storage/emulated/0/Music/Summer Hits/02.mp3",
+            ),
+            Song(
+                videoId = "va3",
+                title = "Track 3",
+                artist = "Singer C",
+                thumbnailUrl = null,
+                albumName = "Summer Hits",
+                localAlbumArtist = "VA",
+                trackNumber = 3,
+                localPath = "/storage/emulated/0/Music/Summer Hits/03.mp3",
+            ),
+            Song(
+                videoId = "va4",
+                title = "Track 4",
+                artist = "Singer D",
+                thumbnailUrl = null,
+                albumName = "Summer Hits",
+                localAlbumArtist = "V.A.",
+                trackNumber = 4,
+                localPath = "/storage/emulated/0/Music/Summer Hits/04.mp3",
+            ),
+            Song(
+                videoId = "va5",
+                title = "Track 5",
+                artist = "Singer E",
+                thumbnailUrl = null,
+                albumName = "Summer Hits",
+                localAlbumArtist = null,
+                trackNumber = 5,
+                localPath = "/storage/emulated/0/Music/Summer Hits/05.mp3",
+            ),
+        )
+
+        val albums = LocalGroups.albumsOf("local:all", tracks, emptyList())
+        assertEquals(1, albums.size)
+        assertEquals(LocalGroups.VARIOUS_ARTISTS, albums.single().subtitle)
+        assertEquals(5, LocalGroups.songsOf(albums.single().browseId, tracks, useCachedGroup = false).size)
+
+        val albumArtists = LocalGroups.artistsOf("local:all", tracks, albumArtists = true)
+        assertEquals(listOf(LocalGroups.VARIOUS_ARTISTS), albumArtists.map { it.title })
+        assertEquals(5, LocalGroups.songsOf(albumArtists.single().browseId, tracks, useCachedGroup = false).size)
+    }
+
+    @Test
+    fun variousArtists_keepsSeparateSameTitledAlbumsDistinctAndPartiallyTaggedSoloTogether() {
+        val separateFolders = listOf(
+            Song(
+                videoId = "q1",
+                title = "Bohemian Rhapsody",
+                artist = "Queen",
+                thumbnailUrl = null,
+                albumName = "Greatest Hits",
+                localPath = "/storage/emulated/0/Music/Queen/Greatest Hits/01.flac",
+            ),
+            Song(
+                videoId = "bj1",
+                title = "Livin' on a Prayer",
+                artist = "Bon Jovi",
+                thumbnailUrl = null,
+                albumName = "Greatest Hits",
+                localPath = "/storage/emulated/0/Music/Bon Jovi/Greatest Hits/01.flac",
+            ),
+        )
+        val folderAlbums = LocalGroups.albumsOf("local:all", separateFolders, emptyList())
+        assertEquals(2, folderAlbums.size)
+        assertEquals(setOf("Queen", "Bon Jovi"), folderAlbums.map { it.subtitle }.toSet())
+
+        val flatFolderDistinctTags = listOf(
+            Song(
+                videoId = "fq1",
+                title = "Killer Queen",
+                artist = "Queen",
+                thumbnailUrl = null,
+                albumName = "Greatest Hits",
+                localAlbumArtist = "Queen",
+                localPath = "/storage/emulated/0/Music/Flat/01.flac",
+            ),
+            Song(
+                videoId = "fbj1",
+                title = "Always",
+                artist = "Bon Jovi",
+                thumbnailUrl = null,
+                albumName = "Greatest Hits",
+                localAlbumArtist = "Bon Jovi",
+                localPath = "/storage/emulated/0/Music/Flat/02.flac",
+            ),
+        )
+        val flatAlbums = LocalGroups.albumsOf("local:all", flatFolderDistinctTags, emptyList())
+        assertEquals(2, flatAlbums.size)
+        assertEquals(setOf("Queen", "Bon Jovi"), flatAlbums.map { it.subtitle }.toSet())
+
+        val partiallyTaggedSolo = listOf(
+            Song(
+                videoId = "ig1",
+                title = "IGOR'S THEME",
+                artist = "Tyler, The Creator",
+                thumbnailUrl = null,
+                albumName = "IGOR",
+                localAlbumArtist = "Tyler, The Creator",
+                localPath = "/storage/emulated/0/Music/IGOR/01.flac",
+            ),
+            Song(
+                videoId = "ig2",
+                title = "EARFQUAKE",
+                artist = "Tyler, The Creator feat. Playboi Carti",
+                thumbnailUrl = null,
+                albumName = "IGOR",
+                localAlbumArtist = null,
+                localPath = "/storage/emulated/0/Music/IGOR/02.flac",
+            ),
+        )
+        val soloAlbums = LocalGroups.albumsOf("local:all", partiallyTaggedSolo, emptyList())
+        assertEquals(1, soloAlbums.size)
+        assertEquals("Tyler, The Creator", soloAlbums.single().subtitle)
+        val soloAlbumArtists = LocalGroups.artistsOf("local:all", partiallyTaggedSolo, albumArtists = true)
+        assertEquals(listOf("Tyler, The Creator"), soloAlbumArtists.map { it.title })
+
+        // Untagged solo album with featured guests keeps the primary artist instead of becoming Various Artists.
+        val untaggedWithFeatures = listOf(
+            Song(
+                videoId = "uf1",
+                title = "IGOR'S THEME",
+                artist = "Tyler, The Creator",
+                thumbnailUrl = null,
+                albumName = "IGOR",
+                localPath = "/storage/emulated/0/Music/IGOR/01.flac",
+            ),
+            Song(
+                videoId = "uf2",
+                title = "EARFQUAKE",
+                artist = "Tyler, The Creator feat. Playboi Carti",
+                thumbnailUrl = null,
+                albumName = "IGOR",
+                localPath = "/storage/emulated/0/Music/IGOR/02.flac",
+            ),
+        )
+        val featAlbums = LocalGroups.albumsOf("local:all", untaggedWithFeatures, emptyList())
+        assertEquals(1, featAlbums.size)
+        assertEquals("Tyler, The Creator", featAlbums.single().subtitle)
+        val featAlbumArtists = LocalGroups.artistsOf("local:all", untaggedWithFeatures, albumArtists = true)
+        assertEquals(listOf("Tyler, The Creator"), featAlbumArtists.map { it.title })
+    }
 }

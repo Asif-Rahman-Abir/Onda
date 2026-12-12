@@ -48,6 +48,8 @@ object LocalGroups {
      * segment of its own, so it is never mistaken for one of the folders.
      */
     const val PREFIX = "local:group:"
+    const val VARIOUS_ARTISTS = "Various Artists"
+    private val VARIOUS_ARTISTS_LOWER = VARIOUS_ARTISTS.lowercase(Locale.ROOT)
     private const val ALBUM = "album"
     private const val ARTIST = "artist"
     private const val ALBUM_ARTIST = "album-artist"
@@ -56,9 +58,69 @@ object LocalGroups {
     private const val GENRE = "genre"
     private const val YEAR = "year"
 
+    private val VARIOUS_ARTISTS_ALIASES = setOf(
+        "various artists",
+        "various",
+        "va",
+        "v.a.",
+        "v.a",
+    )
+
+    private val PRIMARY_ARTIST_SPLIT_REGEX = Regex(
+        """(?i)(?:\s*;\s*|\s+/\s+|\s+\bfeat\.?\b|\s+\bft\.?\b|\s+\bfeaturing\b)""",
+    )
+
+    private fun primaryPerformer(raw: String): String =
+        raw.split(PRIMARY_ARTIST_SPLIT_REGEX, limit = 2)
+            .firstOrNull()
+            .orEmpty()
+            .trimEnd(',', ';', '/', '&', '-')
+            .trim()
+
+    /**
+     * Normalizes an explicit `ALBUMARTIST` tag, collapsing common compilation aliases
+     * (`Various Artists`, `various artists`, `Various`, `VA`, `V.A.`) into [VARIOUS_ARTISTS].
+     */
+    fun normalizeAlbumArtist(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return if (trimmed.lowercase(Locale.ROOT) in VARIOUS_ARTISTS_ALIASES) VARIOUS_ARTISTS else trimmed
+    }
+
+    /**
+     * Resolves the display credit for a single album's tracks (HiBy-style):
+     * - Explicit `ALBUMARTIST` tags win when present (normalized via [normalizeAlbumArtist]);
+     *   any `Various Artists` tag or conflicting explicit album artists resolve to [VARIOUS_ARTISTS].
+     * - When no track carries an explicit `ALBUMARTIST`, a single distinct primary performing artist
+     *   (ignoring `feat.`/`ft.`/`;` guest credits) keeps that artist's name while 2+ distinct primary
+     *   performing artists resolve to [VARIOUS_ARTISTS].
+     */
+    fun resolvedAlbumCredit(songs: List<Song>): String {
+        if (songs.isEmpty()) return ""
+        val explicit = LinkedHashMap<String, String>()
+        for (song in songs) {
+            val normalized = normalizeAlbumArtist(song.localAlbumArtist) ?: continue
+            if (normalized == VARIOUS_ARTISTS) return VARIOUS_ARTISTS
+            explicit.putIfAbsent(normalized.lowercase(Locale.ROOT), normalized)
+            if (explicit.size > 1) return VARIOUS_ARTISTS
+        }
+        if (explicit.size == 1) return explicit.values.first()
+
+        val performers = LinkedHashMap<String, String>()
+        for (song in songs) {
+            val artist = primaryPerformer(song.artist).takeIf { it.isNotEmpty() } ?: continue
+            val normalized = normalizeAlbumArtist(artist) ?: artist
+            if (normalized == VARIOUS_ARTISTS) return VARIOUS_ARTISTS
+            performers.putIfAbsent(normalized.lowercase(Locale.ROOT), normalized)
+            if (performers.size > 1) return VARIOUS_ARTISTS
+        }
+        return performers.values.firstOrNull().orEmpty()
+    }
+
     fun albumPageId(folderId: String, name: String): String = pageId(ALBUM, folderId, name)
 
     fun artistPageId(folderId: String, name: String): String = pageId(ARTIST, folderId, name)
+
+    fun albumArtistPageId(folderId: String, name: String): String = pageId(ALBUM_ARTIST, folderId, name)
 
     /** One directory on the device, by its full path — see [foldersOf]. */
     fun directoryPageId(folderId: String, path: String): String = pageId(FOLDER, folderId, path)
@@ -115,8 +177,14 @@ object LocalGroups {
         val group = parse(browseId) ?: return emptyList()
         return when (group.kind) {
             ALBUM -> folderSongs.filter { it.albumName == group.name }.sortedForAlbum()
-            RELEASE -> folderSongs.filter { it.releaseKey() == group.name }.sortedForAlbum()
-            ALBUM_ARTIST -> folderSongs.filter { it.albumCredit() == group.name }.sortedByTitle()
+            RELEASE -> {
+                val keys = releaseKeysFor(folderSongs)
+                folderSongs.filter { keys[it] == group.name }.sortedForAlbum()
+            }
+            ALBUM_ARTIST -> {
+                val credits = effectiveAlbumArtistsFor(folderSongs)
+                folderSongs.filter { (credits[it] ?: it.albumCredit()).equals(group.name, ignoreCase = true) }.sortedByTitle()
+            }
             FOLDER -> {
                 val target = group.name.replace('\\', '/').trimEnd('/').ifEmpty { "/" }
                 val prefix = if (target == "/") "/" else "$target/"
@@ -172,8 +240,9 @@ object LocalGroups {
             )
         }
         val claimed = asked.mapTo(HashSet()) { it.title.lowercase(Locale.ROOT) }
+        val releaseKeys = if (folderId == "local:all") releaseKeysFor(songs) else null
         val derived = songs
-            .groupBy { if (folderId == "local:all") it.releaseKey() else it.albumName }
+            .groupBy { if (releaseKeys != null) releaseKeys[it] else it.albumName }
             .mapNotNull { (key, group) ->
                 val name = group.first().albumName ?: singlesTitle
                 // Null is every track that never said what release it was off,
@@ -194,12 +263,28 @@ object LocalGroups {
      * The Artists tab, by name. No cover of their own: a track's sleeve is not
      * a picture of whoever made it, so the page opens on a placeholder.
      */
-    fun artistsOf(folderId: String, songs: List<Song>, albumArtists: Boolean = false): List<LocalGroup> =
-        songs.groupBy { if (albumArtists) it.albumCredit() else it.artist }
-            .map { (name, group) -> artist(folderId, name, group).let {
-                if (albumArtists) it.copy(browseId = pageId(ALBUM_ARTIST, folderId, name)) else it
-            } }
-            .sortedBy { it.title.lowercase(Locale.ROOT) }
+    fun artistsOf(folderId: String, songs: List<Song>, albumArtists: Boolean = false): List<LocalGroup> {
+        if (!albumArtists) {
+            return songs.groupBy { it.artist }
+                .map { (name, group) -> artist(folderId, name, group) }
+                .sortedBy { it.title.lowercase(Locale.ROOT) }
+        }
+        val effective = effectiveAlbumArtistsFor(songs)
+        val displayByKey = HashMap<String, String>()
+        return songs.groupBy { song ->
+            val credit = effective[song] ?: song.albumCredit()
+            val key = credit.lowercase(Locale.ROOT)
+            if (key == VARIOUS_ARTISTS_LOWER) {
+                displayByKey[key] = VARIOUS_ARTISTS
+            } else {
+                displayByKey.putIfAbsent(key, credit)
+            }
+            key
+        }.map { (key, group) ->
+            val name = displayByKey[key].orEmpty()
+            artist(folderId, name, group).copy(browseId = pageId(ALBUM_ARTIST, folderId, name))
+        }.sortedBy { it.title.lowercase(Locale.ROOT) }
+    }
 
     /**
      * The Folders tab: every directory on the device holding any of [songs],
@@ -347,7 +432,7 @@ object LocalGroups {
     private fun album(folderId: String, name: String, songs: List<Song>) = LocalGroup(
         browseId = albumPageId(folderId, name),
         title = name,
-        subtitle = songs.firstOrNull()?.albumCredit().orEmpty(),
+        subtitle = resolvedAlbumCredit(songs),
         thumbnailUrl = bestCover(songs),
         type = BrowseType.ALBUM,
         songs = songs.sortedForAlbum(),
@@ -433,7 +518,7 @@ object LocalGroups {
     private fun Song.yearKey(): String =
         localYear?.takeIf { it > 0 }?.toString() ?: UNKNOWN_YEAR_KEY
 
-    private fun Song.albumCredit() = localAlbumArtist ?: artist
+    private fun Song.albumCredit() = normalizeAlbumArtist(localAlbumArtist) ?: artist
 
     // Process-scoped cache keyed by the current songs list identity so pushing into
     // Process-scoped cache keyed by the songs list identity + size so pushing into
@@ -581,14 +666,88 @@ object LocalGroups {
     private val DISC_DIR_REGEX = Regex("""(?i)(cd|disc|disk)[ _-]*[0-9]+""")
     private val VOLUME_ID_REGEX = Regex("(?i)[0-9a-f]{4}-[0-9a-f]{4}")
 
-    private fun Song.releaseKey(): String {
-        val title = albumName ?: return "untagged"
-        val root = directory()?.let { path ->
+    private fun Song.albumRoot(): String =
+        directory()?.let { path ->
             if (DISC_DIR_REGEX.matches(path.substringAfterLast('/'))) {
                 path.substringBeforeLast('/', path)
             } else path
         }.orEmpty()
-        return listOf(title, albumCredit(), root).joinToString("") { "${it.length}:$it" }
+
+    /**
+     * Computes stable release keys for [songs] (HiBy-style compilation grouping):
+     * - Tracks sharing the same `(albumTitle, albumRoot)` (with `CD1`/`CD2`/`Disc N` collapsed)
+     *   stay together in one album when they are untagged, tagged `Various Artists` (or aliases),
+     *   or share a single explicit `ALBUMARTIST`.
+     * - Only when the same flat `(albumTitle, albumRoot)` contains 2+ distinct explicit non-VA
+     *   `ALBUMARTIST` tags (e.g. `Greatest Hits` by Queen and `Greatest Hits` by Bon Jovi in one
+     *   flat folder) are they split by explicit album artist.
+     */
+    private fun releaseKeysFor(songs: List<Song>): java.util.IdentityHashMap<Song, String> {
+        val explicitArtistsByFolderAlbum = HashMap<String, MutableSet<String>>()
+        for (song in songs) {
+            val titleLower = song.albumName?.trim()?.takeIf { it.isNotEmpty() }?.lowercase(Locale.ROOT) ?: continue
+            val explicit = normalizeAlbumArtist(song.localAlbumArtist)
+                ?.takeUnless { it == VARIOUS_ARTISTS }
+                ?.lowercase(Locale.ROOT)
+                ?: continue
+            val folderAlbumKey = "${titleLower.length}:$titleLower|${song.albumRoot()}"
+            explicitArtistsByFolderAlbum.getOrPut(folderAlbumKey) { HashSet(2) }.add(explicit)
+        }
+        val keys = java.util.IdentityHashMap<Song, String>(songs.size)
+        for (song in songs) {
+            val titleLower = song.albumName?.trim()?.takeIf { it.isNotEmpty() }?.lowercase(Locale.ROOT)
+            if (titleLower == null) {
+                keys[song] = "untagged"
+                continue
+            }
+            val root = song.albumRoot()
+            val folderAlbumKey = "${titleLower.length}:$titleLower|$root"
+            val needsArtistSplit = (explicitArtistsByFolderAlbum[folderAlbumKey]?.size ?: 0) > 1
+            val discriminator = if (needsArtistSplit) {
+                normalizeAlbumArtist(song.localAlbumArtist)
+                    ?.takeUnless { it == VARIOUS_ARTISTS }
+                    ?.lowercase(Locale.ROOT)
+                    .orEmpty()
+            } else {
+                ""
+            }
+            keys[song] = listOf(titleLower, discriminator, root).joinToString("") { "${it.length}:$it" }
+        }
+        return keys
+    }
+
+    /**
+     * Computes each song's effective Album Artist across [songs]:
+     * - Explicit `ALBUMARTIST` tags are normalized (collapsing `VA`/`V.A.`/`Various` into [VARIOUS_ARTISTS]).
+     * - Tracks without an explicit `ALBUMARTIST` inherit their release bucket's [resolvedAlbumCredit]
+     *   when they belong to an album (routing untagged multi-artist compilations under [VARIOUS_ARTISTS]),
+     *   falling back to `song.artist` for standalone untagged tracks.
+     */
+    private fun effectiveAlbumArtistsFor(songs: List<Song>): java.util.IdentityHashMap<Song, String> {
+        val releaseKeys = releaseKeysFor(songs)
+        val buckets = HashMap<String, ArrayList<Song>>()
+        for (song in songs) {
+            val key = releaseKeys[song] ?: continue
+            if (key != "untagged") {
+                buckets.getOrPut(key) { ArrayList(4) }.add(song)
+            }
+        }
+        val creditByRelease = HashMap<String, String>(buckets.size)
+        for ((key, group) in buckets) {
+            creditByRelease[key] = resolvedAlbumCredit(group)
+        }
+        val result = java.util.IdentityHashMap<Song, String>(songs.size)
+        for (song in songs) {
+            val explicit = normalizeAlbumArtist(song.localAlbumArtist)
+            if (explicit != null) {
+                result[song] = explicit
+            } else {
+                val key = releaseKeys[song]
+                val resolved = if (key != null && key != "untagged") creditByRelease[key].orEmpty() else ""
+                result[song] = resolved.ifBlank { song.artist }
+            }
+        }
+        return result
     }
 
     /** Hierarchical view of a single directory in the Nested Folder Tree. */
