@@ -30,5 +30,6 @@ Run `/neon-review` in any active Git worktree before committing:
      - USB DAC bit-perfect and volume rules (saved per-DAC level, else 40% start via `DacMemory`; see [BITPERFECT-ROUTING](../../docs/BITPERFECT-ROUTING.md))
      - `MainActivity.BitChordApp` 64 KB limit, safe-area insets (`ModalBottomSheet`/`Dialog`/`Popup`), and `reduceAnimation`/`reduceDynamicBlur`/Light-Dark theme parity.
 4. **Fix confirmed edge cases** and re-run affected targeted tests via `gradle-ci-scout` before committing.
+5. **Optional 2nd-Pass Neon Review (Approval-Gated):** After fixing primary review findings, present a 1-line recommendation stating whether the primary review is enough (`Sonnet medium is enough`) or whether to spawn an extra Neon pass (`Recommend Neon low` or `Recommend Neon medium` per the risk rubric in `AGENTS.md`), and **wait for user approval** before spawning it. If approved, run read-only `agy --model gemini-4-neon-<low|medium> --effort <low|medium> --mode plan` on the updated diff, fix valid findings, and re-run targeted tests.
 
 > Part of the ReChord docs: see the [Documentation Map](../../AGENTS.md#documentation-map).

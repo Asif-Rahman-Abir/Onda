@@ -40,6 +40,6 @@ The user has pre-authorized this 3-tier model routing across all projects. Apply
 4. **Approval Gate:** Present the plan in plain English with a 1-line **Model & Effort Recommendation (`Low` / `Medium` / `High`)** for coding and wait for explicit approval.
 5. **Implement (lead agent):** Apply the concrete spec in small surgical edits.
 6. **Verify & Failure Loop (`flash_lite` + `android preview`):** Run targeted `--console=plain --quiet` Gradle checks on `flash_lite` (with `NotificationTimeoutSeconds`, never polling `manage_task`). If a build/test fails, the lead agent diagnoses the exact error and fixes it.
-7. **Pre-Commit Audit (`/neon-review`):** Run the read-only Gemini Neon medium review on the active worktree's `git diff` and patch any confirmed concurrency, recomposition, or nullability findings before committing.
+7. **Pre-Commit Audit (`/neon-review`):** Run the read-only primary review (other model at `--effort medium`) on the active worktree's `git diff` and patch any confirmed concurrency, recomposition, or nullability findings. Then emit a 1-line 2nd-pass recommendation (`Primary review is enough`, `Recommend Neon low`, or `Recommend Neon medium` per `AGENTS.md`) and wait for user approval before spawning an optional 2nd-pass Neon review.
 
 > Part of the ReChord docs: see the [Documentation Map](../../../AGENTS.md#documentation-map).
