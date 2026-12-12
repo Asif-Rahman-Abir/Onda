@@ -1893,4 +1893,6 @@
     <string name="artwork_apply">Übernehmen</string>
     <string name="artwork_tracks_count">%1$d Titel</string>
     <string name="artwork_reset_done">Cover zurückgesetzt</string>
+    <string name="local_switch_to_tabs">Zu Tabs wechseln</string>
+    <string name="local_switch_to_hub">Zum Menü wechseln</string>
 </resources>

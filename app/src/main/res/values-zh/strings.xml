@@ -1860,4 +1860,6 @@
     <string name="artwork_apply">应用</string>
     <string name="artwork_tracks_count">%1$d 首歌曲</string>
     <string name="artwork_reset_done">封面已重置</string>
+    <string name="local_switch_to_tabs">切换到标签页</string>
+    <string name="local_switch_to_hub">切换到菜单</string>
 </resources>

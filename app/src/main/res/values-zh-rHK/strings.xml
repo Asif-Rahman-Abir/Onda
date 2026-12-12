@@ -1855,4 +1855,6 @@
     <string name="artwork_apply">套用</string>
     <string name="artwork_tracks_count">%1$d 首歌曲</string>
     <string name="artwork_reset_done">已重設封面</string>
+    <string name="local_switch_to_tabs">切換至分頁</string>
+    <string name="local_switch_to_hub">切換至選單</string>
 </resources>

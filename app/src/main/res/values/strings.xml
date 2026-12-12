@@ -1768,4 +1768,6 @@
     <string name="artwork_apply">Apply</string>
     <string name="artwork_tracks_count">%1$d tracks</string>
     <string name="artwork_reset_done">Artwork reset</string>
+    <string name="local_switch_to_tabs">Switch to Tabs</string>
+    <string name="local_switch_to_hub">Switch to Menu</string>
 </resources>

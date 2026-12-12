@@ -134,7 +134,24 @@ internal object LocalLibraryIndex {
     private val artworkLock = Any()
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Volatile private var cached: SavedV2? = null
+    @Volatile private var cachedStrong: SavedV2? = null
+    @Volatile private var cachedSoft: java.lang.ref.SoftReference<SavedV2>? = null
+    private var cached: SavedV2?
+        get() = cachedStrong ?: cachedSoft?.get()
+        set(value) {
+            if (value == null) {
+                cachedStrong = null
+                cachedSoft = null
+            } else if (value.entries.size >= LARGE_LIBRARY_RAM_THRESHOLD) {
+                // Large (5k+) libraries use SoftReference so GC reclaims the duplicate
+                // index before OutOfMemoryError without re-parsing JSON while RAM is free.
+                cachedStrong = null
+                cachedSoft = java.lang.ref.SoftReference(value)
+            } else {
+                cachedStrong = value
+                cachedSoft = null
+            }
+        }
     @Volatile private var pendingSave: SavedV2? = null
     private var saveRetry: Job? = null
     private var automaticRefresh: Job? = null
@@ -1342,8 +1359,13 @@ internal object LocalLibraryIndex {
         }
     }
 
+    private const val LARGE_LIBRARY_RAM_THRESHOLD = 5_000
+
     private fun publishSongs(gen: Long, songs: List<Song>) = synchronized(jobsLock) {
-        if (scanGeneration.get() == gen && !mutableClearing.value) mutableSongs.value = songs
+        if (scanGeneration.get() == gen && !mutableClearing.value) {
+            if (mutableSongs.value !== songs) LocalGroups.evictStaleListCaches(songs)
+            mutableSongs.value = songs
+        }
     }
 
     private fun updateScanProgress(gen: Long, next: ScanProgress) = synchronized(jobsLock) {

@@ -1740,4 +1740,6 @@
     <string name="artwork_apply">적용</string>
     <string name="artwork_tracks_count">%1$d곡</string>
     <string name="artwork_reset_done">아트워크가 초기화되었습니다</string>
+    <string name="local_switch_to_tabs">탭 보기로 전환</string>
+    <string name="local_switch_to_hub">메뉴 보기로 전환</string>
 </resources>

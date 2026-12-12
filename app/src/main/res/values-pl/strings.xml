@@ -1951,4 +1951,6 @@
     <string name="artwork_apply">Zastosuj</string>
     <string name="artwork_tracks_count">%1$d utworów</string>
     <string name="artwork_reset_done">Przywrócono okładkę</string>
+    <string name="local_switch_to_tabs">Przełącz na karty</string>
+    <string name="local_switch_to_hub">Przełącz na menu</string>
 </resources>

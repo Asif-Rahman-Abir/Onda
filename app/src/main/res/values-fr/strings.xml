@@ -1894,4 +1894,6 @@
     <string name="artwork_apply">Appliquer</string>
     <string name="artwork_tracks_count">%1$d titres</string>
     <string name="artwork_reset_done">Pochette réinitialisée</string>
+    <string name="local_switch_to_tabs">Passer aux onglets</string>
+    <string name="local_switch_to_hub">Passer au menu</string>
 </resources>

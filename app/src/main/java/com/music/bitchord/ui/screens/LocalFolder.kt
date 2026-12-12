@@ -528,7 +528,9 @@ fun rememberLocalFolderGroups(
     // so entering Local Music never fights page-transition animations or Coil decoders.
     val sortsKey = folder.state.groupSorts
     LaunchedEffect(browseId, input, singlesTitle, hiResTag, sortsKey, scanActive) {
-        if (scanActive || songs.isEmpty()) return@LaunchedEffect
+        // Skip eager background prewarming on huge (>10k track) libraries to avoid
+        // multiplying peak RAM; tabs compute on demand when opened.
+        if (scanActive || songs.isEmpty() || songs.size > 10_000) return@LaunchedEffect
         kotlinx.coroutines.delay(400L)
         withContext(Dispatchers.Default) {
             for (t in folder.tabs) {

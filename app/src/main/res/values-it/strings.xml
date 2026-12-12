@@ -1832,4 +1832,6 @@
     <string name="artwork_apply">Applica</string>
     <string name="artwork_tracks_count">%1$d brani</string>
     <string name="artwork_reset_done">Copertina ripristinata</string>
+    <string name="local_switch_to_tabs">Passa alle schede</string>
+    <string name="local_switch_to_hub">Passa al menu</string>
 </resources>

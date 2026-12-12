@@ -1860,4 +1860,6 @@
     <string name="artwork_apply">Terapkan</string>
     <string name="artwork_tracks_count">%1$d lagu</string>
     <string name="artwork_reset_done">Sampul diatur ulang</string>
+    <string name="local_switch_to_tabs">Beralih ke Tab</string>
+    <string name="local_switch_to_hub">Beralih ke Menu</string>
 </resources>

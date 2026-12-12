@@ -1861,4 +1861,6 @@
     <string name="artwork_apply">適用</string>
     <string name="artwork_tracks_count">%1$d 曲</string>
     <string name="artwork_reset_done">アートワークをリセットしました</string>
+    <string name="local_switch_to_tabs">タブ表示に切り替え</string>
+    <string name="local_switch_to_hub">メニュー表示に切り替え</string>
 </resources>

@@ -1865,4 +1865,6 @@
     <string name="artwork_apply">Aplicar</string>
     <string name="artwork_tracks_count">%1$d pistas</string>
     <string name="artwork_reset_done">Carátula restablecida</string>
+    <string name="local_switch_to_tabs">Cambiar a pestañas</string>
+    <string name="local_switch_to_hub">Cambiar a menú</string>
 </resources>

@@ -1898,4 +1898,6 @@
     <string name="artwork_apply">Aplicar</string>
     <string name="artwork_tracks_count">%1$d faixas</string>
     <string name="artwork_reset_done">Capa redefinida</string>
+    <string name="local_switch_to_tabs">Alternar para abas</string>
+    <string name="local_switch_to_hub">Alternar para menu</string>
 </resources>

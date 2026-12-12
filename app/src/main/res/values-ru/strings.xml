@@ -1945,4 +1945,6 @@
     <string name="artwork_apply">Применить</string>
     <string name="artwork_tracks_count">%1$d треков</string>
     <string name="artwork_reset_done">Обложка сброшена</string>
+    <string name="local_switch_to_tabs">Переключить на вкладки</string>
+    <string name="local_switch_to_hub">Переключить на меню</string>
 </resources>

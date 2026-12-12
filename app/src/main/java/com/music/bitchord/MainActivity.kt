@@ -6782,6 +6782,14 @@ private fun FolderMenuOverlay(
             else AppSettings.setLocalMusicSort(option)
             onSortApplied()
         },
+        isHubLayout = isHub,
+        onToggleLocalLayout = if (isLocalRoot) ({
+            AppSettings.setLocalMusicLayout(
+                if (isHub) com.music.bitchord.data.settings.LocalMusicLayout.TABS
+                else com.music.bitchord.data.settings.LocalMusicLayout.HUB,
+            )
+            onDismiss()
+        }) else null,
         onToggleViewType = if (isHub) null else ({
             val next = if (viewType == LibraryViewType.GRID) LibraryViewType.LIST else LibraryViewType.GRID
             if (folderState != null) {
@@ -6812,15 +6820,25 @@ private fun FrostedFolderMenu(
     onManageFolders: (() -> Unit)? = null,
     onClearLibrary: (() -> Unit)? = null,
     onSort: (LocalMusicSort) -> Unit,
+    isHubLayout: Boolean = false,
+    onToggleLocalLayout: (() -> Unit)? = null,
     onToggleViewType: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     FrostedMenuPanel(hazeState = hazeState, onDismiss = onDismiss) {
         val grid = viewType == LibraryViewType.GRID
-        val hasViewSection = onToggleViewType != null || onToggleHiResOnly != null
+        val hasViewSection = onToggleLocalLayout != null || onToggleViewType != null || onToggleHiResOnly != null
         val hasSortSection = sorts.isNotEmpty()
         val hasActionsSection = onCustomizeCategories != null || onCreatePlaylist != null || onImportPlaylist != null ||
             onRefresh != null || onFullRescan != null || onManageFolders != null || onClearLibrary != null
+        onToggleLocalLayout?.let { toggleLayout ->
+            FrostedMenuRow(
+                label = stringResource(if (isHubLayout) R.string.local_switch_to_tabs else R.string.local_switch_to_hub),
+                checked = false,
+                onClick = toggleLayout,
+                icon = if (isHubLayout) BitChordIcons.ListView else BitChordIcons.GridView,
+            )
+        }
         onToggleViewType?.let { toggleView ->
             FrostedMenuRow(
                 label = stringResource(if (grid) R.string.switch_to_list_view else R.string.switch_to_grid_view),

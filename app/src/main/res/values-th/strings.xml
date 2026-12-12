@@ -1866,4 +1866,6 @@
     <string name="artwork_apply">นำไปใช้</string>
     <string name="artwork_tracks_count">%1$d เพลง</string>
     <string name="artwork_reset_done">รีเซ็ตภาพปกแล้ว</string>
+    <string name="local_switch_to_tabs">สลับไปมุมมองแท็บ</string>
+    <string name="local_switch_to_hub">สลับไปมุมมองเมนู</string>
 </resources>

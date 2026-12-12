@@ -453,13 +453,37 @@ object LocalGroups {
         return "${System.identityHashCode(songs)}:${songs.size}:$firstId:$lastId|$key"
     }
 
-    private fun trimCachesIfNeeded() {
-        if (groupTabCache.size > 16) groupTabCache.clear()
-        if (sortedGroupTabCache.size > 24) sortedGroupTabCache.clear()
-        if (sortedSongsCache.size > 12) sortedSongsCache.clear()
-        if (groupByIdCache.size > 2_000) groupByIdCache.clear()
-        if (letterPositionsCache.size > 32) letterPositionsCache.clear()
-        if (collageCoversCache.size > 512) collageCoversCache.clear()
+    private const val LARGE_LIBRARY_THRESHOLD = 5_000
+
+    private fun <K, V> trimMapToSize(map: java.util.concurrent.ConcurrentHashMap<K, V>, maxEntries: Int) {
+        if (map.size <= maxEntries) return
+        val iter = map.keys.iterator()
+        while (map.size > maxEntries && iter.hasNext()) {
+            iter.next()
+            iter.remove()
+        }
+    }
+
+    private fun trimCachesIfNeeded(songCount: Int = 0) {
+        val large = songCount >= LARGE_LIBRARY_THRESHOLD
+        trimMapToSize(groupTabCache, if (large) 4 else 16)
+        trimMapToSize(sortedGroupTabCache, if (large) 6 else 24)
+        trimMapToSize(sortedSongsCache, if (large) 2 else 12)
+        trimMapToSize(groupByIdCache, if (large) 500 else 2_000)
+        trimMapToSize(letterPositionsCache, if (large) 8 else 32)
+        trimMapToSize(collageCoversCache, if (large) 256 else 512)
+    }
+
+    /**
+     * Reclaims stale list-scoped entries when [LocalLibraryIndex] publishes a new
+     * list instance while keeping [groupByIdCache] intact so open detail screens
+     * never flicker or miss.
+     */
+    internal fun evictStaleListCaches(activeSongs: List<Song>) {
+        val activePrefix = "${System.identityHashCode(activeSongs)}:${activeSongs.size}:"
+        groupTabCache.keys.removeIf { !it.startsWith(activePrefix) }
+        sortedGroupTabCache.keys.removeIf { !it.startsWith(activePrefix) }
+        sortedSongsCache.keys.removeIf { !it.startsWith(activePrefix) }
     }
 
     internal fun clearCaches() {
@@ -511,7 +535,7 @@ object LocalGroups {
         key: String,
         compute: () -> List<LocalGroup>,
     ): List<LocalGroup> {
-        trimCachesIfNeeded()
+        trimCachesIfNeeded(songs.size)
         return groupTabCache.computeIfAbsent(listScopedKey(songs, key)) {
             compute().also { groups ->
                 for (g in groups) {
@@ -535,7 +559,7 @@ object LocalGroups {
         alphabet: LocalAlphabet,
         computeBase: () -> List<LocalGroup>,
     ): List<LocalGroup> {
-        trimCachesIfNeeded()
+        trimCachesIfNeeded(songs.size)
         return sortedGroupTabCache.computeIfAbsent(listScopedKey(songs, "$tabKey|${sort.name}")) {
             val base = getOrComputeTabGroups(songs, tabKey, computeBase)
             base.sortedLocalGroups(sort, alphabet)
@@ -550,7 +574,7 @@ object LocalGroups {
         key: String,
         compute: () -> List<Song>,
     ): List<Song> {
-        trimCachesIfNeeded()
+        trimCachesIfNeeded(songs.size)
         return sortedSongsCache.computeIfAbsent(listScopedKey(songs, key)) { compute() }
     }
 

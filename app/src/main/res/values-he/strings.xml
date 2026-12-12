@@ -1898,4 +1898,6 @@
     <string name="artwork_apply">החל</string>
     <string name="artwork_tracks_count">%1$d שירים</string>
     <string name="artwork_reset_done">העטיפה אופסה</string>
+    <string name="local_switch_to_tabs">עבור ללשוניות</string>
+    <string name="local_switch_to_hub">עבור לתפריט</string>
 </resources>

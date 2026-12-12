@@ -1850,4 +1850,6 @@
     <string name="artwork_apply">Uygula</string>
     <string name="artwork_tracks_count">%1$d parça</string>
     <string name="artwork_reset_done">Kapak sıfırlandı</string>
+    <string name="local_switch_to_tabs">Sekmelere geç</string>
+    <string name="local_switch_to_hub">Menüye geç</string>
 </resources>
