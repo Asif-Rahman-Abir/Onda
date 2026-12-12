@@ -260,7 +260,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val prefs = rememberSettingsPrefs()
     with(prefs) {
-    val dolbyAtmosSupported = DeviceCodecs.playsDolbyAtmos
     val liquidGlassSupported = isGlassSupported()
     val playingDolbyAtmos = playingFormat?.isDolbyAtmos == true
     val localOnly = appMode == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY
@@ -562,39 +561,18 @@ fun SettingsScreen(
                 // second is true. The stored preference is left untouched either
                 // way — see [AppSettings.dolbyAtmos].
                 val dolbyAtmosTitle = stringResource(R.string.dolby_atmos)
-                val atmosSelectable = dolbyAtmosSupported || forceDolbyAtmos
-                row(dolbyAtmosTitle, "surround", "e-ac-3") {
-                    BypassedByBitPerfect(bitPerfectReady && !forceDolbyAtmos) {
-                        SettingsRow(
-                            iconPainter = painterResource(R.drawable.ic_dolby_atmos),
-                            title = dolbyAtmosTitle,
-                            subtitle = stringResource(
-                                if (atmosSelectable) {
-                                    R.string.dolby_atmos_subtitle
-                                } else {
-                                    R.string.dolby_atmos_unavailable
-                                },
-                            ),
-                            enabled = atmosSelectable,
-                            trailing = {
-                                IosSwitch(
-                                    checked = dolbyAtmos && atmosSelectable,
-                                    onCheckedChange = AppSettings::setDolbyAtmos,
-                                    enabled = atmosSelectable,
-                                )
-                            },
-                            onClick = { AppSettings.setDolbyAtmos(!dolbyAtmos) },
-                        )
-                    }
-                }
-                val forceDolbyAtmosTitle = stringResource(R.string.force_dolby_atmos)
-                row(forceDolbyAtmosTitle, "dolby", "atmos", "force", "usb", "bitperfect", "addon", divided = false) {
-                    SettingsSubRow(
-                        title = forceDolbyAtmosTitle,
-                        subtitle = stringResource(R.string.force_dolby_atmos_subtitle),
-                        checked = forceDolbyAtmos,
-                        onCheckedChange = AppSettings::setForceDolbyAtmos,
-                        titleMaxLines = 2,
+                row(dolbyAtmosTitle, "dolby", "atmos", "surround", "e-ac-3", "usb", "bitperfect", "addon", divided = false) {
+                    SettingsRow(
+                        iconPainter = painterResource(R.drawable.ic_dolby_atmos),
+                        title = dolbyAtmosTitle,
+                        subtitle = stringResource(R.string.dolby_atmos_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = dolbyAtmos,
+                                onCheckedChange = AppSettings::setDolbyAtmos,
+                            )
+                        },
+                        onClick = { AppSettings.setDolbyAtmos(!dolbyAtmos) },
                     )
                 }
                 }
@@ -1394,6 +1372,21 @@ fun SettingsScreen(
                             )
                         },
                         onClick = { AppSettings.setFullBleedDetailArtwork(!fullBleedDetailArtwork) },
+                    )
+                }
+                val detailMeshBackgroundTitle = stringResource(R.string.detail_mesh_background)
+                row(detailMeshBackgroundTitle, "mesh", "artwork", "album", "artist", "gradient", "blend") {
+                    SettingsRow(
+                        icon = SfIcons.Gradient,
+                        title = detailMeshBackgroundTitle,
+                        subtitle = stringResource(R.string.detail_mesh_background_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = detailMeshBackground,
+                                onCheckedChange = AppSettings::setDetailMeshBackground,
+                            )
+                        },
+                        onClick = { AppSettings.setDetailMeshBackground(!detailMeshBackground) },
                     )
                 }
                 val artistSignaturesTitle = stringResource(R.string.artist_signatures)
@@ -2576,7 +2569,6 @@ private class SettingsPrefs(
     val skipSilence: Boolean,
     val sleepTimerFadeOut: Boolean,
     val dolbyAtmos: Boolean,
-    val forceDolbyAtmos: Boolean,
     val directSourceStream: Boolean,
     val seamlessQualityUpgrade: Boolean,
     val spatialAudio: Boolean,
@@ -2592,6 +2584,7 @@ private class SettingsPrefs(
     val signatureApiEnabled: Boolean,
     val signatureApiUrl: String,
     val fullBleedDetailArtwork: Boolean,
+    val detailMeshBackground: Boolean,
     val nowPlayingLayout: com.music.bitchord.data.settings.NowPlayingLayout,
     val lyricsStyle: com.music.bitchord.data.settings.LyricsStyle,
     val showTotalDuration: Boolean,
@@ -2679,7 +2672,6 @@ private fun rememberSettingsPrefs(): SettingsPrefs {
     val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
     val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
     val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
-    val forceDolbyAtmos by AppSettings.forceDolbyAtmos.collectAsStateWithLifecycle()
     val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
     val seamlessQualityUpgrade by AppSettings.seamlessQualityUpgrade.collectAsStateWithLifecycle()
     val spatialAudio by AppSettings.spatialAudio.collectAsStateWithLifecycle()
@@ -2695,6 +2687,7 @@ private fun rememberSettingsPrefs(): SettingsPrefs {
     val signatureApiEnabled by AppSettings.signatureApiEnabled.collectAsStateWithLifecycle()
     val signatureApiUrl by AppSettings.signatureApiUrl.collectAsStateWithLifecycle()
     val fullBleedDetailArtwork by AppSettings.fullBleedDetailArtwork.collectAsStateWithLifecycle()
+    val detailMeshBackground by AppSettings.detailMeshBackground.collectAsStateWithLifecycle()
     val nowPlayingLayout by AppSettings.nowPlayingLayout.collectAsStateWithLifecycle()
     val lyricsStyle by AppSettings.lyricsStyle.collectAsStateWithLifecycle()
     val showTotalDuration by AppSettings.showTotalDuration.collectAsStateWithLifecycle()
@@ -2772,7 +2765,6 @@ private fun rememberSettingsPrefs(): SettingsPrefs {
         skipSilence = skipSilence,
         sleepTimerFadeOut = sleepTimerFadeOut,
         dolbyAtmos = dolbyAtmos,
-        forceDolbyAtmos = forceDolbyAtmos,
         directSourceStream = directSourceStream,
         seamlessQualityUpgrade = seamlessQualityUpgrade,
         spatialAudio = spatialAudio,
@@ -2788,6 +2780,7 @@ private fun rememberSettingsPrefs(): SettingsPrefs {
         signatureApiEnabled = signatureApiEnabled,
         signatureApiUrl = signatureApiUrl,
         fullBleedDetailArtwork = fullBleedDetailArtwork,
+        detailMeshBackground = detailMeshBackground,
         nowPlayingLayout = nowPlayingLayout,
         lyricsStyle = lyricsStyle,
         showTotalDuration = showTotalDuration,

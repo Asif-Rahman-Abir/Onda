@@ -906,8 +906,6 @@
     <string name="dolby_atmos_subtitle">Воспроизводит более объемный объемный звук, если доступно.</string>
 
     <string name="dolby_atmos_unavailable">Это устройство не поддерживает Atmos, треки будут играть в обычном формате</string>
-    <string name="force_dolby_atmos">Принудительно включить Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Пропустить проверку устройства, отключить Bit-Perfect USB и запрашивать Atmos у дополнений</string>
 
     <string name="export_compatible_downloads">Экспорт совместимых загрузок</string>
     <string name="sync_downloaded_playlists">Обновлять плейлисты</string>
@@ -1947,4 +1945,6 @@
     <string name="artwork_reset_done">Обложка сброшена</string>
     <string name="local_switch_to_tabs">Переключить на вкладки</string>
     <string name="local_switch_to_hub">Переключить на меню</string>
+    <string name="detail_mesh_background">Фон сетки обложки</string>
+    <string name="detail_mesh_background_subtitle">Использовать многоцветную сетку обложки плеера на страницах альбомов и исполнителей</string>
 </resources>

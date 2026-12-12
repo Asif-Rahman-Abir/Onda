@@ -172,8 +172,6 @@
     <string name="dolby_atmos">Dolby Atmos</string>
     <string name="dolby_atmos_subtitle">Phát phiên bản âm thanh vòm sống động hơn khi có sẵn.</string>
     <string name="dolby_atmos_unavailable">Thiết bị này không hỗ trợ Atmos, các bài hát sẽ phát ở phiên bản thông thường</string>
-    <string name="force_dolby_atmos">Bắt buộc bật Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Bỏ qua kiểm tra thiết bị, ghi đè USB Bit-Perfect và yêu cầu Atmos từ tiện ích bổ sung</string>
     <string name="spatial_audio">Âm thanh không gian</string>
     <string name="spatial_audio_subtitle">Mở rộng âm trường stereo cho cảm giác đắm chìm hơn</string>
     <string name="spatial_audio_atmos_subtitle">Tạm dừng ở bản nhạc này — Dolby Atmos vốn đã có âm thanh không gian</string>
@@ -1802,4 +1800,6 @@
     <string name="artwork_reset_done">Đã đặt lại ảnh bìa</string>
     <string name="local_switch_to_tabs">Chuyển sang tab</string>
     <string name="local_switch_to_hub">Chuyển sang menu</string>
+    <string name="detail_mesh_background">Nền lưới ảnh bìa</string>
+    <string name="detail_mesh_background_subtitle">Dùng lưới ảnh bìa đa sắc của màn hình Đang phát làm nền trang album và nghệ sĩ</string>
 </resources>

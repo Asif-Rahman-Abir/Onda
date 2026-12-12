@@ -875,8 +875,6 @@
     <string name="dolby_atmos_subtitle">Toca a versão surround mais imersiva de uma música quando disponível.</string>
 
     <string name="dolby_atmos_unavailable">Este dispositivo não suporta Atmos, as músicas tocarão na versão padrão</string>
-    <string name="force_dolby_atmos">Forçar Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Ignorar verificação do dispositivo, substituir USB Bit-Perfect e solicitar Atmos aos complementos</string>
 
     <string name="export_compatible_downloads">Exportar downloads compatíveis</string>
     <string name="sync_downloaded_playlists">Manter playlists atualizadas</string>
@@ -1900,4 +1898,6 @@
     <string name="artwork_reset_done">Capa redefinida</string>
     <string name="local_switch_to_tabs">Alternar para abas</string>
     <string name="local_switch_to_hub">Alternar para menu</string>
+    <string name="detail_mesh_background">Fundo em malha da capa</string>
+    <string name="detail_mesh_background_subtitle">Usar a malha multicolorida do player atrás das páginas de álbuns e artistas</string>
 </resources>

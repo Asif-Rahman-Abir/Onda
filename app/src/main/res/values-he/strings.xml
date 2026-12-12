@@ -875,8 +875,6 @@
     <string name="dolby_atmos_subtitle">משמיע גרסה מרחבית עשירה יותר כאשר זמינה.</string>
 
     <string name="dolby_atmos_unavailable">מכשיר זה אינו תומך ב-Atmos, שירים ינוגנו בגרסה רגילה</string>
-    <string name="force_dolby_atmos">כפה Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">דלג על בדיקות מכשיר, עקוף USB Bit-Perfect ובקש Atmos מהרחבות</string>
 
     <string name="export_compatible_downloads">ייצא הורדות תואמות</string>
     <string name="sync_downloaded_playlists">שמירה על רשימות השמעה מעודכנות</string>
@@ -1900,4 +1898,6 @@
     <string name="artwork_reset_done">העטיפה אופסה</string>
     <string name="local_switch_to_tabs">עבור ללשוניות</string>
     <string name="local_switch_to_hub">עבור לתפריט</string>
+    <string name="detail_mesh_background">רקע רשת עטיפה</string>
+    <string name="detail_mesh_background_subtitle">השתמש ברשת הצבעים של מסך הנגן מאחורי דפי אלבומים ואמנים</string>
 </resources>

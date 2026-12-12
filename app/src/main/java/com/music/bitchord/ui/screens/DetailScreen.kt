@@ -798,12 +798,15 @@ fun DetailScreen(
         if (isLocalDeviceRoot || isLocalCategory || page.thumbnailUrl != null) null
         else LocalGroups.bestCover(rawSongs)
     }
-    val palette = rememberArtworkPalette(
-        imageUrl = appleArt?.heroUrl
-            ?: if (collageCovers.isNotEmpty()) collageCovers.first()
-            else (effectiveLocalArtistHero ?: page.thumbnailUrl ?: localBestCover),
+    val detailArtworkUrl = appleArt?.heroUrl
+        ?: if (collageCovers.isNotEmpty()) collageCovers.first()
+        else (effectiveLocalArtistHero ?: page.thumbnailUrl ?: localBestCover)
+    val paletteState = rememberDetailPalette(
+        imageUrl = detailArtworkUrl,
         keyColors = appleArt?.keyColors(),
+        canUseMesh = !isLocalHub && (isArtistLayout || page.type == BrowseType.ALBUM || isLocalAlbum),
     )
+    val palette = paletteState.palette
 
     // Narrowing the running order in place — the release equivalent of the
     // filter box on the Local Music tab, and the one thing a long track list
@@ -1062,7 +1065,15 @@ fun DetailScreen(
             // dissolve, so it takes the same [ArtworkPalette.background] the
             // bars at either end of the screen are already fading into.
             val pageColor = if (isArtistLayout) palette.wash else palette.background
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides palette.onBackground) {
             BoxWithConstraints(Modifier.fillMaxSize().background(pageColor)) {
+                if (paletteState.useMesh) {
+                    DetailMeshBackdrop(
+                        imageUrl = detailArtworkUrl,
+                        fallback = pageColor,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
                 val layoutDir = LocalLayoutDirection.current
                 val safeHorizontal = horizontalSafeInsets.asPaddingValues()
                 val safeStart = safeHorizontal.calculateStartPadding(layoutDir)
@@ -1321,6 +1332,7 @@ fun DetailScreen(
                         artHeight = artHeight,
                         listState = effectiveListState,
                         heroUrl = appleArt?.heroUrl ?: if (isArtist) null else effectiveLocalArtistHero,
+                        overMesh = paletteState.useMesh,
                         modifier = Modifier.matchParentSize(),
                     )
                 }
@@ -2192,6 +2204,7 @@ fun DetailScreen(
                 }
 
     }
+            }
 } else {
     ArtistShelfGridPage(
         shelf = targetShelf,
@@ -3184,6 +3197,61 @@ private fun ArtistHeader(
     }
 }
 
+private class DetailPaletteState(
+    val palette: ArtworkPalette,
+    val useMesh: Boolean,
+)
+
+@Composable
+private fun rememberDetailPalette(
+    imageUrl: String?,
+    keyColors: com.music.bitchord.ui.theme.ArtworkKeyColors?,
+    canUseMesh: Boolean,
+): DetailPaletteState {
+    val meshEnabled by AppSettings.detailMeshBackground.collectAsStateWithLifecycle()
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val useMesh = canUseMesh && meshEnabled && !reduceDynamicBlur && imageUrl != null
+    val darkScheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val palette = rememberArtworkPalette(
+        imageUrl = imageUrl,
+        dark = darkScheme || useMesh,
+        keyColors = keyColors,
+    )
+    return DetailPaletteState(palette = palette, useMesh = useMesh)
+}
+
+@Composable
+private fun DetailMeshBackdrop(
+    imageUrl: String?,
+    fallback: Color,
+    modifier: Modifier = Modifier,
+) {
+    val mesh = com.music.bitchord.ui.player.rememberArtworkMesh(
+        imageUrl = imageUrl,
+        artPx = HEADER_ART_PX,
+    )
+    Box(modifier) {
+        com.music.bitchord.ui.player.ArtworkMeshBackdrop(
+            mesh = mesh,
+            fallback = fallback,
+            modifier = Modifier.matchParentSize(),
+        )
+        // Keeps white text/icons above WCAG contrast even on pure-white dominant covers
+        // (ArtworkMeshBackdrop already caps mesh cells at MESH_CEILING = 0.46).
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.18f),
+                        0.45f to Color.Black.copy(alpha = 0.24f),
+                        1.00f to Color.Black.copy(alpha = 0.36f),
+                    ),
+                ),
+        )
+    }
+}
+
 /**
  * Everything on an artist page that is colour rather than words: the photo,
  * with its foot dissolved into the solid [ArtworkPalette.wash] the page is
@@ -3208,12 +3276,13 @@ private fun PageBackground(
     artHeight: Dp,
     listState: LazyListState,
     heroUrl: String? = null,
+    overMesh: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     // Not under a canvas: a still blurred over the foot of a moving clip would
     // freeze the bottom of the video into the wrong picture.
-    val softenFoot = canvas == null && !reduceDynamicBlur &&
+    val softenFoot = !overMesh && canvas == null && !reduceDynamicBlur &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val heroMaxPx = with(LocalDensity.current) {
         maxOf(LocalConfiguration.current.screenWidthDp.dp.roundToPx(), artHeight.roundToPx())
@@ -3234,7 +3303,27 @@ private fun PageBackground(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .matchParentSize()
-                    .background(palette.elevated),
+                    .then(
+                        if (overMesh) {
+                            Modifier
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            0.00f to Color.Black,
+                                            0.48f to Color.Black,
+                                            0.74f to Color.Black.copy(alpha = 0.55f),
+                                            0.90f to Color.Black.copy(alpha = 0.14f),
+                                            1.00f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                        } else {
+                            Modifier.background(palette.elevated)
+                        },
+                    ),
             )
 
             // Above the still art but below the scrim, so the scrim that
@@ -3245,6 +3334,7 @@ private fun PageBackground(
                 CanvasArtworkPlayer(
                     canvas = clip,
                     isPlaying = true,
+                    bottomFade = if (overMesh) 0.52f else 0f,
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -3273,23 +3363,25 @@ private fun PageBackground(
                 )
             }
 
-            // Ends on the page colour at full strength, so there is no edge
-            // left where the artwork stops. Eased rather than run straight: a
-            // gradient that changes slope at a stop shows a line at that stop,
-            // however close the colours either side of it are.
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.45f to Color.Transparent,
-                            0.65f to palette.wash.copy(alpha = 0.30f),
-                            0.82f to palette.wash.copy(alpha = 0.72f),
-                            0.94f to palette.wash.copy(alpha = 0.95f),
-                            1.00f to palette.wash,
+            if (!overMesh) {
+                // Ends on the page colour at full strength, so there is no edge
+                // left where the artwork stops. Eased rather than run straight: a
+                // gradient that changes slope at a stop shows a line at that stop,
+                // however close the colours either side of it are.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.45f to Color.Transparent,
+                                0.65f to palette.wash.copy(alpha = 0.30f),
+                                0.82f to palette.wash.copy(alpha = 0.72f),
+                                0.94f to palette.wash.copy(alpha = 0.95f),
+                                1.00f to palette.wash,
+                            ),
                         ),
-                    ),
-            )
+                )
+            }
         }
     }
 }
@@ -3401,7 +3493,7 @@ private fun ActionPill(
     // Resume rather than a flat tap: both start a queue, and the rising pair
     // says so.
     val haptics = rememberHaptics()
-    val content = if (filled) Color.Black else MaterialTheme.colorScheme.onSurface
+    val content = if (filled) Color.Black else androidx.compose.material3.LocalContentColor.current
     Row(
         modifier = modifier
             .height(size)
@@ -3531,7 +3623,7 @@ private fun CircleIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = androidx.compose.material3.LocalContentColor.current,
             modifier = Modifier.size(size * 0.44f),
         )
     }

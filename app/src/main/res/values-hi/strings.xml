@@ -870,8 +870,6 @@
     <string name="dolby_atmos_subtitle">उपलब्ध होने पर अधिक सराउंड और इमर्सिव संस्करण चलाएं।</string>
 
     <string name="dolby_atmos_unavailable">यह डिवाइस Atmos का समर्थन नहीं करता, गाने सामान्य संस्करण में बजेंगे</string>
-    <string name="force_dolby_atmos">Dolby Atmos जबरन चालू करें</string>
-    <string name="force_dolby_atmos_subtitle">डिवाइस जांच छोड़ें, Bit-Perfect USB को ओवरराइड करें और ऐड-ऑन से Atmos का अनुरोध करें</string>
 
     <string name="export_compatible_downloads">संगत डाउनलोड निर्यात करें</string>
     <string name="sync_downloaded_playlists">प्लेलिस्ट अपडेट रखें</string>
@@ -1895,4 +1893,6 @@
     <string name="artwork_reset_done">कवर रीसेट किया गया</string>
     <string name="local_switch_to_tabs">टैब दृश्य पर जाएँ</string>
     <string name="local_switch_to_hub">मेनू दृश्य पर जाएँ</string>
+    <string name="detail_mesh_background">आर्टवर्क मेश बैकग्राउंड</string>
+    <string name="detail_mesh_background_subtitle">एल्बम और कलाकार पेजों के पीछे नाउ प्लेइंग का बहु-रंग आर्टवर्क मेश उपयोग करें</string>
 </resources>
