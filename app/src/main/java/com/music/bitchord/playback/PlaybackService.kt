@@ -133,6 +133,7 @@ import com.music.bitchord.playback.queue.resetAutoplayRadio
 import com.music.bitchord.playback.queue.scheduleBoundedContextTopUp
 import com.music.bitchord.playback.queue.rebuildBoundedContextAfterParty
 import com.music.bitchord.playback.queue.loadAutoplayForCurrentTrack
+import com.music.bitchord.playback.queue.observeAppModeForLocalOnly
 import com.music.bitchord.playback.queue.refreshAutoplayIfQueueEmpty
 import com.music.bitchord.playback.queue.autoplayEnabled
 import com.music.bitchord.playback.queue.stashAutoplayTracks
@@ -1620,6 +1621,7 @@ class PlaybackService : MediaLibraryService() {
                     wasInParty = inParty
                 }
         }
+        queue.observeAppModeForLocalOnly()
         queue.loadAutoplayForCurrentTrack()
 
         // Only the analytics listener reports the format the audio renderer was

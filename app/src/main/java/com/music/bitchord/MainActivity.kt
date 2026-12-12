@@ -2572,7 +2572,7 @@ private fun BitChordApp(
             }
         val activeCompanionId = companionVideoId?.takeIf { displayedSong.videoId == player.song?.videoId }
         NowPlayingScreen(
-            song = displayedSong,
+            song = displayedSong.withLocalAlbumIdIfNeeded(),
             wantsPlayback = controller?.playWhenReady ?: player.isPlaying,
             companionVideoId = activeCompanionId,
             layout = effectiveNowPlayingLayout(
@@ -2781,11 +2781,16 @@ private fun BitChordApp(
             // returns there.
             onOpenAlbum = { id ->
                 dismissPlayer()
+                val targetId = if (displayedSong.isLocalDeviceFile()) {
+                    LocalGroups.albumPageId("local:all", displayedSong.albumName ?: displayedSong.title)
+                } else {
+                    id
+                }
                 viewModel.openDetail(
-                    id,
-                    song.albumName ?: song.title,
-                    song.artist,
-                    song.thumbnailUrl,
+                    targetId,
+                    displayedSong.albumName ?: displayedSong.title,
+                    displayedSong.artist,
+                    displayedSong.thumbnailUrl,
                     BrowseType.ALBUM,
                 )
             },
@@ -2800,7 +2805,15 @@ private fun BitChordApp(
             // picture, and the page fills its own in once loaded.
             onOpenArtist = { id, name ->
                 dismissPlayer()
-                if (id != null) {
+                if (displayedSong.isLocalDeviceFile()) {
+                    viewModel.openDetail(
+                        LocalGroups.artistPageId("local:all", name),
+                        name,
+                        context.getString(R.string.artist),
+                        null,
+                        BrowseType.ARTIST,
+                    )
+                } else if (id != null) {
                     viewModel.openDetail(
                         id,
                         name,
@@ -4838,7 +4851,7 @@ private fun BitChordApp(
                 } else {
                     null
                 },
-                onOpenFolder = if (song.localPath != null) {
+                onOpenFolder = if (song.isLocalDeviceFile() && song.localPath != null) {
                     {
                         songActions = null
                         dismissPlayer()
@@ -7602,6 +7615,16 @@ private fun LocalDetailSyncEffects(
             viewModel.reloadLocalDetail(com.music.bitchord.data.smb.SmbConfig.BROWSE_ID)
         }
     }
+}
+
+private fun Song.isLocalDeviceFile(): Boolean =
+    localUri != null && (videoId.startsWith("content://") || videoId.startsWith("file://"))
+
+private fun Song.withLocalAlbumIdIfNeeded(): Song {
+    if (!isLocalDeviceFile()) return this
+    val album = albumName?.takeIf { it.isNotBlank() } ?: return this
+    val localId = LocalGroups.albumPageId("local:all", album)
+    return if (albumId == localId) this else copy(albumId = localId)
 }
 
 private fun openLocalFolderFor(viewModel: MainViewModel, song: Song) {

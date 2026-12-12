@@ -327,7 +327,74 @@ internal fun SessionQueue.boundedAutoplayEligible(exoPlayer: ExoPlayer): Boolean
 
 /** @see autoplayEnabledFor — shared with the player, which draws the toggle. */
 internal fun SessionQueue.autoplayEnabled(party: ListenTogether.State): Boolean =
-    autoplayEnabledFor(party, AppSettings.autoplay.value)
+    AppSettings.appMode.value != com.music.bitchord.data.settings.AppMode.LOCAL_ONLY &&
+        autoplayEnabledFor(party, AppSettings.autoplay.value)
+
+internal fun isLocalOnlyQueueMediaId(mediaId: String): Boolean =
+    mediaId.startsWith("content://") || mediaId.startsWith("file://")
+
+/**
+ * Watches [AppSettings.appMode] and purges any online tracks and online autoplay
+ * from the active queue as soon as the app enters Local-only mode.
+ */
+internal fun SessionQueue.observeAppModeForLocalOnly() {
+    scope.launch(kotlinx.coroutines.Dispatchers.Main.immediate) {
+        AppSettings.appMode.collect { mode ->
+            if (mode == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY) {
+                purgeOnlineTracksForLocalOnlyMode()
+            }
+        }
+    }
+}
+
+/**
+ * Removes all non-local tracks and all autoplay items from the player queue so
+ * Local-only mode stays strictly scoped to local device files.
+ */
+internal fun SessionQueue.purgeOnlineTracksForLocalOnlyMode() {
+    autoplayLoadJob?.cancel()
+    autoplayLoadJob = null
+    autoplaySeed = null
+    repeatAllStash = emptyList()
+    repeatAllStashSeed = null
+
+    val exoPlayer = player ?: return
+    val currentId = exoPlayer.currentMediaItem?.mediaId
+    val currentWasOnline = currentId != null && !isLocalOnlyQueueMediaId(currentId)
+
+    var removedAny = false
+    for (index in exoPlayer.mediaItemCount - 1 downTo 0) {
+        val item = exoPlayer.getMediaItemAt(index)
+        if (item.fromAutoplay || !isLocalOnlyQueueMediaId(item.mediaId)) {
+            exoPlayer.removeMediaItem(index)
+            removedAny = true
+        }
+    }
+
+    if (boundedContextToken != null) {
+        val hasOnlineInContext = boundedContextRegistry.snapshot()?.songs?.any {
+            !isLocalOnlyQueueMediaId(it.videoId)
+        } == true
+        if (hasOnlineInContext) {
+            clearBoundedContext()
+            removedAny = true
+        }
+    }
+
+    if (!removedAny) return
+
+    if (exoPlayer.mediaItemCount == 0) {
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        com.music.bitchord.playback.LastPlayed.clear()
+        com.music.bitchord.playback.BoundedContextPersistence.clearImmediately()
+    } else {
+        if (currentWasOnline) {
+            exoPlayer.playWhenReady = false
+        }
+        saveQueueSnapshotImmediately(exoPlayer)
+    }
+}
 
 /**
  * Takes back what AutoPlay queued and hasn't played yet — what switching

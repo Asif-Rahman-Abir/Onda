@@ -737,12 +737,17 @@ fun DetailScreen(
     val songsLoading = page.songs is UiState.Loading
     LaunchedEffect(page.browseId, page.title, songsLoading, localArtistPage, rawSongs.size, isGenericArtistName) {
         if (isArtistLayout && !songsLoading && !isGenericArtistName) {
+            val lookupName = if (localArtistPage) {
+                primaryArtistForArtworkLookup(page.title).ifBlank { page.title }
+            } else {
+                page.title
+            }
             val catalogue: () -> List<String> = if (localArtistPage) {
                 { localArtistAppleCatalogue(rawSongs, localArtistAlbums) }
             } else {
                 { page.appleCatalogue() }
             }
-            appleArt = AppleArtistArtRepository.artFor(page.browseId, page.title, catalogue) ?: appleArt
+            appleArt = AppleArtistArtRepository.artFor(page.browseId, lookupName, catalogue) ?: appleArt
         }
     }
     // Secondary provider: handwritten signature from the user's own
@@ -959,13 +964,13 @@ fun DetailScreen(
     // services are concerned. A browse card's subtitle sometimes omits it, in
     // which case the tracks themselves know who it is.
     val credit = if (isLocalAlbum) {
-        rawSongs.firstNotNullOfOrNull { it.localAlbumArtist?.takeIf(String::isNotBlank) }
-            ?: page.headerLines(songs.size).first.ifBlank { songs.firstOrNull()?.artist.orEmpty() }
+        resolveLocalAlbumCanvasCredit(rawSongs)
+            .ifBlank { page.headerLines(songs.size).first.ifBlank { songs.firstOrNull()?.artist.orEmpty() } }
     } else {
         page.headerLines(songs.size).first.ifBlank { songs.firstOrNull()?.artist.orEmpty() }
     }
     var canvas by remember(page.browseId) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(page.browseId, page.title, credit, canvasEnabled, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
+    LaunchedEffect(page.browseId, page.title, credit, songsLoading, canvasEnabled, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
         // An artist's clip is set below, by the lookup that finds it.
         if (isArtistLayout) return@LaunchedEffect
         val isAlbumPage = page.type == BrowseType.ALBUM || isLocalAlbum
@@ -973,11 +978,15 @@ fun DetailScreen(
             canvas = null
             return@LaunchedEffect
         }
+        // Wait for local album tracks to populate before looking up so a
+        // placeholder subtitle never locks a permanent miss in CanvasRepository.
+        if (isLocalAlbum && songsLoading && rawSongs.isEmpty()) return@LaunchedEffect
         // As on the player: the credit fills in once the tracks load, so this
         // can run twice. Keep a clip that is already playing if the second
         // pass comes back empty.
         if (disableSpotifyCanvas && canvas?.source == CanvasSource.SPOTIFY) canvas = null
-        canvas = CanvasRepository.canvasForAlbum(page.title, credit) ?: canvas
+        val lookupCredit = if (isLocalAlbum) primaryArtistForArtworkLookup(credit).ifBlank { credit } else credit
+        canvas = CanvasRepository.canvasForAlbum(page.title, lookupCredit) ?: canvas
     }
     // An artist's clip comes with the same Apple lookup as its photograph.
     val artistVideo = appleArt?.videoUrl
@@ -2262,10 +2271,16 @@ private fun ReleaseHeader(
     // own long-press "Open artist" already reads from.
     val artist = songs.firstOrNull()
     val localRoot = LocalGroups.folderOf(page.browseId)
-    val artistTargetId = artist?.artistId ?: if (localRoot != null && page.type == BrowseType.ALBUM && credit.isNotBlank()) {
+    val artistTargetId = if (localRoot != null && page.type == BrowseType.ALBUM && credit.isNotBlank()) {
         LocalGroups.artistPageId(localRoot, credit)
-    } else null
-    val artistTargetName = artist?.artist?.takeIf { artist.artistId != null } ?: credit
+    } else {
+        artist?.artistId
+    }
+    val artistTargetName = if (localRoot != null && page.type == BrowseType.ALBUM) {
+        credit
+    } else {
+        artist?.artist?.takeIf { artist.artistId != null } ?: credit
+    }
     var artFailed by remember(page.thumbnailUrl, localArtistPhoto) { mutableStateOf(false) }
     // A placeholder is a sleeve or it is nothing, as on the player: blown out
     // to the page's width it would only tint the top of the screen.
@@ -2307,6 +2322,13 @@ private fun ReleaseHeader(
                     onState = { artFailed = it is AsyncImagePainter.State.Error },
                     modifier = Modifier.matchParentSize(),
                 )
+                canvas?.let { clip ->
+                    CanvasArtworkPlayer(
+                        canvas = clip,
+                        isPlaying = true,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
@@ -4447,6 +4469,42 @@ private fun List<Song>.playtime(): String? {
  * Builds a deduplicated catalogue of local album and track titles for a Local Artist or
  * Local Album Artist page so [AppleArtistArtRepository] can confirm an artist match safely.
  */
+internal fun primaryArtistForArtworkLookup(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val stripped = trimmed
+        .split(ARTIST_CREDIT_SPLIT_REGEX, limit = 2)
+        .first()
+        .trim()
+        .trimEnd(',', ';', '/', '&', '-')
+        .trim()
+    val norm = stripped.lowercase(java.util.Locale.ROOT)
+    return if (norm in GENERIC_ARTIST_NAMES) "" else stripped
+}
+
+private fun resolveLocalAlbumCanvasCredit(songs: List<Song>): String {
+    val albumArtist = songs
+        .mapNotNull { it.localAlbumArtist?.let(::primaryArtistForArtworkLookup)?.takeIf(String::isNotEmpty) }
+        .groupingBy { it }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key
+    if (!albumArtist.isNullOrBlank()) return albumArtist
+    return songs
+        .mapNotNull { primaryArtistForArtworkLookup(it.artist).takeIf(String::isNotEmpty) }
+        .groupingBy { it }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key
+        .orEmpty()
+}
+
+private val ARTIST_CREDIT_SPLIT_REGEX = Regex(
+    """(?i)(?:\s*;\s*|\s+/\s+|\s+\bfeat\.?\b|\s+\bft\.?\b|\s+\bfeaturing\b)""",
+)
+private val TRACK_NUMBER_PREFIX_REGEX = Regex("""^\d{1,3}\s*(?:[-._)]\s+)""")
+private val GENERIC_ARTIST_NAMES = setOf("unknown", "unknown artist", "various", "various artists", "<unknown>")
+
 internal fun localArtistAppleCatalogue(
     songs: List<Song>,
     albums: List<com.music.bitchord.data.LocalGroup>,
@@ -4455,6 +4513,8 @@ internal fun localArtistAppleCatalogue(
     fun addTitle(raw: String?) {
         val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
         if (seen.add(trimmed.lowercase(java.util.Locale.ROOT))) add(trimmed)
+        val stripped = trimmed.replace(TRACK_NUMBER_PREFIX_REGEX, "").trim()
+        if (stripped.isNotEmpty() && seen.add(stripped.lowercase(java.util.Locale.ROOT))) add(stripped)
     }
     albums.forEach { addTitle(it.title) }
     songs.forEach {
