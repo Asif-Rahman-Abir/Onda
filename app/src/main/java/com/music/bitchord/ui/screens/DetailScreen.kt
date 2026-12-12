@@ -737,12 +737,17 @@ fun DetailScreen(
     val songsLoading = page.songs is UiState.Loading
     LaunchedEffect(page.browseId, page.title, songsLoading, localArtistPage, rawSongs.size, isGenericArtistName) {
         if (isArtistLayout && !songsLoading && !isGenericArtistName) {
+            val lookupName = if (localArtistPage) {
+                primaryArtistForArtworkLookup(page.title).ifBlank { page.title }
+            } else {
+                page.title
+            }
             val catalogue: () -> List<String> = if (localArtistPage) {
                 { localArtistAppleCatalogue(rawSongs, localArtistAlbums) }
             } else {
                 { page.appleCatalogue() }
             }
-            appleArt = AppleArtistArtRepository.artFor(page.browseId, page.title, catalogue) ?: appleArt
+            appleArt = AppleArtistArtRepository.artFor(page.browseId, lookupName, catalogue) ?: appleArt
         }
     }
     // Secondary provider: handwritten signature from the user's own
@@ -782,9 +787,10 @@ fun DetailScreen(
     val effectiveLocalArtistHero = localArtistPhoto ?: page.thumbnailUrl ?: localArtistFallbackCover
     val isLocalPlaylist = OfflinePlaylists.isOfflinePlaylist(page.browseId) && !OfflinePlaylists.isLikedPage(page.browseId)
     val isLocalDirectory = localDirectoryPath != null
-    val collageCovers = remember(isLocalPlaylist, isLocalDirectory, rawSongs, folderTree) {
+    val hasCustomPlaylistCover = isLocalPlaylist && OfflinePlaylists.get(page.browseId)?.customCoverUrl() != null
+    val collageCovers = remember(isLocalPlaylist, hasCustomPlaylistCover, isLocalDirectory, rawSongs, folderTree) {
         val src = folderTree?.allRecursiveSongs ?: rawSongs
-        if (isLocalPlaylist || isLocalDirectory) {
+        if ((isLocalPlaylist && !hasCustomPlaylistCover) || isLocalDirectory) {
             LocalGroups.latestUniqueCovers(src, newestFirst = false, byDateAdded = isLocalDirectory, limit = 4)
         } else emptyList()
     }
@@ -792,12 +798,15 @@ fun DetailScreen(
         if (isLocalDeviceRoot || isLocalCategory || page.thumbnailUrl != null) null
         else LocalGroups.bestCover(rawSongs)
     }
-    val palette = rememberArtworkPalette(
-        imageUrl = appleArt?.heroUrl
-            ?: if (collageCovers.isNotEmpty()) collageCovers.first()
-            else (effectiveLocalArtistHero ?: page.thumbnailUrl ?: localBestCover),
+    val detailArtworkUrl = appleArt?.heroUrl
+        ?: if (collageCovers.isNotEmpty()) collageCovers.first()
+        else (effectiveLocalArtistHero ?: page.thumbnailUrl ?: localBestCover)
+    val paletteState = rememberDetailPalette(
+        imageUrl = detailArtworkUrl,
         keyColors = appleArt?.keyColors(),
+        canUseMesh = !isLocalHub && (isArtistLayout || page.type == BrowseType.ALBUM || isLocalAlbum),
     )
+    val palette = paletteState.palette
 
     // Narrowing the running order in place — the release equivalent of the
     // filter box on the Local Music tab, and the one thing a long track list
@@ -958,13 +967,13 @@ fun DetailScreen(
     // services are concerned. A browse card's subtitle sometimes omits it, in
     // which case the tracks themselves know who it is.
     val credit = if (isLocalAlbum) {
-        rawSongs.firstNotNullOfOrNull { it.localAlbumArtist?.takeIf(String::isNotBlank) }
-            ?: page.headerLines(songs.size).first.ifBlank { songs.firstOrNull()?.artist.orEmpty() }
+        resolveLocalAlbumCanvasCredit(rawSongs)
+            .ifBlank { page.headerLines(songs.size).first.ifBlank { songs.firstOrNull()?.artist.orEmpty() } }
     } else {
         page.headerLines(songs.size).first.ifBlank { songs.firstOrNull()?.artist.orEmpty() }
     }
     var canvas by remember(page.browseId) { mutableStateOf<CanvasArtwork?>(null) }
-    LaunchedEffect(page.browseId, page.title, credit, canvasEnabled, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
+    LaunchedEffect(page.browseId, page.title, credit, songsLoading, canvasEnabled, prioritizeSpotifyCanvas, disableSpotifyCanvas) {
         // An artist's clip is set below, by the lookup that finds it.
         if (isArtistLayout) return@LaunchedEffect
         val isAlbumPage = page.type == BrowseType.ALBUM || isLocalAlbum
@@ -972,11 +981,15 @@ fun DetailScreen(
             canvas = null
             return@LaunchedEffect
         }
+        // Wait for local album tracks to populate before looking up so a
+        // placeholder subtitle never locks a permanent miss in CanvasRepository.
+        if (isLocalAlbum && songsLoading && rawSongs.isEmpty()) return@LaunchedEffect
         // As on the player: the credit fills in once the tracks load, so this
         // can run twice. Keep a clip that is already playing if the second
         // pass comes back empty.
         if (disableSpotifyCanvas && canvas?.source == CanvasSource.SPOTIFY) canvas = null
-        canvas = CanvasRepository.canvasForAlbum(page.title, credit) ?: canvas
+        val lookupCredit = if (isLocalAlbum) primaryArtistForArtworkLookup(credit).ifBlank { credit } else credit
+        canvas = CanvasRepository.canvasForAlbum(page.title, lookupCredit) ?: canvas
     }
     // An artist's clip comes with the same Apple lookup as its photograph.
     val artistVideo = appleArt?.videoUrl
@@ -1052,7 +1065,15 @@ fun DetailScreen(
             // dissolve, so it takes the same [ArtworkPalette.background] the
             // bars at either end of the screen are already fading into.
             val pageColor = if (isArtistLayout) palette.wash else palette.background
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides palette.onBackground) {
             BoxWithConstraints(Modifier.fillMaxSize().background(pageColor)) {
+                if (paletteState.useMesh) {
+                    DetailMeshBackdrop(
+                        imageUrl = detailArtworkUrl,
+                        fallback = pageColor,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
                 val layoutDir = LocalLayoutDirection.current
                 val safeHorizontal = horizontalSafeInsets.asPaddingValues()
                 val safeStart = safeHorizontal.calculateStartPadding(layoutDir)
@@ -1311,6 +1332,7 @@ fun DetailScreen(
                         artHeight = artHeight,
                         listState = effectiveListState,
                         heroUrl = appleArt?.heroUrl ?: if (isArtist) null else effectiveLocalArtistHero,
+                        overMesh = paletteState.useMesh,
                         modifier = Modifier.matchParentSize(),
                     )
                 }
@@ -2182,6 +2204,7 @@ fun DetailScreen(
                 }
 
     }
+            }
 } else {
     ArtistShelfGridPage(
         shelf = targetShelf,
@@ -2261,10 +2284,16 @@ private fun ReleaseHeader(
     // own long-press "Open artist" already reads from.
     val artist = songs.firstOrNull()
     val localRoot = LocalGroups.folderOf(page.browseId)
-    val artistTargetId = artist?.artistId ?: if (localRoot != null && page.type == BrowseType.ALBUM && credit.isNotBlank()) {
+    val artistTargetId = if (localRoot != null && page.type == BrowseType.ALBUM && credit.isNotBlank()) {
         LocalGroups.artistPageId(localRoot, credit)
-    } else null
-    val artistTargetName = artist?.artist?.takeIf { artist.artistId != null } ?: credit
+    } else {
+        artist?.artistId
+    }
+    val artistTargetName = if (localRoot != null && page.type == BrowseType.ALBUM) {
+        credit
+    } else {
+        artist?.artist?.takeIf { artist.artistId != null } ?: credit
+    }
     var artFailed by remember(page.thumbnailUrl, localArtistPhoto) { mutableStateOf(false) }
     // A placeholder is a sleeve or it is nothing, as on the player: blown out
     // to the page's width it would only tint the top of the screen.
@@ -2306,6 +2335,13 @@ private fun ReleaseHeader(
                     onState = { artFailed = it is AsyncImagePainter.State.Error },
                     modifier = Modifier.matchParentSize(),
                 )
+                canvas?.let { clip ->
+                    CanvasArtworkPlayer(
+                        canvas = clip,
+                        isPlaying = true,
+                        modifier = Modifier.matchParentSize(),
+                    )
+                }
             }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
@@ -2911,6 +2947,16 @@ internal fun List<Song>.sortedForDetail(
                 .thenBy { it.trackNumber ?: Int.MAX_VALUE }
                 .then(byTitle).thenBy { it.videoId },
         )
+        SongSort.GENRE_ASC -> sortedWith(
+            compareBy<Song> { it.localGenre.isNullOrBlank() }
+                .thenComparator { a, b -> alphabet.compare(a.localGenre.orEmpty().trim(), b.localGenre.orEmpty().trim()) }
+                .then(byTitle).thenBy { it.videoId },
+        )
+        SongSort.GENRE_DESC -> sortedWith(
+            compareBy<Song> { it.localGenre.isNullOrBlank() }
+                .thenComparator { a, b -> alphabet.compare(b.localGenre.orEmpty().trim(), a.localGenre.orEmpty().trim()) }
+                .then(byTitle).thenBy { it.videoId },
+        )
         SongSort.YEAR_DESC -> sortedWith(
             compareByDescending<Song> { it.localYear ?: Int.MIN_VALUE }
                 .then(byTitle).thenBy { it.videoId },
@@ -2929,6 +2975,14 @@ internal fun List<Song>.sortedForDetail(
                 song.playlistAddedOrdinal ?: song.localDateAddedSeconds ?: (size - position).toLong()
             }.thenBy { it.index })
             .map { it.value }
+        SongSort.DATE_MODIFIED_ASC -> sortedWith(
+            compareBy<Song> { it.localDateModifiedSeconds ?: Long.MAX_VALUE }
+                .then(byTitle).thenBy { it.videoId },
+        )
+        SongSort.DATE_MODIFIED_DESC -> sortedWith(
+            compareByDescending<Song> { it.localDateModifiedSeconds ?: Long.MIN_VALUE }
+                .then(byTitle).thenBy { it.videoId },
+        )
         SongSort.DURATION_DESC -> sortedWith(
             compareByDescending<Song> { com.music.bitchord.data.parseDurationSeconds(it.durationText) ?: -1 }
                 .then(byTitle).thenBy { it.videoId },
@@ -3143,6 +3197,61 @@ private fun ArtistHeader(
     }
 }
 
+private class DetailPaletteState(
+    val palette: ArtworkPalette,
+    val useMesh: Boolean,
+)
+
+@Composable
+private fun rememberDetailPalette(
+    imageUrl: String?,
+    keyColors: com.music.bitchord.ui.theme.ArtworkKeyColors?,
+    canUseMesh: Boolean,
+): DetailPaletteState {
+    val meshEnabled by AppSettings.detailMeshBackground.collectAsStateWithLifecycle()
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val useMesh = canUseMesh && meshEnabled && !reduceDynamicBlur && imageUrl != null
+    val darkScheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val palette = rememberArtworkPalette(
+        imageUrl = imageUrl,
+        dark = darkScheme || useMesh,
+        keyColors = keyColors,
+    )
+    return DetailPaletteState(palette = palette, useMesh = useMesh)
+}
+
+@Composable
+private fun DetailMeshBackdrop(
+    imageUrl: String?,
+    fallback: Color,
+    modifier: Modifier = Modifier,
+) {
+    val mesh = com.music.bitchord.ui.player.rememberArtworkMesh(
+        imageUrl = imageUrl,
+        artPx = HEADER_ART_PX,
+    )
+    Box(modifier) {
+        com.music.bitchord.ui.player.ArtworkMeshBackdrop(
+            mesh = mesh,
+            fallback = fallback,
+            modifier = Modifier.matchParentSize(),
+        )
+        // Keeps white text/icons above WCAG contrast even on pure-white dominant covers
+        // (ArtworkMeshBackdrop already caps mesh cells at MESH_CEILING = 0.46).
+        Box(
+            Modifier
+                .matchParentSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.18f),
+                        0.45f to Color.Black.copy(alpha = 0.24f),
+                        1.00f to Color.Black.copy(alpha = 0.36f),
+                    ),
+                ),
+        )
+    }
+}
+
 /**
  * Everything on an artist page that is colour rather than words: the photo,
  * with its foot dissolved into the solid [ArtworkPalette.wash] the page is
@@ -3167,12 +3276,13 @@ private fun PageBackground(
     artHeight: Dp,
     listState: LazyListState,
     heroUrl: String? = null,
+    overMesh: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     // Not under a canvas: a still blurred over the foot of a moving clip would
     // freeze the bottom of the video into the wrong picture.
-    val softenFoot = canvas == null && !reduceDynamicBlur &&
+    val softenFoot = !overMesh && canvas == null && !reduceDynamicBlur &&
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val heroMaxPx = with(LocalDensity.current) {
         maxOf(LocalConfiguration.current.screenWidthDp.dp.roundToPx(), artHeight.roundToPx())
@@ -3187,13 +3297,41 @@ private fun PageBackground(
                 .height(artHeight)
                 .offset { IntOffset(0, listState.headerTop(artHeight.toPx()).roundToInt()) },
         ) {
+            var canvasCover by remember(canvas) { mutableStateOf(0f) }
             AsyncImage(
                 model = art,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .matchParentSize()
-                    .background(palette.elevated),
+                    .then(
+                        if (overMesh) {
+                            Modifier
+                                .graphicsLayer {
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                    // Hand off to the motion clip so its bottom fade
+                                    // reveals the mesh, not the still photo underneath.
+                                    alpha = 1f - canvasCover
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        Brush.verticalGradient(
+                                            0.00f to Color.Black,
+                                            0.48f to Color.Black,
+                                            0.74f to Color.Black.copy(alpha = 0.55f),
+                                            0.90f to Color.Black.copy(alpha = 0.14f),
+                                            1.00f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                        } else {
+                            Modifier
+                                .graphicsLayer { alpha = 1f - canvasCover }
+                                .background(palette.elevated)
+                        },
+                    ),
             )
 
             // Above the still art but below the scrim, so the scrim that
@@ -3204,6 +3342,8 @@ private fun PageBackground(
                 CanvasArtworkPlayer(
                     canvas = clip,
                     isPlaying = true,
+                    bottomFade = if (overMesh) 0.52f else 0f,
+                    onCoverChanged = { canvasCover = it },
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -3232,23 +3372,25 @@ private fun PageBackground(
                 )
             }
 
-            // Ends on the page colour at full strength, so there is no edge
-            // left where the artwork stops. Eased rather than run straight: a
-            // gradient that changes slope at a stop shows a line at that stop,
-            // however close the colours either side of it are.
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.45f to Color.Transparent,
-                            0.65f to palette.wash.copy(alpha = 0.30f),
-                            0.82f to palette.wash.copy(alpha = 0.72f),
-                            0.94f to palette.wash.copy(alpha = 0.95f),
-                            1.00f to palette.wash,
+            if (!overMesh) {
+                // Ends on the page colour at full strength, so there is no edge
+                // left where the artwork stops. Eased rather than run straight: a
+                // gradient that changes slope at a stop shows a line at that stop,
+                // however close the colours either side of it are.
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.45f to Color.Transparent,
+                                0.65f to palette.wash.copy(alpha = 0.30f),
+                                0.82f to palette.wash.copy(alpha = 0.72f),
+                                0.94f to palette.wash.copy(alpha = 0.95f),
+                                1.00f to palette.wash,
+                            ),
                         ),
-                    ),
-            )
+                )
+            }
         }
     }
 }
@@ -3360,7 +3502,7 @@ private fun ActionPill(
     // Resume rather than a flat tap: both start a queue, and the rising pair
     // says so.
     val haptics = rememberHaptics()
-    val content = if (filled) Color.Black else MaterialTheme.colorScheme.onSurface
+    val content = if (filled) Color.Black else androidx.compose.material3.LocalContentColor.current
     Row(
         modifier = modifier
             .height(size)
@@ -3490,7 +3632,7 @@ private fun CircleIconButton(
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = androidx.compose.material3.LocalContentColor.current,
             modifier = Modifier.size(size * 0.44f),
         )
     }
@@ -4428,6 +4570,42 @@ private fun List<Song>.playtime(): String? {
  * Builds a deduplicated catalogue of local album and track titles for a Local Artist or
  * Local Album Artist page so [AppleArtistArtRepository] can confirm an artist match safely.
  */
+internal fun primaryArtistForArtworkLookup(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    val stripped = trimmed
+        .split(ARTIST_CREDIT_SPLIT_REGEX, limit = 2)
+        .first()
+        .trim()
+        .trimEnd(',', ';', '/', '&', '-')
+        .trim()
+    val norm = stripped.lowercase(java.util.Locale.ROOT)
+    return if (norm in GENERIC_ARTIST_NAMES) "" else stripped
+}
+
+private fun resolveLocalAlbumCanvasCredit(songs: List<Song>): String {
+    val albumArtist = songs
+        .mapNotNull { it.localAlbumArtist?.let(::primaryArtistForArtworkLookup)?.takeIf(String::isNotEmpty) }
+        .groupingBy { it }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key
+    if (!albumArtist.isNullOrBlank()) return albumArtist
+    return songs
+        .mapNotNull { primaryArtistForArtworkLookup(it.artist).takeIf(String::isNotEmpty) }
+        .groupingBy { it }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key
+        .orEmpty()
+}
+
+private val ARTIST_CREDIT_SPLIT_REGEX = Regex(
+    """(?i)(?:\s*;\s*|\s+/\s+|\s+\bfeat\.?\b|\s+\bft\.?\b|\s+\bfeaturing\b)""",
+)
+private val TRACK_NUMBER_PREFIX_REGEX = Regex("""^\d{1,3}\s*(?:[-._)]\s+)""")
+private val GENERIC_ARTIST_NAMES = setOf("unknown", "unknown artist", "various", "various artists", "<unknown>")
+
 internal fun localArtistAppleCatalogue(
     songs: List<Song>,
     albums: List<com.music.bitchord.data.LocalGroup>,
@@ -4436,6 +4614,8 @@ internal fun localArtistAppleCatalogue(
     fun addTitle(raw: String?) {
         val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
         if (seen.add(trimmed.lowercase(java.util.Locale.ROOT))) add(trimmed)
+        val stripped = trimmed.replace(TRACK_NUMBER_PREFIX_REGEX, "").trim()
+        if (stripped.isNotEmpty() && seen.add(stripped.lowercase(java.util.Locale.ROOT))) add(stripped)
     }
     albums.forEach { addTitle(it.title) }
     songs.forEach {

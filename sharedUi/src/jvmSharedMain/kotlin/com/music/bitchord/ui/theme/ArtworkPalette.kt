@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.ImageBitmap
 import coil3.compose.LocalPlatformContext
@@ -389,68 +390,64 @@ internal fun topBandScrimAlpha(artworkLuminance: Float?): Float {
 private const val PLAYER_STATUS_SCRIM_MIN_ALPHA = 0.16f
 private const val PLAYER_STATUS_SCRIM_MAX_ALPHA = 0.65f
 
-private fun Seed.toPalette(dark: Boolean): ArtworkPalette = if (dark) {
-    ArtworkPalette(
-        // Deep enough that white body text clears contrast on any sleeve, but
-        // not so deep the hue is gone — the whole point is that the page is
-        // recognisably *this* record's colour.
-        background = dominant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.20f, maximum = 0.62f) },
-            lightness = { 0.13f },
-        ),
-        // Follows the edge's own brightness within a band that stays clear of
-        // white body text at the top and of [background] at the bottom: a
-        // sleeve that ends dark hands over almost invisibly, one that ends
-        // bright leaves a page that is visibly lit from under the artwork.
-        wash = edge.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.18f, maximum = 0.58f) },
-            lightness = { it.coerceIn(0.14f, 0.24f) },
-        ),
-        elevated = dominant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.20f, maximum = 0.62f) },
-            lightness = { 0.22f },
-        ),
-        accent = vibrant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.55f, maximum = 1f) },
-            lightness = { it.coerceIn(0.62f, 0.78f) },
-        ).liftLuminance(DARK_ACCENT_MIN_LUMINANCE),
-        onBackground = Color.White,
-        // A pale tint of the page's own hue rather than a translucent white —
-        // Apple Music's secondary lines are the sleeve's colour, lifted, so a
-        // blue record's credits read light blue on its blue page. Bright
-        // enough that it still clears contrast on [background].
-        onBackgroundVariant = dominant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.22f, maximum = 0.50f) },
-            lightness = { 0.80f },
-        ),
-        divider = Color.White.copy(alpha = 0.12f),
-    )
-} else {
-    ArtworkPalette(
-        background = dominant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.14f, maximum = 0.50f) },
-            lightness = { 0.91f },
-        ),
-        wash = edge.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.12f, maximum = 0.46f) },
-            lightness = { it.coerceIn(0.78f, 0.90f) },
-        ),
-        elevated = dominant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.14f, maximum = 0.50f) },
-            lightness = { 0.83f },
-        ),
-        accent = vibrant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.55f, maximum = 1f) },
-            lightness = { it.coerceIn(0.30f, 0.44f) },
-        ),
-        onBackground = Color.Black,
-        // The same hue taken down rather than up, for the pale page.
-        onBackgroundVariant = dominant.withHsl(
-            saturation = { adaptedArtworkSaturation(it, minimum = 0.22f, maximum = 0.55f) },
-            lightness = { 0.34f },
-        ),
-        divider = Color.Black.copy(alpha = 0.10f),
-    )
+private fun Seed.toPalette(dark: Boolean): ArtworkPalette {
+    // Blend 70% bottom-edge mean with 30% dominant so artist hero seams stay smooth
+    // without turning grey/muddy on busy photographs.
+    val washSource = lerp(edge, dominant, 0.30f)
+    return if (dark) {
+        ArtworkPalette(
+            // Adaptive lightness follows the cover's own brightness within a contrast-safe
+            // band so vivid records carry a rich Apple Music-style wash while white text
+            // stays crisp. Neutral/B&W covers remain neutral via adaptedArtworkSaturation.
+            background = dominant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.22f, maximum = 0.74f) },
+                lightness = { (it * 0.36f).coerceIn(0.14f, 0.23f) },
+            ),
+            wash = washSource.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.20f, maximum = 0.68f) },
+                lightness = { it.coerceIn(0.15f, 0.25f) },
+            ),
+            elevated = dominant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.22f, maximum = 0.74f) },
+                lightness = { (it * 0.36f + 0.08f).coerceIn(0.22f, 0.31f) },
+            ),
+            accent = vibrant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.55f, maximum = 1f) },
+                lightness = { it.coerceIn(0.62f, 0.78f) },
+            ).liftLuminance(DARK_ACCENT_MIN_LUMINANCE),
+            onBackground = Color.White,
+            onBackgroundVariant = dominant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.22f, maximum = 0.52f) },
+                lightness = { 0.84f },
+            ),
+            divider = Color.White.copy(alpha = 0.12f),
+        )
+    } else {
+        ArtworkPalette(
+            background = dominant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.16f, maximum = 0.60f) },
+                lightness = { (0.83f + it * 0.08f).coerceIn(0.83f, 0.91f) },
+            ),
+            wash = washSource.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.14f, maximum = 0.56f) },
+                lightness = { it.coerceIn(0.78f, 0.89f) },
+            ),
+            elevated = dominant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.16f, maximum = 0.60f) },
+                lightness = { (0.76f + it * 0.07f).coerceIn(0.76f, 0.84f) },
+            ),
+            accent = vibrant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.55f, maximum = 1f) },
+                lightness = { it.coerceIn(0.30f, 0.44f) },
+            ),
+            onBackground = Color.Black,
+            onBackgroundVariant = dominant.withHsl(
+                saturation = { adaptedArtworkSaturation(it, minimum = 0.22f, maximum = 0.55f) },
+                lightness = { 0.30f },
+            ),
+            divider = Color.Black.copy(alpha = 0.10f),
+        )
+    }
 }
 
 /**

@@ -885,10 +885,9 @@ class SourcesTest {
     }
 
     @Test
-    fun `force Dolby Atmos bypasses device decoder check and enables Atmos preference`() {
+    fun `Dolby Atmos bypasses device decoder check and overrides Bit-Perfect USB`() {
         DeviceCodecs.forced = false
-        AppSettings.dolbyAtmos.value = false
-        AppSettings.forceDolbyAtmos.value = true
+        AppSettings.dolbyAtmos.value = true
         try {
             assertTrue(DeviceCodecs.playsDolbyAtmos)
             assertTrue(DeviceCodecs.atmosWanted)
@@ -914,8 +913,7 @@ class SourcesTest {
             )
         } finally {
             DeviceCodecs.forced = null
-            AppSettings.forceDolbyAtmos.value = false
-            AppSettings.dolbyAtmos.value = true
+            AppSettings.dolbyAtmos.value = false
         }
     }
 

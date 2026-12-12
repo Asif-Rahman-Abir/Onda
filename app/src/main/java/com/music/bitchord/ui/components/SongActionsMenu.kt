@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -141,6 +142,7 @@ fun SongActionsMenu(
      */
     onRemoveFromLibrary: (() -> Unit)? = null,
     onEditTags: (() -> Unit)? = null,
+    onChangeArtwork: (() -> Unit)? = null,
     onOpenFolder: (() -> Unit)? = null,
     onDeleteFromDevice: (() -> Unit)? = null,
     showSleepTimer: Boolean = false,
@@ -399,6 +401,14 @@ fun SongActionsMenu(
                 onClick = it,
             )
         }
+        onChangeArtwork?.let {
+            ActionRow(
+                icon = Icons.Rounded.Image,
+                label = stringResource(R.string.change_artwork),
+                accent = palette.accent,
+                onClick = it,
+            )
+        }
         onRemoveFromLibrary?.let {
             ActionRow(
                 icon = SfIcons.Trash,
@@ -417,20 +427,21 @@ fun SongActionsMenu(
         }
 
         if (startsGroup()) IosMenuSeparator()
-        val localFolderId = if (song.localUri != null) {
-            if (song.videoId.startsWith("content://") || song.videoId.startsWith("file://")) "local:all" else "local:downloads"
-        } else {
-            null
-        }
-        val resolvedAlbumId = song.albumId ?: localFolderId?.let { folderId ->
+        val isLocalFile = song.localUri != null &&
+            (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))
+        val resolvedAlbumId = if (isLocalFile) {
             song.albumName?.takeIf { it.isNotBlank() }?.let { album ->
-                com.music.bitchord.data.LocalGroups.albumPageId(folderId, album)
+                com.music.bitchord.data.LocalGroups.albumPageId("local:all", album)
             }
+        } else {
+            song.albumId
         }
-        val resolvedArtistId = song.artistId ?: localFolderId?.let { folderId ->
+        val resolvedArtistId = if (isLocalFile) {
             song.artist.takeIf { it.isNotBlank() && !it.equals("Unknown Artist", ignoreCase = true) }?.let { artist ->
-                com.music.bitchord.data.LocalGroups.artistPageId(folderId, artist)
+                com.music.bitchord.data.LocalGroups.artistPageId("local:all", artist)
             }
+        } else {
+            song.artistId
         }
         // Names where each one leads under it, as a menu's "Go to" does.
         when (val id = resolvedAlbumId) {

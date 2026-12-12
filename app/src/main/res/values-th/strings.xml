@@ -875,8 +875,6 @@
     <string name="dolby_atmos_subtitle">Play the more immersive, surround version of a song when there is one.</string>
 
     <string name="dolby_atmos_unavailable">This device can\'t play Atmos, so these songs play in their usual version</string>
-    <string name="force_dolby_atmos">บังคับเปิด Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">ข้ามการตรวจสอบอุปกรณ์ แทนที่ Bit-Perfect USB และขอสตรีม Atmos จากส่วนเสริม</string>
 
 
     <string name="content_preferences">Content Preferences</string>
@@ -1087,6 +1085,8 @@
     <string name="sort_date_added_oldest">Date added (oldest first)</string>
 
     <string name="sort_date_added_toggle">Date added</string>
+    <string name="sort_date_modified_toggle">วันที่แก้ไข</string>
+    <string name="sort_genre">แนวเพลง</string>
 
     <string name="sort_default">Default order</string>
 
@@ -1846,4 +1846,28 @@
     <string name="app_mode_local_only">เฉพาะในเครื่อง</string>
     <string name="playback_fade">เฟดเมื่อเล่น หยุดชั่วคราว และข้ามเพลง</string>
     <string name="playback_fade_subtitle">ค่อยๆ ปรับระดับเสียงอย่างนุ่มนวลเมื่อเริ่มเล่น หยุดชั่วคราว หรือเปลี่ยนเพลง</string>
+    <string name="change_artwork">เปลี่ยนภาพปก</string>
+    <string name="change_album_art">เปลี่ยนปกอัลบั้ม</string>
+    <string name="change_cover">เปลี่ยนภาพปก</string>
+    <string name="reset_cover">รีเซ็ตภาพปก</string>
+    <string name="choose_from_device">เลือกจากอุปกรณ์</string>
+    <string name="search_artwork_hint">ค้นหาศิลปินหรืออัลบั้ม</string>
+    <string name="artwork_source_all">ทั้งหมด</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">กำลังอัปเดต %1$d / %2$d เพลง…</string>
+    <string name="artwork_updated">อัปเดตภาพปกแล้ว</string>
+    <string name="artwork_updated_app_only">บันทึกภาพปกใน ReChord แล้ว</string>
+    <string name="artwork_update_failed">ไม่สามารถอัปเดตภาพปกได้</string>
+    <string name="artwork_no_results">ไม่พบภาพปก</string>
+    <string name="artwork_apply">นำไปใช้</string>
+    <string name="artwork_tracks_count">%1$d เพลง</string>
+    <string name="artwork_reset_done">รีเซ็ตภาพปกแล้ว</string>
+    <string name="local_switch_to_tabs">สลับไปมุมมองแท็บ</string>
+    <string name="local_switch_to_hub">สลับไปมุมมองเมนู</string>
+    <string name="detail_mesh_background">พื้นหลังเมชปกอัลบั้ม</string>
+    <string name="detail_mesh_background_subtitle">ใช้พื้นหลังเมชหลากสีจากหน้ากำลังเล่นด้านหลังหน้าอัลบั้มและศิลปิน</string>
+    <string name="support_developer">สนับสนุนผู้พัฒนา</string>
+    <string name="support_developer_subtitle">เลี้ยงกาแฟสักแก้ว</string>
 </resources>

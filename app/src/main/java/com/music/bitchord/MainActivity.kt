@@ -769,32 +769,8 @@ private fun BitChordApp(
     var confirmBitPerfect by remember { mutableStateOf<BitPerfectMode?>(null) }
     var confirmFixedVolume by remember { mutableStateOf(false) }
     val pendingFixedVolumeApproval by BitPerfectOutput.fixedVolumeApprovalRequest.collectAsStateWithLifecycle()
-    /** An addon search row tapped while the quality setting skips its addon; see [AddonBlockedAlert]. */
-    var blockedAddonSong by remember { mutableStateOf<com.music.bitchord.data.model.Song?>(null) }
-    /** An addon a download just went ahead without, and why; see [SourceRegistry.addonsLeftOutOfDownloads]. */
-    var addonLeftOutOfDownload by remember {
-        mutableStateOf<Pair<String, SourceRegistry.DownloadExclusion>?>(null)
-    }
-    var editingPartyServer by remember { mutableStateOf(false) }
-    var editingSignatureApi by remember { mutableStateOf(false) }
-    var librarySortMenuOpen by remember { mutableStateOf(false) }
-    var showLyricsSources by remember { mutableStateOf(false) }
-    var showAppLanguage by remember { mutableStateOf(false) }
-    var showTranslationLanguage by remember { mutableStateOf(false) }
-    var showAccountSelector by remember { mutableStateOf(false) }
-    var showListenBrainzLogin by remember { mutableStateOf(false) }
-    var showWebDavEditor by remember { mutableStateOf(false) }
-    var showSmbEditor by remember { mutableStateOf(false) }
-    // Discord Rich Presence: its own page under Account & integrations (a
-    // route), its own full-screen sign-in, and one slot for whichever of its
-    // alerts is open. The alerts live out here rather than on the page because
-    // their scrim has to cover the tab bar and mini player, which are drawn
-    // after it.
-    var showDiscordLogin by remember { mutableStateOf(false) }
-    var showSpotifyLogin by remember { mutableStateOf(false) }
-    var discordDialog by remember { mutableStateOf<DiscordDialog?>(null) }
-    var songActions by remember { mutableStateOf<Song?>(null) }
-    var showLyricsOffset by remember { mutableStateOf(false) }
+    val chromeModals = remember { AppChromeModals() }
+    with(chromeModals) {
     /**
      * Whether the track menu that is up was opened from the player.
      *
@@ -2596,7 +2572,7 @@ private fun BitChordApp(
             }
         val activeCompanionId = companionVideoId?.takeIf { displayedSong.videoId == player.song?.videoId }
         NowPlayingScreen(
-            song = displayedSong,
+            song = displayedSong.withLocalAlbumIdIfNeeded(),
             wantsPlayback = controller?.playWhenReady ?: player.isPlaying,
             companionVideoId = activeCompanionId,
             layout = effectiveNowPlayingLayout(
@@ -2805,11 +2781,16 @@ private fun BitChordApp(
             // returns there.
             onOpenAlbum = { id ->
                 dismissPlayer()
+                val targetId = if (displayedSong.isLocalDeviceFile()) {
+                    LocalGroups.albumPageId("local:all", displayedSong.albumName ?: displayedSong.title)
+                } else {
+                    id
+                }
                 viewModel.openDetail(
-                    id,
-                    song.albumName ?: song.title,
-                    song.artist,
-                    song.thumbnailUrl,
+                    targetId,
+                    displayedSong.albumName ?: displayedSong.title,
+                    displayedSong.artist,
+                    displayedSong.thumbnailUrl,
                     BrowseType.ALBUM,
                 )
             },
@@ -2824,7 +2805,15 @@ private fun BitChordApp(
             // picture, and the page fills its own in once loaded.
             onOpenArtist = { id, name ->
                 dismissPlayer()
-                if (id != null) {
+                if (displayedSong.isLocalDeviceFile()) {
+                    viewModel.openDetail(
+                        LocalGroups.artistPageId("local:all", name),
+                        name,
+                        context.getString(R.string.artist),
+                        null,
+                        BrowseType.ARTIST,
+                    )
+                } else if (id != null) {
                     viewModel.openDetail(
                         id,
                         name,
@@ -4295,18 +4284,16 @@ private fun BitChordApp(
                                 // with the app's other frosted overlays further
                                 // down — in the main hierarchy, where the haze
                                 // can see the content it blurs.
-                                if (!isLocalArtistDetail) {
-                                    IconButton(
-                                        onClick = { if (isLocalDetail) folderMenuOpen = true else songSortMenuOpen = true },
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Sort,
-                                            contentDescription = stringResource(
-                                                if (isLocalDetail) R.string.sort_music else R.string.sort_songs,
-                                            ),
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
+                                IconButton(
+                                    onClick = { if (isLocalDetail) folderMenuOpen = true else songSortMenuOpen = true },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Sort,
+                                        contentDescription = stringResource(
+                                            if (isLocalDetail) R.string.sort_music else R.string.sort_songs,
+                                        ),
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                    )
                                 }
                                 if ((isReleaseDetail || isLocalArtistDetail) && detail != null && releaseSongs.isNotEmpty()) {
                                     // The page's own tracks, in the order the page
@@ -4856,9 +4843,18 @@ private fun BitChordApp(
                 } else {
                     null
                 },
-                onOpenFolder = if (song.localPath != null) {
+                onChangeArtwork = if (song.localUri != null) {
                     {
                         songActions = null
+                        com.music.bitchord.ui.screens.LocalMusicDialogRequests.openSongArtwork(song)
+                    }
+                } else {
+                    null
+                },
+                onOpenFolder = if (song.isLocalDeviceFile() && song.localPath != null) {
+                    {
+                        songActions = null
+                        dismissPlayer()
                         openLocalFolderFor(viewModel, song)
                     }
                 } else {
@@ -5783,6 +5779,39 @@ private fun BitChordApp(
                         exportLocalPlaylist(offline.browseId, offline.title, offline.songs)
                     }
                 },
+                onChangeAlbumArt = target.browseId?.takeIf { LocalGroups.isAlbum(it) }?.let { albumBrowseId ->
+                    {
+                        val songs = target.songs.ifEmpty {
+                            val folderSongs = com.music.bitchord.data.LocalLibraryIndex.songs.value
+                            LocalGroups.songsOf(albumBrowseId, folderSongs)
+                        }
+                        browseActions = null
+                        com.music.bitchord.ui.screens.LocalMusicDialogRequests.openAlbumArtwork(
+                            title = target.title,
+                            subtitle = target.subtitle.orEmpty(),
+                            songs = songs,
+                            currentCoverUrl = target.thumbnailUrl,
+                        )
+                    }
+                },
+                onChangeCover = OfflinePlaylists.get(target.browseId)?.takeIf { !it.isLiked }?.let { offline ->
+                    {
+                        browseActions = null
+                        com.music.bitchord.ui.screens.LocalMusicDialogRequests.playlistCoverTarget.value = offline.browseId
+                    }
+                },
+                onResetCover = OfflinePlaylists.get(target.browseId)?.takeIf { !it.isLiked && it.customCoverUrl() != null }?.let { offline ->
+                    {
+                        browseActions = null
+                        scope.launch {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                OfflinePlaylists.setCustomCover(context, offline.browseId, null)
+                            }
+                            viewModel.updateOfflinePlaylistCoverInOpenPages(offline.browseId, null)
+                            showQueueNotice(context.getString(R.string.artwork_reset_done))
+                        }
+                    }
+                },
                 onExcludeFolder = LocalGroups.directoryPathOf(target.browseId)?.let { dirPath ->
                     {
                         browseActions = null
@@ -6078,9 +6107,11 @@ private fun BitChordApp(
                 selected = songSort,
                 isLocalRelease = detail?.browseId?.startsWith("local:") == true,
                 isAlbum = detail?.type == BrowseType.ALBUM,
-                // Only a page whose files carry track tags — a local album —
-                // has anything to sort by track number.
-                offerTrackNumber = (detail?.songs as? UiState.Success)?.data
+                isLocalArtist = isLocalArtistDetail,
+                isLocalAlbumArtist = LocalGroups.isAlbumArtist(detail?.browseId),
+                // Only a page whose files carry track tags — not an artist
+                // overview spanning multiple albums — offers track-number sort.
+                offerTrackNumber = !isLocalArtistDetail && (detail?.songs as? UiState.Success)?.data
                     .orEmpty()
                     .any { it.trackNumber != null },
                 onSelect = { option, dismiss ->
@@ -6537,6 +6568,27 @@ private fun BitChordApp(
         }
 
     }
+    }
+}
+
+private class AppChromeModals {
+    var blockedAddonSong by mutableStateOf<com.music.bitchord.data.model.Song?>(null)
+    var addonLeftOutOfDownload by mutableStateOf<Pair<String, SourceRegistry.DownloadExclusion>?>(null)
+    var editingPartyServer by mutableStateOf(false)
+    var editingSignatureApi by mutableStateOf(false)
+    var librarySortMenuOpen by mutableStateOf(false)
+    var showLyricsSources by mutableStateOf(false)
+    var showAppLanguage by mutableStateOf(false)
+    var showTranslationLanguage by mutableStateOf(false)
+    var showAccountSelector by mutableStateOf(false)
+    var showListenBrainzLogin by mutableStateOf(false)
+    var showWebDavEditor by mutableStateOf(false)
+    var showSmbEditor by mutableStateOf(false)
+    var showDiscordLogin by mutableStateOf(false)
+    var showSpotifyLogin by mutableStateOf(false)
+    var discordDialog by mutableStateOf<DiscordDialog?>(null)
+    var songActions by mutableStateOf<Song?>(null)
+    var showLyricsOffset by mutableStateOf(false)
 }
 
 /**
@@ -6591,11 +6643,15 @@ private fun FrostedSortMenu(
     selected: SongSort,
     isLocalRelease: Boolean,
     isAlbum: Boolean,
+    isLocalArtist: Boolean = false,
+    isLocalAlbumArtist: Boolean = false,
     offerTrackNumber: Boolean,
     onSelect: (SongSort, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val baseSpecs = when {
+        isLocalAlbumArtist -> LOCAL_ALBUM_ARTIST_SORT_SPECS
+        isLocalArtist -> LOCAL_ARTIST_SORT_SPECS
         isLocalRelease && isAlbum -> LOCAL_ALBUM_SORT_SPECS
         isLocalRelease -> LOCAL_PLAYLIST_SORT_SPECS
         isAlbum -> ONLINE_ALBUM_SORT_SPECS
@@ -6726,6 +6782,14 @@ private fun FolderMenuOverlay(
             else AppSettings.setLocalMusicSort(option)
             onSortApplied()
         },
+        isHubLayout = isHub,
+        onToggleLocalLayout = if (isLocalRoot) ({
+            AppSettings.setLocalMusicLayout(
+                if (isHub) com.music.bitchord.data.settings.LocalMusicLayout.TABS
+                else com.music.bitchord.data.settings.LocalMusicLayout.HUB,
+            )
+            onDismiss()
+        }) else null,
         onToggleViewType = if (isHub) null else ({
             val next = if (viewType == LibraryViewType.GRID) LibraryViewType.LIST else LibraryViewType.GRID
             if (folderState != null) {
@@ -6756,15 +6820,25 @@ private fun FrostedFolderMenu(
     onManageFolders: (() -> Unit)? = null,
     onClearLibrary: (() -> Unit)? = null,
     onSort: (LocalMusicSort) -> Unit,
+    isHubLayout: Boolean = false,
+    onToggleLocalLayout: (() -> Unit)? = null,
     onToggleViewType: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     FrostedMenuPanel(hazeState = hazeState, onDismiss = onDismiss) {
         val grid = viewType == LibraryViewType.GRID
-        val hasViewSection = onToggleViewType != null || onToggleHiResOnly != null
+        val hasViewSection = onToggleLocalLayout != null || onToggleViewType != null || onToggleHiResOnly != null
         val hasSortSection = sorts.isNotEmpty()
         val hasActionsSection = onCustomizeCategories != null || onCreatePlaylist != null || onImportPlaylist != null ||
             onRefresh != null || onFullRescan != null || onManageFolders != null || onClearLibrary != null
+        onToggleLocalLayout?.let { toggleLayout ->
+            FrostedMenuRow(
+                label = stringResource(if (isHubLayout) R.string.local_switch_to_tabs else R.string.local_switch_to_hub),
+                checked = false,
+                onClick = toggleLayout,
+                icon = if (isHubLayout) BitChordIcons.ListView else BitChordIcons.GridView,
+            )
+        }
         onToggleViewType?.let { toggleView ->
             FrostedMenuRow(
                 label = stringResource(if (grid) R.string.switch_to_list_view else R.string.switch_to_grid_view),
@@ -6937,8 +7011,10 @@ private data class CompactSongSortSpec(
 private val SONG_SORT_TITLE = CompactSongSortSpec(R.string.sort_title, SongSort.TITLE_ASC, SongSort.TITLE_DESC, SongSort.TITLE_ASC)
 private val SONG_SORT_ARTIST = CompactSongSortSpec(R.string.sort_artist, SongSort.ARTIST_ASC, SongSort.ARTIST_DESC, SongSort.ARTIST_ASC)
 private val SONG_SORT_ALBUM = CompactSongSortSpec(R.string.sort_album, SongSort.ALBUM_ASC, SongSort.ALBUM_DESC, SongSort.ALBUM_ASC)
+private val SONG_SORT_GENRE = CompactSongSortSpec(R.string.sort_genre, SongSort.GENRE_ASC, SongSort.GENRE_DESC, SongSort.GENRE_ASC)
 private val SONG_SORT_YEAR = CompactSongSortSpec(R.string.sort_year, SongSort.YEAR_ASC, SongSort.YEAR_DESC, SongSort.YEAR_DESC)
 private val SONG_SORT_DATE_ADDED = CompactSongSortSpec(R.string.sort_date_added_toggle, SongSort.DATE_ADDED_ASC, SongSort.DATE_ADDED_DESC, SongSort.DATE_ADDED_DESC)
+private val SONG_SORT_DATE_MODIFIED = CompactSongSortSpec(R.string.sort_date_modified_toggle, SongSort.DATE_MODIFIED_ASC, SongSort.DATE_MODIFIED_DESC, SongSort.DATE_MODIFIED_DESC)
 private val SONG_SORT_DURATION = CompactSongSortSpec(R.string.sort_duration, SongSort.DURATION_ASC, SongSort.DURATION_DESC, SongSort.DURATION_DESC)
 private val SONG_SORT_FILENAME = CompactSongSortSpec(R.string.sort_filename, SongSort.FILENAME_ASC, SongSort.FILENAME_DESC, SongSort.FILENAME_ASC)
 private val SONG_SORT_SAMPLE_RATE = CompactSongSortSpec(R.string.sort_sample_rate_label, SongSort.SAMPLE_RATE_ASC, SongSort.SAMPLE_RATE_DESC, SongSort.SAMPLE_RATE_DESC)
@@ -6947,14 +7023,42 @@ private val ALL_SONG_SORT_SPECS = listOf(
     SONG_SORT_TITLE,
     SONG_SORT_ARTIST,
     SONG_SORT_ALBUM,
+    SONG_SORT_GENRE,
     SONG_SORT_YEAR,
     SONG_SORT_DATE_ADDED,
+    SONG_SORT_DATE_MODIFIED,
+    SONG_SORT_DURATION,
+    SONG_SORT_FILENAME,
+    SONG_SORT_SAMPLE_RATE,
+)
+private val LOCAL_ARTIST_SORT_SPECS = listOf(
+    SONG_SORT_TITLE,
+    SONG_SORT_ALBUM,
+    SONG_SORT_GENRE,
+    SONG_SORT_YEAR,
+    SONG_SORT_DATE_ADDED,
+    SONG_SORT_DATE_MODIFIED,
+    SONG_SORT_DURATION,
+    SONG_SORT_FILENAME,
+    SONG_SORT_SAMPLE_RATE,
+)
+private val LOCAL_ALBUM_ARTIST_SORT_SPECS = listOf(
+    SONG_SORT_TITLE,
+    SONG_SORT_ARTIST,
+    SONG_SORT_ALBUM,
+    SONG_SORT_GENRE,
+    SONG_SORT_YEAR,
+    SONG_SORT_DATE_ADDED,
+    SONG_SORT_DATE_MODIFIED,
     SONG_SORT_DURATION,
     SONG_SORT_FILENAME,
     SONG_SORT_SAMPLE_RATE,
 )
 private val LOCAL_ALBUM_SORT_SPECS = listOf(
     SONG_SORT_TITLE,
+    SONG_SORT_GENRE,
+    SONG_SORT_DATE_ADDED,
+    SONG_SORT_DATE_MODIFIED,
     SONG_SORT_DURATION,
     SONG_SORT_FILENAME,
     SONG_SORT_SAMPLE_RATE,
@@ -6963,8 +7067,10 @@ private val LOCAL_PLAYLIST_SORT_SPECS = listOf(
     SONG_SORT_TITLE,
     SONG_SORT_ARTIST,
     SONG_SORT_ALBUM,
+    SONG_SORT_GENRE,
     SONG_SORT_YEAR,
     SONG_SORT_DATE_ADDED,
+    SONG_SORT_DATE_MODIFIED,
     SONG_SORT_DURATION,
     SONG_SORT_FILENAME,
     SONG_SORT_SAMPLE_RATE,
@@ -6985,8 +7091,10 @@ private val LOCAL_SORT_SPECS = listOf(
     CompactLocalSortSpec(R.string.sort_title, LocalMusicSort.TITLE_ASC, LocalMusicSort.TITLE_DESC, LocalMusicSort.TITLE_ASC),
     CompactLocalSortSpec(R.string.sort_artist, LocalMusicSort.ARTIST_ASC, LocalMusicSort.ARTIST_DESC, LocalMusicSort.ARTIST_ASC),
     CompactLocalSortSpec(R.string.sort_album, LocalMusicSort.ALBUM_ASC, LocalMusicSort.ALBUM_DESC, LocalMusicSort.ALBUM_ASC),
+    CompactLocalSortSpec(R.string.sort_genre, LocalMusicSort.GENRE_ASC, LocalMusicSort.GENRE_DESC, LocalMusicSort.GENRE_ASC),
     CompactLocalSortSpec(R.string.sort_year, LocalMusicSort.YEAR_ASC, LocalMusicSort.YEAR_DESC, LocalMusicSort.YEAR_DESC),
     CompactLocalSortSpec(R.string.sort_date_added_toggle, LocalMusicSort.DATE_ADDED_OLDEST, LocalMusicSort.DATE_ADDED, LocalMusicSort.DATE_ADDED),
+    CompactLocalSortSpec(R.string.sort_date_modified_toggle, LocalMusicSort.DATE_MODIFIED_OLDEST, LocalMusicSort.DATE_MODIFIED, LocalMusicSort.DATE_MODIFIED),
     CompactLocalSortSpec(R.string.sort_duration, LocalMusicSort.DURATION_ASC, LocalMusicSort.DURATION_DESC, LocalMusicSort.DURATION_DESC),
     CompactLocalSortSpec(R.string.sort_filename, LocalMusicSort.FILENAME_ASC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.FILENAME_ASC),
     CompactLocalSortSpec(R.string.sort_sample_rate_label, LocalMusicSort.SAMPLE_RATE_ASC, LocalMusicSort.SAMPLE_RATE_DESC, LocalMusicSort.SAMPLE_RATE_DESC),
@@ -7525,6 +7633,16 @@ private fun LocalDetailSyncEffects(
             viewModel.reloadLocalDetail(com.music.bitchord.data.smb.SmbConfig.BROWSE_ID)
         }
     }
+}
+
+private fun Song.isLocalDeviceFile(): Boolean =
+    localUri != null && (videoId.startsWith("content://") || videoId.startsWith("file://"))
+
+private fun Song.withLocalAlbumIdIfNeeded(): Song {
+    if (!isLocalDeviceFile()) return this
+    val album = albumName?.takeIf { it.isNotBlank() } ?: return this
+    val localId = LocalGroups.albumPageId("local:all", album)
+    return if (albumId == localId) this else copy(albumId = localId)
 }
 
 private fun openLocalFolderFor(viewModel: MainViewModel, song: Song) {

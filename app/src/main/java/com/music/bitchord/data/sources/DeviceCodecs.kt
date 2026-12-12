@@ -97,17 +97,14 @@ object DeviceCodecs {
      * costs tens of milliseconds, on a path that is otherwise holding up audio.
      */
     val playsDolbyAtmos: Boolean
-        get() = AppSettings.forceDolbyAtmos.value || (forced ?: probed ?: probe().also { probed = it })
+        get() = AppSettings.dolbyAtmos.value || (forced ?: probed ?: probe().also { probed = it })
 
     /**
-     * Whether sources should be asked for Dolby Atmos at all: either the listener
-     * explicitly forced Dolby Atmos on (bypassing decoder checks and Bit-Perfect USB),
-     * or this phone can decode it, the listener has it on, and no bit-perfect output
-     * is ready to take the music.
+     * Whether sources should be asked for Dolby Atmos at all: when enabled in
+     * Settings, Dolby Atmos bypasses decoder gating and Bit-Perfect USB mode.
      */
     val atmosWanted: Boolean
-        get() = AppSettings.forceDolbyAtmos.value ||
-            (playsDolbyAtmos && AppSettings.dolbyAtmos.value && !BitPerfectOutput.ready.value)
+        get() = AppSettings.dolbyAtmos.value
 
     /** Why [atmosWanted] is false, for logs. */
     fun atmosRefusal(): String = when {

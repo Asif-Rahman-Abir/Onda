@@ -189,10 +189,14 @@ enum class LocalMusicSort {
     TITLE_DESC,
     DATE_ADDED,
     DATE_ADDED_OLDEST,
+    DATE_MODIFIED,
+    DATE_MODIFIED_OLDEST,
     ARTIST_ASC,
     ARTIST_DESC,
     ALBUM_ASC,
     ALBUM_DESC,
+    GENRE_ASC,
+    GENRE_DESC,
     YEAR_DESC,
     YEAR_ASC,
     DURATION_DESC,
@@ -266,6 +270,8 @@ data class LocalTagOverride(
     val discNumber: Int? = null,
     val genre: String? = null,
     val year: Int? = null,
+    val customArtworkPath: String? = null,
+    val preferEmbeddedCover: Boolean = false,
 )
 
 /**
@@ -291,10 +297,14 @@ enum class SongSort {
     ARTIST_DESC,
     ALBUM_ASC,
     ALBUM_DESC,
+    GENRE_ASC,
+    GENRE_DESC,
     YEAR_DESC,
     YEAR_ASC,
     DATE_ADDED_ASC,
     DATE_ADDED_DESC,
+    DATE_MODIFIED_ASC,
+    DATE_MODIFIED_DESC,
     DURATION_DESC,
     DURATION_ASC,
     FILENAME_ASC,
@@ -517,14 +527,12 @@ object AppSettings {
      * that cannot honour it (a restored backup, a swapped device) without
      * quietly rewriting itself.
      */
-    val dolbyAtmos = MutableStateFlow(true)
-
     /**
-     * Force Dolby Atmos on unconditionally: skips the platform E-AC-3 decoder probe,
-     * overrides Bit-Perfect USB mode so Atmos can play through Android's mixer/spatializer,
-     * and always asks add-ons for Atmos renditions when available.
+     * Request Dolby Atmos renditions when available: skips platform E-AC-3 decoder
+     * gating, overrides Bit-Perfect USB mode so Atmos plays through Android's
+     * mixer/spatializer, and asks add-ons for Atmos renditions.
      */
-    val forceDolbyAtmos = MutableStateFlow(false)
+    val dolbyAtmos = MutableStateFlow(false)
 
     /** Resolve addons before playback; prepare only the current and next queued tracks. */
     val directSourceStream = MutableStateFlow(false)
@@ -823,6 +831,8 @@ object AppSettings {
      * default, the framed sleeve being the page's own look.
      */
     val fullBleedDetailArtwork = MutableStateFlow(false)
+    /** Use Now Playing's spatial multi-color artwork mesh behind album and artist pages. */
+    val detailMeshBackground = MutableStateFlow(true)
 
     /** Shows the track's total duration at the end of the player scrubber. */
     val showTotalDuration = MutableStateFlow(false)
@@ -1312,10 +1322,20 @@ object AppSettings {
             ?: ReplayGainMode.OFF
         replayGainPreampDb.value = prefs.getFloat(KEY_REPLAYGAIN_PREAMP_DB, 0f).coerceIn(-6f, 6f)
         replayGainPreventClipping.value = prefs.getBoolean(KEY_REPLAYGAIN_PREVENT_CLIPPING, true)
-        dolbyAtmos.value = prefs.getBoolean(KEY_DOLBY_ATMOS, true)
-        forceDolbyAtmos.value = prefs.getBoolean(KEY_FORCE_DOLBY_ATMOS, false)
-        if (forceDolbyAtmos.value && !dolbyAtmos.value) {
-            dolbyAtmos.value = true
+        if (!prefs.getBoolean(KEY_ATMOS_FOLDED_MIGRATED, false)) {
+            val legacyForcedAtmos = prefs.getBoolean(KEY_FORCE_DOLBY_ATMOS, false)
+            dolbyAtmos.value = when {
+                legacyForcedAtmos -> true
+                bitPerfectMode.value != BitPerfectMode.OFF -> false
+                else -> prefs.getBoolean(KEY_DOLBY_ATMOS, false)
+            }
+            prefs.edit()
+                .putBoolean(KEY_DOLBY_ATMOS, dolbyAtmos.value)
+                .putBoolean(KEY_ATMOS_FOLDED_MIGRATED, true)
+                .remove(KEY_FORCE_DOLBY_ATMOS)
+                .apply()
+        } else {
+            dolbyAtmos.value = prefs.getBoolean(KEY_DOLBY_ATMOS, false)
         }
         directSourceStream.value = prefs.getBoolean(KEY_DIRECT_SOURCE_STREAM, false)
         val savedSeamlessUpgrade = prefs.getBoolean(KEY_SEAMLESS_QUALITY_UPGRADE, false)
@@ -1442,6 +1462,7 @@ object AppSettings {
         signatureApiUrl.value = normalizeSignatureApiUrl(prefs.getString(KEY_SIGNATURE_API_URL, "").orEmpty())
         fullBleedArtwork.value = prefs.getBoolean(KEY_FULL_BLEED_ARTWORK, true)
         fullBleedDetailArtwork.value = prefs.getBoolean(KEY_FULL_BLEED_DETAIL_ARTWORK, false)
+        detailMeshBackground.value = prefs.getBoolean(KEY_DETAIL_MESH_BACKGROUND, true)
         showTotalDuration.value = prefs.getBoolean(KEY_SHOW_TOTAL_DURATION, false)
         // The old legacy mesh switch answers until a theme has been picked.
         val savedLayout = prefs.getString(KEY_NOW_PLAYING_LAYOUT, null)
@@ -1780,26 +1801,11 @@ object AppSettings {
 
     fun setDolbyAtmos(value: Boolean) {
         dolbyAtmos.value = value
-        val edit = prefs.edit().putBoolean(KEY_DOLBY_ATMOS, value)
-        if (!value && forceDolbyAtmos.value) {
-            forceDolbyAtmos.value = false
-            edit.putBoolean(KEY_FORCE_DOLBY_ATMOS, false)
-        }
-        edit.apply()
+        prefs.edit().putBoolean(KEY_DOLBY_ATMOS, value).apply()
     }
 
     fun effectiveBitPerfectMode(): BitPerfectMode =
-        if (forceDolbyAtmos.value) BitPerfectMode.OFF else bitPerfectMode.value
-
-    fun setForceDolbyAtmos(value: Boolean) {
-        forceDolbyAtmos.value = value
-        val edit = prefs.edit().putBoolean(KEY_FORCE_DOLBY_ATMOS, value)
-        if (value && !dolbyAtmos.value) {
-            dolbyAtmos.value = true
-            edit.putBoolean(KEY_DOLBY_ATMOS, true)
-        }
-        edit.apply()
-    }
+        if (dolbyAtmos.value) BitPerfectMode.OFF else bitPerfectMode.value
 
     fun setDirectSourceStream(value: Boolean) {
         val edit = prefs.edit().putBoolean(KEY_DIRECT_SOURCE_STREAM, value)
@@ -2341,6 +2347,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_FULL_BLEED_DETAIL_ARTWORK, value).apply()
     }
 
+    fun setDetailMeshBackground(value: Boolean) {
+        detailMeshBackground.value = value
+        prefs.edit().putBoolean(KEY_DETAIL_MESH_BACKGROUND, value).apply()
+    }
+
     fun applyNowPlayingLayoutSettings(
         layout: NowPlayingLayout,
         defaultHideVolume: Boolean,
@@ -2758,7 +2769,7 @@ object AppSettings {
         detailSongSorts.value = detailSongSorts.value + (browseId to value)
         prefs.edit().putString(
             KEY_DETAIL_SONG_SORTS,
-            detailSongSorts.value.entries.joinToString(",") { (id, sort) -> "$id=${sort.name}" },
+            serializeDetailSongSorts(detailSongSorts.value),
         ).apply()
     }
 
@@ -3133,15 +3144,42 @@ object AppSettings {
     }
 
     private fun readDetailSongSorts(): Map<String, SongSort> =
-        prefs.getString(KEY_DETAIL_SONG_SORTS, null)
-            ?.split(",")
-            ?.mapNotNull { entry ->
-                val id = entry.substringBefore('=', "")
-                val sort = SongSort.entries.firstOrNull { it.name == entry.substringAfter('=', "") }
+        parseDetailSongSorts(prefs.getString(KEY_DETAIL_SONG_SORTS, null))
+
+    internal fun serializeDetailSongSorts(map: Map<String, SongSort>): String =
+        Json.encodeToString(
+            MapSerializer(String.serializer(), String.serializer()),
+            map.mapValues { (_, sort) -> sort.name },
+        )
+
+    internal fun parseDetailSongSorts(raw: String?): Map<String, SongSort> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("{")) {
+            val decoded = runCatching {
+                Json.decodeFromString(
+                    MapSerializer(String.serializer(), String.serializer()),
+                    trimmed,
+                )
+            }.getOrNull()
+            if (decoded != null) {
+                return decoded.mapNotNull { (id, name) ->
+                    val sort = SongSort.entries.firstOrNull { it.name == name }
+                    if (id.isBlank() || sort == null) null else id to sort
+                }.toMap()
+            }
+        }
+        // Legacy comma-separated `id=SORT` fallback.
+        return trimmed.split(",")
+            .mapNotNull { entry ->
+                val eq = entry.lastIndexOf('=')
+                if (eq <= 0) return@mapNotNull null
+                val id = entry.substring(0, eq)
+                val sort = SongSort.entries.firstOrNull { it.name == entry.substring(eq + 1) }
                 if (id.isBlank() || sort == null) null else id to sort
             }
-            ?.toMap()
-            ?: emptyMap()
+            .toMap()
+    }
 
     private fun readPinnedPlaylists(): List<String> {
         val stored = prefs.getString(KEY_PINNED_PLAYLISTS, null) ?: return emptyList()
@@ -3350,6 +3388,7 @@ object AppSettings {
     private const val KEY_LOUDNESS_OFF_ON_SPEAKER = "loudness_off_on_speaker"
     private const val KEY_DOLBY_ATMOS = "dolby_atmos"
     private const val KEY_FORCE_DOLBY_ATMOS = "force_dolby_atmos"
+    private const val KEY_ATMOS_FOLDED_MIGRATED = "dolby_atmos_folded_v1"
     private const val KEY_DIRECT_SOURCE_STREAM = "direct_source_stream"
     private const val KEY_SEAMLESS_QUALITY_UPGRADE = "seamless_quality_upgrade"
     private const val KEY_SPATIAL_AUDIO = "spatial_audio"
@@ -3422,6 +3461,7 @@ object AppSettings {
     private const val KEY_SIGNATURE_API_URL = "signature_api_url"
     private const val KEY_FULL_BLEED_ARTWORK = "full_bleed_artwork"
     private const val KEY_FULL_BLEED_DETAIL_ARTWORK = "full_bleed_detail_artwork"
+    private const val KEY_DETAIL_MESH_BACKGROUND = "detail_mesh_background"
     private const val KEY_NOW_PLAYING_LAYOUT = "now_playing_layout"
     private const val KEY_LYRICS_STYLE = "lyrics_style"
     private const val KEY_SHOW_TOTAL_DURATION = "show_total_duration"

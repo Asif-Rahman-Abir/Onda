@@ -854,8 +854,6 @@
     <string name="dolby_atmos_subtitle">Reproduce la versión envolvente y más inmersiva cuando esté disponible.</string>
 
     <string name="dolby_atmos_unavailable">Este dispositivo no admite Atmos, por lo que las canciones se reproducirán en su versión habitual</string>
-    <string name="force_dolby_atmos">Forzar Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Omitir comprobaciones del dispositivo, anular USB Bit-Perfect y solicitar Atmos a los complementos</string>
 
     <string name="export_compatible_downloads">Exportar descargas compatibles</string>
     <string name="sync_downloaded_playlists">Mantener playlists actualizadas</string>
@@ -995,6 +993,8 @@
     <string name="upgrade_quality">Mejorar calidad</string>
 
     <string name="sort_date_added_toggle">Fecha añadida</string>
+    <string name="sort_date_modified_toggle">Fecha de modificación</string>
+    <string name="sort_genre">Género</string>
 
     <string name="scrobble_primary_artist_only">Solo hacer scrobble del artista principal</string>
 
@@ -1845,4 +1845,28 @@
     <string name="app_mode_local_only">Solo local</string>
     <string name="playback_fade">Desvanecer al reproducir, pausar y saltar</string>
     <string name="playback_fade_subtitle">Atenúa suavemente el volumen al iniciar, pausar o cambiar de pista</string>
+    <string name="change_artwork">Cambiar carátula</string>
+    <string name="change_album_art">Cambiar carátula del álbum</string>
+    <string name="change_cover">Cambiar portada</string>
+    <string name="reset_cover">Restablecer portada</string>
+    <string name="choose_from_device">Elegir del dispositivo</string>
+    <string name="search_artwork_hint">Buscar artista o álbum</string>
+    <string name="artwork_source_all">Todo</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">Actualizando %1$d / %2$d pistas…</string>
+    <string name="artwork_updated">Carátula actualizada</string>
+    <string name="artwork_updated_app_only">Carátula guardada en ReChord</string>
+    <string name="artwork_update_failed">No se pudo actualizar la carátula</string>
+    <string name="artwork_no_results">No se encontró ninguna carátula</string>
+    <string name="artwork_apply">Aplicar</string>
+    <string name="artwork_tracks_count">%1$d pistas</string>
+    <string name="artwork_reset_done">Carátula restablecida</string>
+    <string name="local_switch_to_tabs">Cambiar a pestañas</string>
+    <string name="local_switch_to_hub">Cambiar a menú</string>
+    <string name="detail_mesh_background">Fondo de malla de portada</string>
+    <string name="detail_mesh_background_subtitle">Usar la malla multicolor del reproductor detrás de las páginas de álbumes y artistas</string>
+    <string name="support_developer">Apoyar al desarrollador</string>
+    <string name="support_developer_subtitle">Invítame un café</string>
 </resources>

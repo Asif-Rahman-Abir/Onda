@@ -123,8 +123,30 @@ internal fun SessionQueue.savePlaybackState(player: ExoPlayer) {
 /** Restore the bounded queue without preparing or resolving a stream. */
 internal fun SessionQueue.restoreLastQueue(player: ExoPlayer): Boolean {
     val last = LastPlayed.load() ?: return false
+    val localOnly = com.music.bitchord.data.settings.AppSettings.appMode.value ==
+        com.music.bitchord.data.settings.AppMode.LOCAL_ONLY
+    val songs = if (localOnly) {
+        last.songs.filter { isLocalOnlyQueueMediaId(it.videoId) }
+    } else {
+        last.songs
+    }
+    if (songs.isEmpty()) {
+        if (localOnly) LastPlayed.clear()
+        return false
+    }
+    val restoredIndex = if (localOnly) {
+        val prevId = last.songs.getOrNull(last.index)?.videoId
+        songs.indexOfFirst { it.videoId == prevId }.takeIf { it >= 0 } ?: 0
+    } else {
+        last.index
+    }
+    val restoredPos = if (localOnly && last.songs.getOrNull(last.index)?.videoId != songs[restoredIndex].videoId) {
+        0L
+    } else {
+        last.positionMs
+    }
     persistedQueueStart = 0
-    player.setMediaItems(last.songs.map { it.toMediaItem() }, last.index, last.positionMs)
+    player.setMediaItems(songs.map { it.toMediaItem() }, restoredIndex, restoredPos)
     return true
 }
 
@@ -134,7 +156,16 @@ internal fun SessionQueue.restoreLastQueue(player: ExoPlayer): Boolean {
  */
 internal fun SessionQueue.restoreBoundedQueueOrLast(player: ExoPlayer): Boolean {
     val persisted = BoundedContextPersistence.load()
-    if (persisted != null && restoreBoundedQueue(player, persisted)) return true
+    if (persisted != null && restoreBoundedQueue(player, persisted)) {
+        if (com.music.bitchord.data.settings.AppSettings.appMode.value ==
+            com.music.bitchord.data.settings.AppMode.LOCAL_ONLY
+        ) {
+            purgeOnlineTracksForLocalOnlyMode()
+            if (player.mediaItemCount > 0) return true
+        } else {
+            return true
+        }
+    }
     if (persisted != null) BoundedContextPersistence.clearImmediately()
     return restoreLastQueue(player)
 }

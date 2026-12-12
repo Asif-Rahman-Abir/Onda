@@ -884,8 +884,6 @@
     <string name="dolby_atmos_subtitle">Riproduce la versione audio surround più immersiva quando disponibile.</string>
 
     <string name="dolby_atmos_unavailable">Questo dispositivo non supporta Atmos, i brani saranno riprodotti nella versione standard</string>
-    <string name="force_dolby_atmos">Forza Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Salta i controlli del dispositivo, sostituisci USB Bit-Perfect e richiedi Atmos dai componenti aggiuntivi</string>
 
     <string name="export_compatible_downloads">Esporta download compatibili</string>
     <string name="sync_downloaded_playlists">Mantieni aggiornate le playlist</string>
@@ -1006,6 +1004,8 @@
     <string name="subscriptions">Iscrizioni</string>
 
     <string name="sort_date_added_toggle">Data di aggiunta</string>
+    <string name="sort_date_modified_toggle">Data di modifica</string>
+    <string name="sort_genre">Genere</string>
 
     <string name="sort_library">Ordina</string>
 
@@ -1812,4 +1812,28 @@
     <string name="app_mode_local_only">Solo locale</string>
     <string name="playback_fade">Dissolvenza su riproduci, pausa e salta</string>
     <string name="playback_fade_subtitle">Sfuma dolcemente il volume all\'avvio, in pausa o al cambio brano</string>
+    <string name="change_artwork">Cambia copertina</string>
+    <string name="change_album_art">Cambia copertina dell\'album</string>
+    <string name="change_cover">Cambia copertina</string>
+    <string name="reset_cover">Ripristina copertina</string>
+    <string name="choose_from_device">Scegli dal dispositivo</string>
+    <string name="search_artwork_hint">Cerca artista o album</string>
+    <string name="artwork_source_all">Tutti</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">Aggiornamento %1$d / %2$d brani…</string>
+    <string name="artwork_updated">Copertina aggiornata</string>
+    <string name="artwork_updated_app_only">Copertina salvata in ReChord</string>
+    <string name="artwork_update_failed">Impossibile aggiornare la copertina</string>
+    <string name="artwork_no_results">Nessuna copertina trovata</string>
+    <string name="artwork_apply">Applica</string>
+    <string name="artwork_tracks_count">%1$d brani</string>
+    <string name="artwork_reset_done">Copertina ripristinata</string>
+    <string name="local_switch_to_tabs">Passa alle schede</string>
+    <string name="local_switch_to_hub">Passa al menu</string>
+    <string name="detail_mesh_background">Sfondo mesh copertina</string>
+    <string name="detail_mesh_background_subtitle">Usa la mesh multicolore del lettore dietro le pagine di album e artisti</string>
+    <string name="support_developer">Supporta lo sviluppatore</string>
+    <string name="support_developer_subtitle">Offrimi un caffè</string>
 </resources>
