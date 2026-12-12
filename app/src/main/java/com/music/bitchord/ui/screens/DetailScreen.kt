@@ -3297,6 +3297,7 @@ private fun PageBackground(
                 .height(artHeight)
                 .offset { IntOffset(0, listState.headerTop(artHeight.toPx()).roundToInt()) },
         ) {
+            var canvasCover by remember(canvas) { mutableStateOf(0f) }
             AsyncImage(
                 model = art,
                 contentDescription = null,
@@ -3306,7 +3307,12 @@ private fun PageBackground(
                     .then(
                         if (overMesh) {
                             Modifier
-                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .graphicsLayer {
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                    // Hand off to the motion clip so its bottom fade
+                                    // reveals the mesh, not the still photo underneath.
+                                    alpha = 1f - canvasCover
+                                }
                                 .drawWithContent {
                                     drawContent()
                                     drawRect(
@@ -3321,7 +3327,9 @@ private fun PageBackground(
                                     )
                                 }
                         } else {
-                            Modifier.background(palette.elevated)
+                            Modifier
+                                .graphicsLayer { alpha = 1f - canvasCover }
+                                .background(palette.elevated)
                         },
                     ),
             )
@@ -3335,6 +3343,7 @@ private fun PageBackground(
                     canvas = clip,
                     isPlaying = true,
                     bottomFade = if (overMesh) 0.52f else 0f,
+                    onCoverChanged = { canvasCover = it },
                     modifier = Modifier.matchParentSize(),
                 )
             }
