@@ -414,6 +414,9 @@ class LocalGroupsTest {
         assertFalse(LocalGroups.isArtist(albumId))
         assertTrue(LocalGroups.isArtist(artistId))
         assertTrue(LocalGroups.isArtist(albumArtistId))
+        assertFalse(LocalGroups.isAlbumArtist(artistId))
+        assertTrue(LocalGroups.isAlbumArtist(albumArtistId))
+        assertFalse(LocalGroups.isAlbumArtist(albumId))
         assertFalse(LocalGroups.isAlbum(artistId))
         assertFalse(LocalGroups.isAlbum(albumArtistId))
         assertFalse(LocalGroups.isAlbum("local:all"))
@@ -430,5 +433,84 @@ class LocalGroupsTest {
         val albums = LocalGroups.albumsOf("local:all", tracks, emptyList())
         val catalogue = com.music.bitchord.ui.screens.localArtistAppleCatalogue(tracks, albums)
         assertEquals(listOf("Album One", "Song One", "Song Two"), catalogue)
+    }
+
+    @Test
+    fun sortedForLibrary_ordersByGenreAndDateModifiedWithMissingLast() {
+        val tracks = listOf(
+            Song(videoId = "1", title = "Track C", artist = "A", thumbnailUrl = null, localGenre = "Rock", localDateModifiedSeconds = 200L),
+            Song(videoId = "2", title = "Track A", artist = "A", thumbnailUrl = null, localGenre = "", localDateModifiedSeconds = null),
+            Song(videoId = "3", title = "Track B", artist = "A", thumbnailUrl = null, localGenre = "Ambient", localDateModifiedSeconds = 500L),
+        )
+        assertEquals(listOf("3", "1", "2"), tracks.sortedForLibrary(LocalMusicSort.GENRE_ASC).map { it.videoId })
+        assertEquals(listOf("1", "3", "2"), tracks.sortedForLibrary(LocalMusicSort.GENRE_DESC).map { it.videoId })
+        assertEquals(listOf("3", "1", "2"), tracks.sortedForLibrary(LocalMusicSort.DATE_MODIFIED).map { it.videoId })
+        assertEquals(listOf("1", "3", "2"), tracks.sortedForLibrary(LocalMusicSort.DATE_MODIFIED_OLDEST).map { it.videoId })
+    }
+
+    @Test
+    fun primaryArtistForArtworkLookup_stripsFeaturedAndGenericCredits() {
+        assertEquals(
+            "Tyler, The Creator",
+            com.music.bitchord.ui.screens.primaryArtistForArtworkLookup("Tyler, The Creator feat. Rex Orange County"),
+        )
+        assertEquals(
+            "Daft Punk",
+            com.music.bitchord.ui.screens.primaryArtistForArtworkLookup("Daft Punk; Pharrell Williams"),
+        )
+        assertEquals(
+            "Kendrick Lamar",
+            com.music.bitchord.ui.screens.primaryArtistForArtworkLookup("Kendrick Lamar / SZA"),
+        )
+        assertEquals("AC/DC", com.music.bitchord.ui.screens.primaryArtistForArtworkLookup("AC/DC"))
+        assertEquals("Lil Nas X", com.music.bitchord.ui.screens.primaryArtistForArtworkLookup("Lil Nas X"))
+        assertEquals("", com.music.bitchord.ui.screens.primaryArtistForArtworkLookup("Various Artists"))
+        assertEquals("", com.music.bitchord.ui.screens.primaryArtistForArtworkLookup("Unknown Artist"))
+    }
+
+    @Test
+    fun localArtistAppleCatalogue_includesTrackNumberStrippedTitles() {
+        val tracks = listOf(
+            song("1", "01 - IGOR'S THEME", artist = "Tyler, The Creator", album = "IGOR"),
+            song("2", "02. EARFQUAKE", artist = "Tyler, The Creator", album = "IGOR"),
+            song("3", "99.9%", artist = "KAYTRANADA", album = "99.9%"),
+        )
+        val catalogue = com.music.bitchord.ui.screens.localArtistAppleCatalogue(tracks, emptyList())
+        assertTrue("IGOR'S THEME" in catalogue)
+        assertTrue("EARFQUAKE" in catalogue)
+        assertTrue("99.9%" in catalogue)
+        assertTrue("9%" !in catalogue)
+    }
+
+    @Test
+    fun isLocalOnlyQueueMediaId_matchesOnlyDeviceFileIds() {
+        assertTrue(com.music.bitchord.playback.queue.isLocalOnlyQueueMediaId("content://media/external/audio/media/42"))
+        assertTrue(com.music.bitchord.playback.queue.isLocalOnlyQueueMediaId("file:///sdcard/Music/song.flac"))
+        assertTrue(!com.music.bitchord.playback.queue.isLocalOnlyQueueMediaId("dQw4w9WgXcQ"))
+        assertTrue(!com.music.bitchord.playback.queue.isLocalOnlyQueueMediaId(""))
+    }
+
+    @Test
+    fun canvasRepository_cleansLocalTrackNumbersAndFeaturedArtists() {
+        assertEquals(
+            "IGOR'S THEME",
+            com.music.bitchord.data.canvas.CanvasRepository.cleanTitleForLookup("01 - IGOR'S THEME"),
+        )
+        assertEquals(
+            "99.9%",
+            com.music.bitchord.data.canvas.CanvasRepository.cleanTitleForLookup("99.9%"),
+        )
+        assertEquals(
+            "Tyler, The Creator",
+            com.music.bitchord.data.canvas.CanvasRepository.cleanArtistForLookup("Tyler, The Creator feat. Rex Orange County"),
+        )
+        assertEquals(
+            "Daft Punk",
+            com.music.bitchord.data.canvas.CanvasRepository.cleanArtistForLookup("Daft Punk; Pharrell Williams"),
+        )
+        assertEquals(
+            "AC/DC",
+            com.music.bitchord.data.canvas.CanvasRepository.cleanArtistForLookup("AC/DC"),
+        )
     }
 }

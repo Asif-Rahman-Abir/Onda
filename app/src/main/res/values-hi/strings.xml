@@ -870,8 +870,6 @@
     <string name="dolby_atmos_subtitle">उपलब्ध होने पर अधिक सराउंड और इमर्सिव संस्करण चलाएं।</string>
 
     <string name="dolby_atmos_unavailable">यह डिवाइस Atmos का समर्थन नहीं करता, गाने सामान्य संस्करण में बजेंगे</string>
-    <string name="force_dolby_atmos">Dolby Atmos जबरन चालू करें</string>
-    <string name="force_dolby_atmos_subtitle">डिवाइस जांच छोड़ें, Bit-Perfect USB को ओवरराइड करें और ऐड-ऑन से Atmos का अनुरोध करें</string>
 
     <string name="export_compatible_downloads">संगत डाउनलोड निर्यात करें</string>
     <string name="sync_downloaded_playlists">प्लेलिस्ट अपडेट रखें</string>
@@ -1023,6 +1021,8 @@
     <string name="sort_date_added_oldest">जोड़े जाने की तारीख (पुराने पहले)</string>
 
     <string name="sort_date_added_toggle">जोड़े जाने की तारीख</string>
+    <string name="sort_date_modified_toggle">संशोधन की तारीख</string>
+    <string name="sort_genre">शैली</string>
 
     <string name="sort_default">डिफ़ॉल्ट क्रम</string>
 
@@ -1873,4 +1873,28 @@
     <string name="app_mode_local_only">केवल लोकल</string>
     <string name="playback_fade">प्ले, पॉज़ और स्किप पर फ़ेड</string>
     <string name="playback_fade_subtitle">ट्रैक शुरू, पॉज़ या बदलने पर वॉल्यूम को धीरे से फ़ेड करता है</string>
+    <string name="change_artwork">कवर बदलें</string>
+    <string name="change_album_art">एल्बम कवर बदलें</string>
+    <string name="change_cover">कवर बदलें</string>
+    <string name="reset_cover">कवर रीसेट करें</string>
+    <string name="choose_from_device">डिवाइस से चुनें</string>
+    <string name="search_artwork_hint">कलाकार या एल्बम खोजें</string>
+    <string name="artwork_source_all">सभी</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">%1$d / %2$d ट्रैक अपडेट हो रहे हैं…</string>
+    <string name="artwork_updated">कवर अपडेट हो गया</string>
+    <string name="artwork_updated_app_only">कवर ReChord में सहेजा गया</string>
+    <string name="artwork_update_failed">कवर अपडेट नहीं हो सका</string>
+    <string name="artwork_no_results">कोई कवर नहीं मिला</string>
+    <string name="artwork_apply">लागू करें</string>
+    <string name="artwork_tracks_count">%1$d ट्रैक</string>
+    <string name="artwork_reset_done">कवर रीसेट किया गया</string>
+    <string name="local_switch_to_tabs">टैब दृश्य पर जाएँ</string>
+    <string name="local_switch_to_hub">मेनू दृश्य पर जाएँ</string>
+    <string name="detail_mesh_background">आर्टवर्क मेश बैकग्राउंड</string>
+    <string name="detail_mesh_background_subtitle">एल्बम और कलाकार पेजों के पीछे नाउ प्लेइंग का बहु-रंग आर्टवर्क मेश उपयोग करें</string>
+    <string name="support_developer">डेवलपर का समर्थन करें</string>
+    <string name="support_developer_subtitle">मेरे लिए एक कॉफ़ी खरीदें</string>
 </resources>

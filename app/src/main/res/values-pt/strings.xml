@@ -875,8 +875,6 @@
     <string name="dolby_atmos_subtitle">Toca a versão surround mais imersiva de uma música quando disponível.</string>
 
     <string name="dolby_atmos_unavailable">Este dispositivo não suporta Atmos, as músicas tocarão na versão padrão</string>
-    <string name="force_dolby_atmos">Forçar Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Ignorar verificação do dispositivo, substituir USB Bit-Perfect e solicitar Atmos aos complementos</string>
 
     <string name="export_compatible_downloads">Exportar downloads compatíveis</string>
     <string name="sync_downloaded_playlists">Manter playlists atualizadas</string>
@@ -1028,6 +1026,8 @@
     <string name="sort_date_added_oldest">Data de adição (mais antigas)</string>
 
     <string name="sort_date_added_toggle">Data de adição</string>
+    <string name="sort_date_modified_toggle">Data de modificação</string>
+    <string name="sort_genre">Gênero</string>
 
     <string name="sort_default">Ordem padrão</string>
 
@@ -1878,4 +1878,28 @@
     <string name="app_mode_local_only">Apenas local</string>
     <string name="playback_fade">Fade ao reproduzir, pausar e pular</string>
     <string name="playback_fade_subtitle">Suaviza o volume ao iniciar, pausar ou trocar de faixa</string>
+    <string name="change_artwork">Alterar capa</string>
+    <string name="change_album_art">Alterar capa do álbum</string>
+    <string name="change_cover">Alterar capa</string>
+    <string name="reset_cover">Redefinir capa</string>
+    <string name="choose_from_device">Escolher do dispositivo</string>
+    <string name="search_artwork_hint">Pesquisar artista ou álbum</string>
+    <string name="artwork_source_all">Todos</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">Atualizando %1$d / %2$d faixas…</string>
+    <string name="artwork_updated">Capa atualizada</string>
+    <string name="artwork_updated_app_only">Capa salva no ReChord</string>
+    <string name="artwork_update_failed">Não foi possível atualizar a capa</string>
+    <string name="artwork_no_results">Nenhuma capa encontrada</string>
+    <string name="artwork_apply">Aplicar</string>
+    <string name="artwork_tracks_count">%1$d faixas</string>
+    <string name="artwork_reset_done">Capa redefinida</string>
+    <string name="local_switch_to_tabs">Alternar para abas</string>
+    <string name="local_switch_to_hub">Alternar para menu</string>
+    <string name="detail_mesh_background">Fundo em malha da capa</string>
+    <string name="detail_mesh_background_subtitle">Usar a malha multicolorida do player atrás das páginas de álbuns e artistas</string>
+    <string name="support_developer">Apoiar o desenvolvedor</string>
+    <string name="support_developer_subtitle">Pague um café</string>
 </resources>

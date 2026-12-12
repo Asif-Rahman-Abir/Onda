@@ -845,8 +845,6 @@
     <string name="dolby_atmos_subtitle">Putar versi suara surround yang lebih imersif jika tersedia.</string>
 
     <string name="dolby_atmos_unavailable">Perangkat ini tidak mendukung Atmos, lagu diputar dalam versi standar</string>
-    <string name="force_dolby_atmos">Paksa Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Lewati pemeriksaan perangkat, kesampingkan USB Bit-Perfect, dan minta Atmos dari add-on</string>
 
     <string name="export_compatible_downloads">Ekspor unduhan yang kompatibel</string>
     <string name="sync_downloaded_playlists">Selalu perbarui playlist</string>
@@ -998,6 +996,8 @@
     <string name="sort_date_added_oldest">Tanggal ditambahkan (terlama lebih dulu)</string>
 
     <string name="sort_date_added_toggle">Tanggal ditambahkan</string>
+    <string name="sort_date_modified_toggle">Tanggal diubah</string>
+    <string name="sort_genre">Genre</string>
 
     <string name="sort_default">Urutan default</string>
 
@@ -1840,4 +1840,28 @@
     <string name="app_mode_local_only">Lokal saja</string>
     <string name="playback_fade">Fade saat putar, jeda &amp; lewati</string>
     <string name="playback_fade_subtitle">Memudarkan volume secara halus saat memutar, menjeda, atau melewati lagu</string>
+    <string name="change_artwork">Ubah sampul</string>
+    <string name="change_album_art">Ubah sampul album</string>
+    <string name="change_cover">Ubah sampul</string>
+    <string name="reset_cover">Atur ulang sampul</string>
+    <string name="choose_from_device">Pilih dari perangkat</string>
+    <string name="search_artwork_hint">Cari artis atau album</string>
+    <string name="artwork_source_all">Semua</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">Memperbarui %1$d / %2$d lagu…</string>
+    <string name="artwork_updated">Sampul diperbarui</string>
+    <string name="artwork_updated_app_only">Sampul disimpan di ReChord</string>
+    <string name="artwork_update_failed">Gagal memperbarui sampul</string>
+    <string name="artwork_no_results">Sampul tidak ditemukan</string>
+    <string name="artwork_apply">Terapkan</string>
+    <string name="artwork_tracks_count">%1$d lagu</string>
+    <string name="artwork_reset_done">Sampul diatur ulang</string>
+    <string name="local_switch_to_tabs">Beralih ke Tab</string>
+    <string name="local_switch_to_hub">Beralih ke Menu</string>
+    <string name="detail_mesh_background">Latar jaring sampul</string>
+    <string name="detail_mesh_background_subtitle">Gunakan jaring warna sampul dari Sedang Diputar di belakang halaman album dan artis</string>
+    <string name="support_developer">Dukung pengembang</string>
+    <string name="support_developer_subtitle">Traktir saya kopi</string>
 </resources>

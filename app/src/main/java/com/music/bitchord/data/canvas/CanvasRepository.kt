@@ -77,8 +77,8 @@ object CanvasRepository {
         // Only skip when there is no catalogue identity to search on.
         if (song.videoId.isBlank() && (song.localUri != null || song.localPath != null)) return null
 
-        val title = song.title.cleaned()
-        val artist = song.artist.cleaned()
+        val title = song.title.cleanedTitle()
+        val artist = song.artist.cleanedArtist()
         if (title.isBlank() || artist.isBlank()) return null
 
         // Keyed on the track alone. The album is deliberately not part of
@@ -124,8 +124,8 @@ object CanvasRepository {
      */
     suspend fun shareClipsFor(song: Song): Map<CanvasSource, CanvasArtwork> = coroutineScope {
         val playing = cached(song)
-        val title = song.title.cleaned()
-        val artist = song.artist.cleaned()
+        val title = song.title.cleanedTitle()
+        val artist = song.artist.cleanedArtist()
         if (title.isBlank() || artist.isBlank()) {
             return@coroutineScope playing?.let { mapOf(it.source to it) }.orEmpty()
         }
@@ -176,7 +176,7 @@ object CanvasRepository {
      */
     suspend fun canvasForAlbum(album: String, artist: String): CanvasArtwork? {
         val name = album.cleaned()
-        val credit = artist.cleaned()
+        val credit = artist.cleanedArtist()
         if (name.isBlank() || credit.isBlank()) return null
 
         val spotifyFirst = AppSettings.effectivePrioritizeSpotifyCanvas.value
@@ -264,11 +264,33 @@ object CanvasRepository {
      * nothing and matching against it rejects everything, so it comes off
      * before either. Same treatment as the lyrics lookup gives it.
      */
+    internal fun cleanTitleForLookup(raw: String): String = raw.cleanedTitle()
+
+    internal fun cleanArtistForLookup(raw: String): String = raw.cleanedArtist()
+
+    private fun String.cleanedTitle(): String =
+        replace(TRACK_NUMBER_PREFIX, "").cleaned()
+
+    private fun String.cleanedArtist(): String =
+        cleaned()
+            .split(ARTIST_CREDIT_SPLIT, limit = 2)
+            .first()
+            .trim()
+            .trimEnd(',', ';', '/', '&', '-')
+            .trim()
+            .ifBlank { cleaned() }
+
     private fun String.cleaned(): String = replace(NOISE, " ")
         .substringBefore(" | ")
         .replace(Regex("\\s+"), " ")
         .trim()
         .ifBlank { this }
+
+    private val TRACK_NUMBER_PREFIX = Regex("""^\d{1,3}\s*(?:[-._)]\s+)""")
+
+    private val ARTIST_CREDIT_SPLIT = Regex(
+        """(?i)(?:\s*;\s*|\s+/\s+|\s+\bfeat\.?\b|\s+\bft\.?\b|\s+\bfeaturing\b)""",
+    )
 
     private val NOISE = Regex(
         """\((?:from|official|lyrical|video|audio)[^)]*\)|\[[^]]*]|""" +

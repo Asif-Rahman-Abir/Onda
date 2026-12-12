@@ -247,10 +247,14 @@ enum class LocalFolderTab {
                 LocalMusicSort.ARTIST_DESC,
                 LocalMusicSort.ALBUM_ASC,
                 LocalMusicSort.ALBUM_DESC,
+                LocalMusicSort.GENRE_ASC,
+                LocalMusicSort.GENRE_DESC,
                 LocalMusicSort.YEAR_DESC,
                 LocalMusicSort.YEAR_ASC,
                 LocalMusicSort.DATE_ADDED,
                 LocalMusicSort.DATE_ADDED_OLDEST,
+                LocalMusicSort.DATE_MODIFIED,
+                LocalMusicSort.DATE_MODIFIED_OLDEST,
                 LocalMusicSort.DURATION_DESC,
                 LocalMusicSort.DURATION_ASC,
                 LocalMusicSort.FILENAME_ASC,
@@ -524,7 +528,9 @@ fun rememberLocalFolderGroups(
     // so entering Local Music never fights page-transition animations or Coil decoders.
     val sortsKey = folder.state.groupSorts
     LaunchedEffect(browseId, input, singlesTitle, hiResTag, sortsKey, scanActive) {
-        if (scanActive || songs.isEmpty()) return@LaunchedEffect
+        // Skip eager background prewarming on huge (>10k track) libraries to avoid
+        // multiplying peak RAM; tabs compute on demand when opened.
+        if (scanActive || songs.isEmpty() || songs.size > 10_000) return@LaunchedEffect
         kotlinx.coroutines.delay(400L)
         withContext(Dispatchers.Default) {
             for (t in folder.tabs) {
@@ -1723,7 +1729,9 @@ private fun LocalGroup.coverArt(): String? {
 }
 
 private fun LocalGroup.usesFourTileCollage(): Boolean =
-    (OfflinePlaylists.isOfflinePlaylist(browseId) && !OfflinePlaylists.isLikedPage(browseId)) ||
+    (OfflinePlaylists.isOfflinePlaylist(browseId) &&
+        !OfflinePlaylists.isLikedPage(browseId) &&
+        OfflinePlaylists.get(browseId)?.customCoverUrl() == null) ||
         LocalGroups.isDirectory(browseId)
 
 @Composable
@@ -2290,8 +2298,10 @@ internal fun LocalMusicSort.localizedLabel(): String = when (this) {
     LocalMusicSort.TITLE_DESC -> stringResource(R.string.sort_title_descending)
     LocalMusicSort.DATE_ADDED -> stringResource(R.string.sort_date_added)
     LocalMusicSort.DATE_ADDED_OLDEST -> stringResource(R.string.sort_date_added_oldest)
+    LocalMusicSort.DATE_MODIFIED, LocalMusicSort.DATE_MODIFIED_OLDEST -> stringResource(R.string.sort_date_modified_toggle)
     LocalMusicSort.ARTIST_ASC, LocalMusicSort.ARTIST_DESC -> stringResource(R.string.sort_artist)
     LocalMusicSort.ALBUM_ASC, LocalMusicSort.ALBUM_DESC -> stringResource(R.string.sort_album)
+    LocalMusicSort.GENRE_ASC, LocalMusicSort.GENRE_DESC -> stringResource(R.string.sort_genre)
     LocalMusicSort.YEAR_DESC -> stringResource(R.string.sort_year_newest)
     LocalMusicSort.YEAR_ASC -> stringResource(R.string.sort_year_oldest)
     LocalMusicSort.DURATION_DESC -> stringResource(R.string.sort_duration_longest)

@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -258,104 +259,13 @@ fun SettingsScreen(
     onOpenChoice: (SettingsChoiceKind) -> Unit = {},
 ) {
     val context = LocalContext.current
-
-    val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
-    val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
-    val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
-    val crossfade by AppSettings.crossfadeSeconds.collectAsStateWithLifecycle()
-    val playbackFadeMs by AppSettings.playbackFadeMs.collectAsStateWithLifecycle()
-    val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
-    val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
-    val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
-    val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
-    val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
-    val forceDolbyAtmos by AppSettings.forceDolbyAtmos.collectAsStateWithLifecycle()
-    val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
-    val seamlessQualityUpgrade by AppSettings.seamlessQualityUpgrade.collectAsStateWithLifecycle()
-    // A property of the hardware, so it is read once rather than remembered
-    // against a key that can never change — see [DeviceCodecs.playsDolbyAtmos],
-    // which caches the codec-list walk for the life of the process.
-    val dolbyAtmosSupported = DeviceCodecs.playsDolbyAtmos
-    val spatialAudio by AppSettings.spatialAudio.collectAsStateWithLifecycle()
-    val nerdStats by AppSettings.showNerdStats.collectAsStateWithLifecycle()
-    val bestPart by AppSettings.showBestPart.collectAsStateWithLifecycle()
-    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
-    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
-    val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
-    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
-    val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
+    val prefs = rememberSettingsPrefs()
+    with(prefs) {
     val liquidGlassSupported = isGlassSupported()
-    val lyricsBlur by AppSettings.lyricsBlur.collectAsStateWithLifecycle()
-    val signatureApiEnabled by AppSettings.signatureApiEnabled.collectAsStateWithLifecycle()
-    val signatureApiUrl by AppSettings.signatureApiUrl.collectAsStateWithLifecycle()
-    val fullBleedDetailArtwork by AppSettings.fullBleedDetailArtwork.collectAsStateWithLifecycle()
-    val nowPlayingLayout by AppSettings.nowPlayingLayout.collectAsStateWithLifecycle()
-    val lyricsStyle by AppSettings.lyricsStyle.collectAsStateWithLifecycle()
-    val showTotalDuration by AppSettings.showTotalDuration.collectAsStateWithLifecycle()
-    val syncedLyrics by AppSettings.syncedLyrics.collectAsStateWithLifecycle()
-    val hideLyricsPreview by AppSettings.hideLyricsPreview.collectAsStateWithLifecycle()
-    val lyricsSources by AppSettings.lyricsSources.collectAsStateWithLifecycle()
-    val translationLanguage by AppSettings.translationLanguage.collectAsStateWithLifecycle()
-    val autoRomanizeLyrics by AppSettings.autoRomanizeLyrics.collectAsStateWithLifecycle()
-    val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
-    val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
-    val sessionId by AppSettings.audioSessionId.collectAsStateWithLifecycle()
-    val outputPcmMode by AppSettings.outputPcmMode.collectAsStateWithLifecycle()
-    val bitPerfectMode by AppSettings.bitPerfectMode.collectAsStateWithLifecycle()
-    val usbBitPerfectDriver by AppSettings.usbBitPerfectDriver.collectAsStateWithLifecycle()
-    val wiredHiResDriver by AppSettings.wiredHiResDriver.collectAsStateWithLifecycle()
-    val bitPerfectStatus by BitPerfectOutput.status.collectAsStateWithLifecycle()
-    val bitPerfectReady by BitPerfectOutput.ready.collectAsStateWithLifecycle()
-    val softwareVolumeEnabled by AppSettings.usbSoftwareVolume.collectAsStateWithLifecycle()
-    val softwareVolume by com.music.bitchord.playback.audio.bitperfect.DacVolume.softwareLevel.collectAsStateWithLifecycle()
-    val dacVolume by BitPerfectOutput.hardwareVolume.collectAsStateWithLifecycle()
-    val usbHasHardwareVolume by BitPerfectOutput.usbHasHardwareVolume.collectAsStateWithLifecycle()
-    val fixedVolumeDevice by BitPerfectOutput.fixedVolumeDevice.collectAsStateWithLifecycle()
-    val convertForLimitedDac by AppSettings.convertForLimitedDac.collectAsStateWithLifecycle()
-    val loudnessNormalization by AppSettings.loudnessNormalization.collectAsStateWithLifecycle()
-    val loudnessOffOnSpeaker by AppSettings.loudnessOffOnSpeaker.collectAsStateWithLifecycle()
-    val playResetsShuffle by AppSettings.playResetsShuffle.collectAsStateWithLifecycle()
-    val continueNextAlbum by AppSettings.continueNextAlbum.collectAsStateWithLifecycle()
-    val outputStatus by AudioOutputStatus.current.collectAsStateWithLifecycle()
-    val playingFormat by NerdStats.current.collectAsStateWithLifecycle()
     val playingDolbyAtmos = playingFormat?.isDolbyAtmos == true
-    val cacheLimitBytes by AppSettings.audioCacheLimitBytes.collectAsStateWithLifecycle()
-    val showCacheFolder by AppSettings.showCacheFolder.collectAsStateWithLifecycle()
-    val downloadQuality by AppSettings.downloadQuality.collectAsStateWithLifecycle()
-    val wifiOnlyDownloads by AppSettings.wifiOnlyDownloads.collectAsStateWithLifecycle()
-    val downloadSaveMode by AppSettings.downloadSaveMode.collectAsStateWithLifecycle()
-    val downloadFolderUri by AppSettings.downloadFolderUri.collectAsStateWithLifecycle()
-    val downloadTemplate by AppSettings.downloadTemplate.collectAsStateWithLifecycle()
-    val downloadPlaylistTemplate by AppSettings.downloadPlaylistTemplate.collectAsStateWithLifecycle()
-    val syncDownloadedPlaylists by AppSettings.syncDownloadedPlaylists.collectAsStateWithLifecycle()
-    val downloadLikedSongs by AppSettings.downloadLikedSongs.collectAsStateWithLifecycle()
-    val stopOnTaskRemoved by AppSettings.stopOnTaskRemoved.collectAsStateWithLifecycle()
-    val hideStatusBarInPlayer by AppSettings.hideStatusBarInPlayer.collectAsStateWithLifecycle()
-    val hideSongStatus by AppSettings.hideSongStatus.collectAsStateWithLifecycle()
-    val showQueueHistory by AppSettings.showQueueHistory.collectAsStateWithLifecycle()
-    val swipeToPlayNext by AppSettings.swipeToPlayNext.collectAsStateWithLifecycle()
-    val dontRepeatSuggestions by AppSettings.dontRepeatSuggestions.collectAsStateWithLifecycle()
-    val preferMusicOnly by AppSettings.preferMusicOnly.collectAsStateWithLifecycle()
-    val squareVideoThumbnails by AppSettings.squareVideoThumbnails.collectAsStateWithLifecycle()
-    val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
-    val smartVersionAlignment by AppSettings.smartVersionAlignment.collectAsStateWithLifecycle()
-    val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
-    val localMusicFolderUri by AppSettings.localMusicFolderUri.collectAsStateWithLifecycle()
-    val localMusicScanMode by AppSettings.localMusicScanMode.collectAsStateWithLifecycle()
-    val localMusicFolders by AppSettings.localMusicFolders.collectAsStateWithLifecycle()
-    val localMusicExcludedFolders by AppSettings.localMusicExcludedFolders.collectAsStateWithLifecycle()
-    val localLegacyScanMode by AppSettings.localLegacyScanMode.collectAsStateWithLifecycle()
-    val libraryScrollStyle by AppSettings.libraryScrollStyle.collectAsStateWithLifecycle()
-    val localMusicLayout by AppSettings.localMusicLayout.collectAsStateWithLifecycle()
-    val appMode by AppSettings.appMode.collectAsStateWithLifecycle()
     val localOnly = appMode == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY
-    val localMusicRespectNomedia by AppSettings.localMusicRespectNomedia.collectAsStateWithLifecycle()
-    val localMusicMinDurationSec by AppSettings.localMusicMinDurationSec.collectAsStateWithLifecycle()
     var showLocalFolderPicker by remember { mutableStateOf(false) }
     var confirmClearLocalLibrary by remember { mutableStateOf(false) }
-    val highPerformanceMode by AppSettings.highPerformanceMode.collectAsStateWithLifecycle()
-    val performanceRefreshRate by AppSettings.performanceRefreshRate.collectAsStateWithLifecycle()
     val currentDisplay = LocalView.current.display
     val supportedRefreshRates = remember(currentDisplay) {
         currentDisplay.supportedPerformanceRefreshRates()
@@ -369,16 +279,6 @@ fun SettingsScreen(
             AppSettings.setPerformanceRefreshRate(selectedPerformanceRefreshRate)
         }
     }
-
-    // Scrobbling states
-    val listenBrainzEnabled by AppSettings.listenBrainzEnabled.collectAsStateWithLifecycle()
-    val listenBrainzToken by AppSettings.listenBrainzToken.collectAsStateWithLifecycle()
-
-    val replayGenres by AppSettings.replayGenres.collectAsStateWithLifecycle()
-
-    // Read here so the row can say "In a party · ABC123" rather than making
-    // somebody open the screen to find out whether they are still in one.
-    val party by ListenTogether.state.collectAsStateWithLifecycle()
 
     // Filters the rows below — see [SettingsSearch]. Blank shows everything,
     // exactly as if the field weren't there.
@@ -662,39 +562,18 @@ fun SettingsScreen(
                 // second is true. The stored preference is left untouched either
                 // way — see [AppSettings.dolbyAtmos].
                 val dolbyAtmosTitle = stringResource(R.string.dolby_atmos)
-                val atmosSelectable = dolbyAtmosSupported || forceDolbyAtmos
-                row(dolbyAtmosTitle, "surround", "e-ac-3") {
-                    BypassedByBitPerfect(bitPerfectReady && !forceDolbyAtmos) {
-                        SettingsRow(
-                            iconPainter = painterResource(R.drawable.ic_dolby_atmos),
-                            title = dolbyAtmosTitle,
-                            subtitle = stringResource(
-                                if (atmosSelectable) {
-                                    R.string.dolby_atmos_subtitle
-                                } else {
-                                    R.string.dolby_atmos_unavailable
-                                },
-                            ),
-                            enabled = atmosSelectable,
-                            trailing = {
-                                IosSwitch(
-                                    checked = dolbyAtmos && atmosSelectable,
-                                    onCheckedChange = AppSettings::setDolbyAtmos,
-                                    enabled = atmosSelectable,
-                                )
-                            },
-                            onClick = { AppSettings.setDolbyAtmos(!dolbyAtmos) },
-                        )
-                    }
-                }
-                val forceDolbyAtmosTitle = stringResource(R.string.force_dolby_atmos)
-                row(forceDolbyAtmosTitle, "dolby", "atmos", "force", "usb", "bitperfect", "addon", divided = false) {
-                    SettingsSubRow(
-                        title = forceDolbyAtmosTitle,
-                        subtitle = stringResource(R.string.force_dolby_atmos_subtitle),
-                        checked = forceDolbyAtmos,
-                        onCheckedChange = AppSettings::setForceDolbyAtmos,
-                        titleMaxLines = 2,
+                row(dolbyAtmosTitle, "dolby", "atmos", "surround", "e-ac-3", "usb", "bitperfect", "addon", divided = false) {
+                    SettingsRow(
+                        iconPainter = painterResource(R.drawable.ic_dolby_atmos),
+                        title = dolbyAtmosTitle,
+                        subtitle = stringResource(R.string.dolby_atmos_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = dolbyAtmos,
+                                onCheckedChange = AppSettings::setDolbyAtmos,
+                            )
+                        },
+                        onClick = { AppSettings.setDolbyAtmos(!dolbyAtmos) },
                     )
                 }
                 }
@@ -710,6 +589,7 @@ fun SettingsScreen(
                     }
                 }
             }
+            SupportDeveloperGroup(search)
         }
 
         // Its own group rather than rows bolted onto the two above, because a
@@ -1494,6 +1374,21 @@ fun SettingsScreen(
                             )
                         },
                         onClick = { AppSettings.setFullBleedDetailArtwork(!fullBleedDetailArtwork) },
+                    )
+                }
+                val detailMeshBackgroundTitle = stringResource(R.string.detail_mesh_background)
+                row(detailMeshBackgroundTitle, "mesh", "artwork", "album", "artist", "gradient", "blend") {
+                    SettingsRow(
+                        icon = SfIcons.Gradient,
+                        title = detailMeshBackgroundTitle,
+                        subtitle = stringResource(R.string.detail_mesh_background_subtitle),
+                        trailing = {
+                            IosSwitch(
+                                checked = detailMeshBackground,
+                                onCheckedChange = AppSettings::setDetailMeshBackground,
+                            )
+                        },
+                        onClick = { AppSettings.setDetailMeshBackground(!detailMeshBackground) },
                     )
                 }
                 val artistSignaturesTitle = stringResource(R.string.artist_signatures)
@@ -2662,7 +2557,299 @@ fun SettingsScreen(
             },
         )
     }
+    }
+}
 
+private class SettingsPrefs(
+    val wifiQuality: AudioQuality,
+    val cellularQuality: AudioQuality,
+    val metered: Boolean?,
+    val crossfade: Int,
+    val playbackFadeMs: Int,
+    val smartFade: Boolean,
+    val automixPerformance: AutomixPerformanceMode,
+    val skipSilence: Boolean,
+    val sleepTimerFadeOut: Boolean,
+    val dolbyAtmos: Boolean,
+    val directSourceStream: Boolean,
+    val seamlessQualityUpgrade: Boolean,
+    val spatialAudio: Boolean,
+    val nerdStats: Boolean,
+    val bestPart: Boolean,
+    val reduceAnimation: Boolean,
+    val reduceDynamicBlur: Boolean,
+    val disableBlendEffects: Boolean,
+    val liquidGlass: Boolean,
+    val glassPerformance: Boolean,
+    val progressiveBlur: Boolean,
+    val lyricsBlur: Boolean,
+    val signatureApiEnabled: Boolean,
+    val signatureApiUrl: String,
+    val fullBleedDetailArtwork: Boolean,
+    val detailMeshBackground: Boolean,
+    val nowPlayingLayout: com.music.bitchord.data.settings.NowPlayingLayout,
+    val lyricsStyle: com.music.bitchord.data.settings.LyricsStyle,
+    val showTotalDuration: Boolean,
+    val syncedLyrics: Boolean,
+    val hideLyricsPreview: Boolean,
+    val lyricsSources: Set<com.music.bitchord.data.lyrics.LyricsSource>,
+    val translationLanguage: String,
+    val autoRomanizeLyrics: Boolean,
+    val theme: ThemeMode,
+    val appFont: AppFont,
+    val sessionId: Int,
+    val outputPcmMode: com.music.bitchord.data.settings.OutputPcmMode,
+    val bitPerfectMode: BitPerfectMode,
+    val usbBitPerfectDriver: BitPerfectMode,
+    val wiredHiResDriver: com.music.bitchord.data.settings.WiredHiResDriver,
+    val bitPerfectStatusState: androidx.compose.runtime.State<BitPerfectOutput.Status>,
+    val bitPerfectReady: Boolean,
+    val softwareVolumeEnabled: Boolean,
+    val softwareVolumeState: androidx.compose.runtime.State<Float?>,
+    val dacVolumeState: androidx.compose.runtime.State<com.music.bitchord.playback.audio.bitperfect.usb.UsbVolume.Snapshot?>,
+    val usbHasHardwareVolume: Boolean,
+    val fixedVolumeDevice: BitPerfectOutput.FixedVolumeDevice?,
+    val convertForLimitedDac: Boolean,
+    val loudnessNormalization: Boolean,
+    val loudnessOffOnSpeaker: Boolean,
+    val playResetsShuffle: Boolean,
+    val continueNextAlbum: Boolean,
+    val outputStatusState: androidx.compose.runtime.State<AudioOutputStatus.Snapshot>,
+    val playingFormatState: androidx.compose.runtime.State<com.music.bitchord.data.NerdStats.Snapshot?>,
+    val cacheLimitBytes: Long,
+    val showCacheFolder: Boolean,
+    val downloadQuality: DownloadQuality,
+    val wifiOnlyDownloads: Boolean,
+    val downloadSaveMode: com.music.bitchord.data.settings.DownloadSaveMode,
+    val downloadFolderUri: String?,
+    val downloadTemplate: String,
+    val downloadPlaylistTemplate: String,
+    val syncDownloadedPlaylists: Boolean,
+    val downloadLikedSongs: Boolean,
+    val stopOnTaskRemoved: Boolean,
+    val hideStatusBarInPlayer: Boolean,
+    val hideSongStatus: Boolean,
+    val showQueueHistory: Boolean,
+    val swipeToPlayNext: Boolean,
+    val dontRepeatSuggestions: Boolean,
+    val preferMusicOnly: Boolean,
+    val squareVideoThumbnails: Boolean,
+    val hideHomeVideos: Boolean,
+    val smartVersionAlignment: Boolean,
+    val filterNonMusicAudio: Boolean,
+    val localMusicFolderUri: String?,
+    val localMusicScanMode: com.music.bitchord.data.settings.LocalMusicScanMode,
+    val localMusicFolders: List<com.music.bitchord.data.settings.LocalScanFolder>,
+    val localMusicExcludedFolders: List<com.music.bitchord.data.settings.LocalScanFolder>,
+    val localLegacyScanMode: com.music.bitchord.data.settings.LocalLegacyScanMode,
+    val libraryScrollStyle: com.music.bitchord.data.settings.LibraryScrollStyle,
+    val localMusicLayout: com.music.bitchord.data.settings.LocalMusicLayout,
+    val appMode: com.music.bitchord.data.settings.AppMode,
+    val localMusicRespectNomedia: Boolean,
+    val localMusicMinDurationSec: Int,
+    val highPerformanceMode: Boolean,
+    val performanceRefreshRate: Int,
+    val listenBrainzEnabled: Boolean,
+    val listenBrainzToken: String,
+    val replayGenres: Boolean,
+    val partyState: androidx.compose.runtime.State<ListenTogether.State>,
+) {
+    val bitPerfectStatus by bitPerfectStatusState
+    val softwareVolume by softwareVolumeState
+    val dacVolume by dacVolumeState
+    val outputStatus by outputStatusState
+    val playingFormat by playingFormatState
+    val party by partyState
+}
+
+@Composable
+private fun rememberSettingsPrefs(): SettingsPrefs {
+    val wifiQuality by AppSettings.audioQualityWifi.collectAsStateWithLifecycle()
+    val cellularQuality by AppSettings.audioQualityCellular.collectAsStateWithLifecycle()
+    val metered by AppSettings.meteredConnection.collectAsStateWithLifecycle()
+    val crossfade by AppSettings.crossfadeSeconds.collectAsStateWithLifecycle()
+    val playbackFadeMs by AppSettings.playbackFadeMs.collectAsStateWithLifecycle()
+    val smartFade by AppSettings.smartFadeEnabled.collectAsStateWithLifecycle()
+    val automixPerformance by AppSettings.automixPerformanceMode.collectAsStateWithLifecycle()
+    val skipSilence by AppSettings.skipSilence.collectAsStateWithLifecycle()
+    val sleepTimerFadeOut by AppSettings.sleepTimerFadeOut.collectAsStateWithLifecycle()
+    val dolbyAtmos by AppSettings.dolbyAtmos.collectAsStateWithLifecycle()
+    val directSourceStream by AppSettings.directSourceStream.collectAsStateWithLifecycle()
+    val seamlessQualityUpgrade by AppSettings.seamlessQualityUpgrade.collectAsStateWithLifecycle()
+    val spatialAudio by AppSettings.spatialAudio.collectAsStateWithLifecycle()
+    val nerdStats by AppSettings.showNerdStats.collectAsStateWithLifecycle()
+    val bestPart by AppSettings.showBestPart.collectAsStateWithLifecycle()
+    val reduceAnimation by AppSettings.reduceAnimation.collectAsStateWithLifecycle()
+    val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
+    val disableBlendEffects by AppSettings.disableBlendEffects.collectAsStateWithLifecycle()
+    val liquidGlass by AppSettings.liquidGlass.collectAsStateWithLifecycle()
+    val glassPerformance by AppSettings.glassPerformance.collectAsStateWithLifecycle()
+    val progressiveBlur by AppSettings.progressiveBlur.collectAsStateWithLifecycle()
+    val lyricsBlur by AppSettings.lyricsBlur.collectAsStateWithLifecycle()
+    val signatureApiEnabled by AppSettings.signatureApiEnabled.collectAsStateWithLifecycle()
+    val signatureApiUrl by AppSettings.signatureApiUrl.collectAsStateWithLifecycle()
+    val fullBleedDetailArtwork by AppSettings.fullBleedDetailArtwork.collectAsStateWithLifecycle()
+    val detailMeshBackground by AppSettings.detailMeshBackground.collectAsStateWithLifecycle()
+    val nowPlayingLayout by AppSettings.nowPlayingLayout.collectAsStateWithLifecycle()
+    val lyricsStyle by AppSettings.lyricsStyle.collectAsStateWithLifecycle()
+    val showTotalDuration by AppSettings.showTotalDuration.collectAsStateWithLifecycle()
+    val syncedLyrics by AppSettings.syncedLyrics.collectAsStateWithLifecycle()
+    val hideLyricsPreview by AppSettings.hideLyricsPreview.collectAsStateWithLifecycle()
+    val lyricsSources by AppSettings.lyricsSources.collectAsStateWithLifecycle()
+    val translationLanguage by AppSettings.translationLanguage.collectAsStateWithLifecycle()
+    val autoRomanizeLyrics by AppSettings.autoRomanizeLyrics.collectAsStateWithLifecycle()
+    val theme by AppSettings.themeMode.collectAsStateWithLifecycle()
+    val appFont by AppSettings.appFont.collectAsStateWithLifecycle()
+    val sessionId by AppSettings.audioSessionId.collectAsStateWithLifecycle()
+    val outputPcmMode by AppSettings.outputPcmMode.collectAsStateWithLifecycle()
+    val bitPerfectMode by AppSettings.bitPerfectMode.collectAsStateWithLifecycle()
+    val usbBitPerfectDriver by AppSettings.usbBitPerfectDriver.collectAsStateWithLifecycle()
+    val wiredHiResDriver by AppSettings.wiredHiResDriver.collectAsStateWithLifecycle()
+    val bitPerfectStatusState = BitPerfectOutput.status.collectAsStateWithLifecycle()
+    val bitPerfectReady by BitPerfectOutput.ready.collectAsStateWithLifecycle()
+    val softwareVolumeEnabled by AppSettings.usbSoftwareVolume.collectAsStateWithLifecycle()
+    val softwareVolumeState = com.music.bitchord.playback.audio.bitperfect.DacVolume.softwareLevel.collectAsStateWithLifecycle()
+    val dacVolumeState = BitPerfectOutput.hardwareVolume.collectAsStateWithLifecycle()
+    val usbHasHardwareVolume by BitPerfectOutput.usbHasHardwareVolume.collectAsStateWithLifecycle()
+    val fixedVolumeDevice by BitPerfectOutput.fixedVolumeDevice.collectAsStateWithLifecycle()
+    val convertForLimitedDac by AppSettings.convertForLimitedDac.collectAsStateWithLifecycle()
+    val loudnessNormalization by AppSettings.loudnessNormalization.collectAsStateWithLifecycle()
+    val loudnessOffOnSpeaker by AppSettings.loudnessOffOnSpeaker.collectAsStateWithLifecycle()
+    val playResetsShuffle by AppSettings.playResetsShuffle.collectAsStateWithLifecycle()
+    val continueNextAlbum by AppSettings.continueNextAlbum.collectAsStateWithLifecycle()
+    val outputStatusState = AudioOutputStatus.current.collectAsStateWithLifecycle()
+    val playingFormatState = NerdStats.current.collectAsStateWithLifecycle()
+    val cacheLimitBytes by AppSettings.audioCacheLimitBytes.collectAsStateWithLifecycle()
+    val showCacheFolder by AppSettings.showCacheFolder.collectAsStateWithLifecycle()
+    val downloadQuality by AppSettings.downloadQuality.collectAsStateWithLifecycle()
+    val wifiOnlyDownloads by AppSettings.wifiOnlyDownloads.collectAsStateWithLifecycle()
+    val downloadSaveMode by AppSettings.downloadSaveMode.collectAsStateWithLifecycle()
+    val downloadFolderUri by AppSettings.downloadFolderUri.collectAsStateWithLifecycle()
+    val downloadTemplate by AppSettings.downloadTemplate.collectAsStateWithLifecycle()
+    val downloadPlaylistTemplate by AppSettings.downloadPlaylistTemplate.collectAsStateWithLifecycle()
+    val syncDownloadedPlaylists by AppSettings.syncDownloadedPlaylists.collectAsStateWithLifecycle()
+    val downloadLikedSongs by AppSettings.downloadLikedSongs.collectAsStateWithLifecycle()
+    val stopOnTaskRemoved by AppSettings.stopOnTaskRemoved.collectAsStateWithLifecycle()
+    val hideStatusBarInPlayer by AppSettings.hideStatusBarInPlayer.collectAsStateWithLifecycle()
+    val hideSongStatus by AppSettings.hideSongStatus.collectAsStateWithLifecycle()
+    val showQueueHistory by AppSettings.showQueueHistory.collectAsStateWithLifecycle()
+    val swipeToPlayNext by AppSettings.swipeToPlayNext.collectAsStateWithLifecycle()
+    val dontRepeatSuggestions by AppSettings.dontRepeatSuggestions.collectAsStateWithLifecycle()
+    val preferMusicOnly by AppSettings.preferMusicOnly.collectAsStateWithLifecycle()
+    val squareVideoThumbnails by AppSettings.squareVideoThumbnails.collectAsStateWithLifecycle()
+    val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
+    val smartVersionAlignment by AppSettings.smartVersionAlignment.collectAsStateWithLifecycle()
+    val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
+    val localMusicFolderUri by AppSettings.localMusicFolderUri.collectAsStateWithLifecycle()
+    val localMusicScanMode by AppSettings.localMusicScanMode.collectAsStateWithLifecycle()
+    val localMusicFolders by AppSettings.localMusicFolders.collectAsStateWithLifecycle()
+    val localMusicExcludedFolders by AppSettings.localMusicExcludedFolders.collectAsStateWithLifecycle()
+    val localLegacyScanMode by AppSettings.localLegacyScanMode.collectAsStateWithLifecycle()
+    val libraryScrollStyle by AppSettings.libraryScrollStyle.collectAsStateWithLifecycle()
+    val localMusicLayout by AppSettings.localMusicLayout.collectAsStateWithLifecycle()
+    val appMode by AppSettings.appMode.collectAsStateWithLifecycle()
+    val localMusicRespectNomedia by AppSettings.localMusicRespectNomedia.collectAsStateWithLifecycle()
+    val localMusicMinDurationSec by AppSettings.localMusicMinDurationSec.collectAsStateWithLifecycle()
+    val highPerformanceMode by AppSettings.highPerformanceMode.collectAsStateWithLifecycle()
+    val performanceRefreshRate by AppSettings.performanceRefreshRate.collectAsStateWithLifecycle()
+    val listenBrainzEnabled by AppSettings.listenBrainzEnabled.collectAsStateWithLifecycle()
+    val listenBrainzToken by AppSettings.listenBrainzToken.collectAsStateWithLifecycle()
+    val replayGenres by AppSettings.replayGenres.collectAsStateWithLifecycle()
+    val partyState = ListenTogether.state.collectAsStateWithLifecycle()
+    return SettingsPrefs(
+        wifiQuality = wifiQuality,
+        cellularQuality = cellularQuality,
+        metered = metered,
+        crossfade = crossfade,
+        playbackFadeMs = playbackFadeMs,
+        smartFade = smartFade,
+        automixPerformance = automixPerformance,
+        skipSilence = skipSilence,
+        sleepTimerFadeOut = sleepTimerFadeOut,
+        dolbyAtmos = dolbyAtmos,
+        directSourceStream = directSourceStream,
+        seamlessQualityUpgrade = seamlessQualityUpgrade,
+        spatialAudio = spatialAudio,
+        nerdStats = nerdStats,
+        bestPart = bestPart,
+        reduceAnimation = reduceAnimation,
+        reduceDynamicBlur = reduceDynamicBlur,
+        disableBlendEffects = disableBlendEffects,
+        liquidGlass = liquidGlass,
+        glassPerformance = glassPerformance,
+        progressiveBlur = progressiveBlur,
+        lyricsBlur = lyricsBlur,
+        signatureApiEnabled = signatureApiEnabled,
+        signatureApiUrl = signatureApiUrl,
+        fullBleedDetailArtwork = fullBleedDetailArtwork,
+        detailMeshBackground = detailMeshBackground,
+        nowPlayingLayout = nowPlayingLayout,
+        lyricsStyle = lyricsStyle,
+        showTotalDuration = showTotalDuration,
+        syncedLyrics = syncedLyrics,
+        hideLyricsPreview = hideLyricsPreview,
+        lyricsSources = lyricsSources,
+        translationLanguage = translationLanguage,
+        autoRomanizeLyrics = autoRomanizeLyrics,
+        theme = theme,
+        appFont = appFont,
+        sessionId = sessionId,
+        outputPcmMode = outputPcmMode,
+        bitPerfectMode = bitPerfectMode,
+        usbBitPerfectDriver = usbBitPerfectDriver,
+        wiredHiResDriver = wiredHiResDriver,
+        bitPerfectStatusState = bitPerfectStatusState,
+        bitPerfectReady = bitPerfectReady,
+        softwareVolumeEnabled = softwareVolumeEnabled,
+        softwareVolumeState = softwareVolumeState,
+        dacVolumeState = dacVolumeState,
+        usbHasHardwareVolume = usbHasHardwareVolume,
+        fixedVolumeDevice = fixedVolumeDevice,
+        convertForLimitedDac = convertForLimitedDac,
+        loudnessNormalization = loudnessNormalization,
+        loudnessOffOnSpeaker = loudnessOffOnSpeaker,
+        playResetsShuffle = playResetsShuffle,
+        continueNextAlbum = continueNextAlbum,
+        outputStatusState = outputStatusState,
+        playingFormatState = playingFormatState,
+        cacheLimitBytes = cacheLimitBytes,
+        showCacheFolder = showCacheFolder,
+        downloadQuality = downloadQuality,
+        wifiOnlyDownloads = wifiOnlyDownloads,
+        downloadSaveMode = downloadSaveMode,
+        downloadFolderUri = downloadFolderUri,
+        downloadTemplate = downloadTemplate,
+        downloadPlaylistTemplate = downloadPlaylistTemplate,
+        syncDownloadedPlaylists = syncDownloadedPlaylists,
+        downloadLikedSongs = downloadLikedSongs,
+        stopOnTaskRemoved = stopOnTaskRemoved,
+        hideStatusBarInPlayer = hideStatusBarInPlayer,
+        hideSongStatus = hideSongStatus,
+        showQueueHistory = showQueueHistory,
+        swipeToPlayNext = swipeToPlayNext,
+        dontRepeatSuggestions = dontRepeatSuggestions,
+        preferMusicOnly = preferMusicOnly,
+        squareVideoThumbnails = squareVideoThumbnails,
+        hideHomeVideos = hideHomeVideos,
+        smartVersionAlignment = smartVersionAlignment,
+        filterNonMusicAudio = filterNonMusicAudio,
+        localMusicFolderUri = localMusicFolderUri,
+        localMusicScanMode = localMusicScanMode,
+        localMusicFolders = localMusicFolders,
+        localMusicExcludedFolders = localMusicExcludedFolders,
+        localLegacyScanMode = localLegacyScanMode,
+        libraryScrollStyle = libraryScrollStyle,
+        localMusicLayout = localMusicLayout,
+        appMode = appMode,
+        localMusicRespectNomedia = localMusicRespectNomedia,
+        localMusicMinDurationSec = localMusicMinDurationSec,
+        highPerformanceMode = highPerformanceMode,
+        performanceRefreshRate = performanceRefreshRate,
+        listenBrainzEnabled = listenBrainzEnabled,
+        listenBrainzToken = listenBrainzToken,
+        replayGenres = replayGenres,
+        partyState = partyState,
+    )
 }
 
 /** "3 months of listening" — the unit a backup is actually measured in. */
@@ -3726,6 +3913,24 @@ private fun SettingsCategoryList(localOnly: Boolean = false, onOpen: (SettingsCa
                 icon = category.icon,
                 title = stringResource(category.title),
                 onClick = { onOpen(category) },
+            )
+        }
+    }
+}
+
+private const val SUPPORT_DEVELOPER_URL = "https://buymeacoffee.com/dabestakoh"
+
+@Composable
+private fun SupportDeveloperGroup(search: SettingsSearch) {
+    val uriHandler = LocalUriHandler.current
+    SearchableSettingsGroup(search) {
+        val title = stringResource(R.string.support_developer)
+        row(title, "support", "developer", "coffee", "buy me a coffee", "donate", "tip") {
+            SettingsRow(
+                icon = SfIcons.Heart,
+                title = title,
+                subtitle = stringResource(R.string.support_developer_subtitle),
+                onClick = { runCatching { uriHandler.openUri(SUPPORT_DEVELOPER_URL) } },
             )
         }
     }

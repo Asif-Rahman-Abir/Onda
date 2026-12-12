@@ -221,23 +221,23 @@ internal class OutputTriggers(
             // or off the exclusive output when its sink is configured again.
             AppSettings.bitPerfectMode.collect { mode ->
                 BitPerfectOutput.refreshReady(context)
-                val direct = mode == BitPerfectMode.USB_DIRECT && !AppSettings.forceDolbyAtmos.value
+                val direct = mode == BitPerfectMode.USB_DIRECT && !AppSettings.dolbyAtmos.value
                 UsbDirectDevices.setAttachPromptEnabled(context, direct)
                 if (direct) UsbDirectDevices.requestPermission(context)
             }
         }
         scope.launch {
             AppSettings.bitPerfectMode.drop(1).collect { mode ->
-                if (mode == BitPerfectMode.USB_DIRECT && !AppSettings.forceDolbyAtmos.value) {
+                if (mode == BitPerfectMode.USB_DIRECT && !AppSettings.dolbyAtmos.value) {
                     UsbDirectDevices.requestPermission(context, force = true)
                 }
                 listener.request(rebuild = true)
             }
         }
         scope.launch {
-            AppSettings.forceDolbyAtmos.drop(1).collect { forced ->
+            AppSettings.dolbyAtmos.drop(1).collect { enabled ->
                 BitPerfectOutput.refreshReady(context)
-                val direct = !forced && AppSettings.bitPerfectMode.value == BitPerfectMode.USB_DIRECT
+                val direct = !enabled && AppSettings.bitPerfectMode.value == BitPerfectMode.USB_DIRECT
                 UsbDirectDevices.setAttachPromptEnabled(context, direct)
                 if (direct) UsbDirectDevices.requestPermission(context)
                 listener.request(rebuild = true)

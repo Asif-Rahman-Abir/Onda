@@ -870,8 +870,6 @@
     <string name="dolby_atmos_subtitle">Spielt immersiven Surround-Sound, falls verfügbar.</string>
 
     <string name="dolby_atmos_unavailable">Dieses Gerät unterstützt kein Atmos, Wiedergabe in normaler Version</string>
-    <string name="force_dolby_atmos">Dolby Atmos erzwingen</string>
-    <string name="force_dolby_atmos_subtitle">Geräteprüfung überspringen, Bit-Perfect-USB außer Kraft setzen und Atmos von Add-ons anfordern</string>
 
     <string name="export_compatible_downloads">Kompatible Downloads exportieren</string>
     <string name="sync_downloaded_playlists">Playlists aktuell halten</string>
@@ -1023,6 +1021,8 @@
     <string name="sort_date_added_oldest">Hinzugefügt am (älteste zuerst)</string>
 
     <string name="sort_date_added_toggle">Hinzugefügt am</string>
+    <string name="sort_date_modified_toggle">Geändert am</string>
+    <string name="sort_genre">Genre</string>
 
     <string name="sort_default">Standardreihenfolge</string>
 
@@ -1873,4 +1873,28 @@
     <string name="app_mode_local_only">Nur lokal</string>
     <string name="playback_fade">Bei Wiedergabe, Pause &amp; Überspringen ein-/ausblenden</string>
     <string name="playback_fade_subtitle">Blendet die Lautstärke beim Starten, Pausieren oder Überspringen sanft ein und aus</string>
+    <string name="change_artwork">Cover ändern</string>
+    <string name="change_album_art">Albumcover ändern</string>
+    <string name="change_cover">Cover ändern</string>
+    <string name="reset_cover">Cover zurücksetzen</string>
+    <string name="choose_from_device">Vom Gerät wählen</string>
+    <string name="search_artwork_hint">Künstler oder Album suchen</string>
+    <string name="artwork_source_all">Alle</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">Aktualisiere %1$d / %2$d Titel…</string>
+    <string name="artwork_updated">Cover aktualisiert</string>
+    <string name="artwork_updated_app_only">Cover in ReChord gespeichert</string>
+    <string name="artwork_update_failed">Cover konnte nicht aktualisiert werden</string>
+    <string name="artwork_no_results">Kein Cover gefunden</string>
+    <string name="artwork_apply">Übernehmen</string>
+    <string name="artwork_tracks_count">%1$d Titel</string>
+    <string name="artwork_reset_done">Cover zurückgesetzt</string>
+    <string name="local_switch_to_tabs">Zu Tabs wechseln</string>
+    <string name="local_switch_to_hub">Zum Menü wechseln</string>
+    <string name="detail_mesh_background">Cover-Mesh-Hintergrund</string>
+    <string name="detail_mesh_background_subtitle">Mehrfarbigen Cover-Verlauf aus der Wiedergabeansicht hinter Alben und Künstlern verwenden</string>
+    <string name="support_developer">Entwickler unterstützen</string>
+    <string name="support_developer_subtitle">Spendiere mir einen Kaffee</string>
 </resources>

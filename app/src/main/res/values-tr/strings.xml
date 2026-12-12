@@ -866,8 +866,6 @@
     <string name="dolby_atmos_subtitle">Varsa parçanın daha etkileyici surround versiyonunu oynatır.</string>
 
     <string name="dolby_atmos_unavailable">Bu cihaz Atmos\'u desteklemiyor, parçalar normal versiyonda çalınacak</string>
-    <string name="force_dolby_atmos">Dolby Atmos\'u Zorla Aç</string>
-    <string name="force_dolby_atmos_subtitle">Cihaz kontrolünü atla, Bit-Perfect USB\'yi geçersiz kıl ve eklentilerden Atmos iste</string>
 
     <string name="export_compatible_downloads">Uyumlu indirmeleri dışa aktar</string>
     <string name="sync_downloaded_playlists">Çalma listelerini güncel tut</string>
@@ -988,6 +986,8 @@
     <string name="subscriptions">Abonelikler</string>
 
     <string name="sort_date_added_toggle">Eklenme tarihi</string>
+    <string name="sort_date_modified_toggle">Değiştirilme tarihi</string>
+    <string name="sort_genre">Tür</string>
 
     <string name="sort_library">Sırala</string>
 
@@ -1830,4 +1830,28 @@
     <string name="app_mode_local_only">Yalnızca yerel</string>
     <string name="playback_fade">Oynat, duraklat ve atla geçişi</string>
     <string name="playback_fade_subtitle">Parça başlatırken, duraklatırken veya değiştirirken sesi yumuşakça açıp kısar</string>
+    <string name="change_artwork">Kapağı değiştir</string>
+    <string name="change_album_art">Albüm kapağını değiştir</string>
+    <string name="change_cover">Kapağı değiştir</string>
+    <string name="reset_cover">Kapağı sıfırla</string>
+    <string name="choose_from_device">Cihazdan seç</string>
+    <string name="search_artwork_hint">Sanatçı veya albüm ara</string>
+    <string name="artwork_source_all">Tümü</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">%1$d / %2$d parça güncelleniyor…</string>
+    <string name="artwork_updated">Kapak güncellendi</string>
+    <string name="artwork_updated_app_only">Kapak ReChord içine kaydedildi</string>
+    <string name="artwork_update_failed">Kapak güncellenemedi</string>
+    <string name="artwork_no_results">Kapak bulunamadı</string>
+    <string name="artwork_apply">Uygula</string>
+    <string name="artwork_tracks_count">%1$d parça</string>
+    <string name="artwork_reset_done">Kapak sıfırlandı</string>
+    <string name="local_switch_to_tabs">Sekmelere geç</string>
+    <string name="local_switch_to_hub">Menüye geç</string>
+    <string name="detail_mesh_background">Kapak ağ arka planı</string>
+    <string name="detail_mesh_background_subtitle">Albüm ve sanatçı sayfalarının arkasında Şimdi Çalınıyor\'un çok renkli kapak ağını kullan</string>
+    <string name="support_developer">Geliştiriciyi destekle</string>
+    <string name="support_developer_subtitle">Bana bir kahve ısmarla</string>
 </resources>

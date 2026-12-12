@@ -11,7 +11,7 @@ You are a lean build, test, and CI watcher for ReChord.
 ## Rules
 1. Always append `--console=plain --quiet` to `./gradlew` commands (use `--offline` when dependencies are already cached).
 2. On Windows, combine independent tasks into one `./gradlew` invocation and reuse the warm daemon with:
-   `--parallel --max-workers=6 --build-cache "-Dorg.gradle.jvmargs=-Xmx4096m" "-Dkotlin.daemon.jvm.options=-Xmx3072m"`
+   `--build-cache --max-workers=2 "-Dorg.gradle.jvmargs=-Xmx4096m" "-Dkotlin.daemon.jvm.options=-Xmx4096m"`
 3. Never use polling loops (`sleep` / `manage_task`); use `NotificationTimeoutSeconds` for long CI watches (`gh run watch <id> --exit-status`).
 4. **Output Truncation (Strict < 200 tokens):**
    - On success: report `BUILD SUCCESSFUL` + exact task/test counts.

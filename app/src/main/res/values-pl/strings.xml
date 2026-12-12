@@ -916,8 +916,6 @@
     <string name="dolby_atmos_subtitle">Odtwarza bardziej wciągający dźwięk przestrzenny, jeśli jest dostępny.</string>
 
     <string name="dolby_atmos_unavailable">To urządzenie nie obsługuje Atmos, utwory będą odtwarzane w wersji standardowej</string>
-    <string name="force_dolby_atmos">Wymuś Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Pomiń sprawdzanie urządzenia, zastąp Bit-Perfect USB i żądaj Atmos z dodatków</string>
 
     <string name="export_compatible_downloads">Eksportuj zgodne pobrane pliki</string>
     <string name="sync_downloaded_playlists">Aktualizuj playlisty</string>
@@ -1069,6 +1067,8 @@
     <string name="sort_date_added_oldest">Data dodania (najpierw najstarsze)</string>
 
     <string name="sort_date_added_toggle">Data dodania</string>
+    <string name="sort_date_modified_toggle">Data modyfikacji</string>
+    <string name="sort_genre">Gatunek</string>
 
     <string name="sort_default">Kolejność domyślna</string>
 
@@ -1931,4 +1931,28 @@
     <string name="app_mode_local_only">Tylko lokalne</string>
     <string name="playback_fade">Płynne przejście przy odtwarzaniu, pauzie i zmianie</string>
     <string name="playback_fade_subtitle">Płynnie wycisza i podgłaśnia dźwięk przy starcie, pauzie lub zmianie utworu</string>
+    <string name="change_artwork">Zmień okładkę</string>
+    <string name="change_album_art">Zmień okładkę albumu</string>
+    <string name="change_cover">Zmień okładkę</string>
+    <string name="reset_cover">Przywróć okładkę</string>
+    <string name="choose_from_device">Wybierz z urządzenia</string>
+    <string name="search_artwork_hint">Szukaj wykonawcy lub albumu</string>
+    <string name="artwork_source_all">Wszystkie</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">Aktualizowanie %1$d / %2$d utworów…</string>
+    <string name="artwork_updated">Zaktualizowano okładkę</string>
+    <string name="artwork_updated_app_only">Zapisano okładkę w ReChord</string>
+    <string name="artwork_update_failed">Nie udało się zaktualizować okładki</string>
+    <string name="artwork_no_results">Nie znaleziono okładek</string>
+    <string name="artwork_apply">Zastosuj</string>
+    <string name="artwork_tracks_count">%1$d utworów</string>
+    <string name="artwork_reset_done">Przywrócono okładkę</string>
+    <string name="local_switch_to_tabs">Przełącz na karty</string>
+    <string name="local_switch_to_hub">Przełącz na menu</string>
+    <string name="detail_mesh_background">Tło siatki okładki</string>
+    <string name="detail_mesh_background_subtitle">Użyj wielokolorowej siatki okładki z odtwarzacza w tle stron albumów i wykonawców</string>
+    <string name="support_developer">Wesprzyj twórcę</string>
+    <string name="support_developer_subtitle">Postaw mi kawę</string>
 </resources>

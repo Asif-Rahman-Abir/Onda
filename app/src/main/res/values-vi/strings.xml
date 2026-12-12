@@ -172,8 +172,6 @@
     <string name="dolby_atmos">Dolby Atmos</string>
     <string name="dolby_atmos_subtitle">Phát phiên bản âm thanh vòm sống động hơn khi có sẵn.</string>
     <string name="dolby_atmos_unavailable">Thiết bị này không hỗ trợ Atmos, các bài hát sẽ phát ở phiên bản thông thường</string>
-    <string name="force_dolby_atmos">Bắt buộc bật Dolby Atmos</string>
-    <string name="force_dolby_atmos_subtitle">Bỏ qua kiểm tra thiết bị, ghi đè USB Bit-Perfect và yêu cầu Atmos từ tiện ích bổ sung</string>
     <string name="spatial_audio">Âm thanh không gian</string>
     <string name="spatial_audio_subtitle">Mở rộng âm trường stereo cho cảm giác đắm chìm hơn</string>
     <string name="spatial_audio_atmos_subtitle">Tạm dừng ở bản nhạc này — Dolby Atmos vốn đã có âm thanh không gian</string>
@@ -629,6 +627,8 @@
     <string name="sort_date_added">Ngày thêm vào (mới nhất trước)</string>
     <string name="sort_date_added_oldest">Ngày thêm vào (cũ nhất trước)</string>
     <string name="sort_date_added_toggle">Ngày thêm vào</string>
+    <string name="sort_date_modified_toggle">Ngày sửa đổi</string>
+    <string name="sort_genre">Thể loại</string>
     <string name="sort_date_modified">Ngày sửa đổi (mới nhất trước)</string>
     <string name="sort_default">Thứ tự mặc định</string>
     <string name="sort_library">Sắp xếp</string>
@@ -1780,4 +1780,28 @@
     <string name="app_mode_local_only">Chỉ cục bộ</string>
     <string name="playback_fade">Làm mờ khi phát, tạm dừng &amp; chuyển bài</string>
     <string name="playback_fade_subtitle">Giảm và tăng âm lượng mượt mà khi bắt đầu, tạm dừng hoặc chuyển bài hát</string>
+    <string name="change_artwork">Đổi ảnh bìa</string>
+    <string name="change_album_art">Đổi ảnh bìa album</string>
+    <string name="change_cover">Đổi ảnh bìa</string>
+    <string name="reset_cover">Đặt lại ảnh bìa</string>
+    <string name="choose_from_device">Chọn từ thiết bị</string>
+    <string name="search_artwork_hint">Tìm nghệ sĩ hoặc album</string>
+    <string name="artwork_source_all">Tất cả</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">Đang cập nhật %1$d / %2$d bài hát…</string>
+    <string name="artwork_updated">Đã cập nhật ảnh bìa</string>
+    <string name="artwork_updated_app_only">Đã lưu ảnh bìa trong ReChord</string>
+    <string name="artwork_update_failed">Không thể cập nhật ảnh bìa</string>
+    <string name="artwork_no_results">Không tìm thấy ảnh bìa</string>
+    <string name="artwork_apply">Áp dụng</string>
+    <string name="artwork_tracks_count">%1$d bài hát</string>
+    <string name="artwork_reset_done">Đã đặt lại ảnh bìa</string>
+    <string name="local_switch_to_tabs">Chuyển sang tab</string>
+    <string name="local_switch_to_hub">Chuyển sang menu</string>
+    <string name="detail_mesh_background">Nền lưới ảnh bìa</string>
+    <string name="detail_mesh_background_subtitle">Dùng lưới ảnh bìa đa sắc của màn hình Đang phát làm nền trang album và nghệ sĩ</string>
+    <string name="support_developer">Ủng hộ nhà phát triển</string>
+    <string name="support_developer_subtitle">Mời tôi một ly cà phê</string>
 </resources>

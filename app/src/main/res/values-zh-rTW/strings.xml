@@ -845,8 +845,6 @@
     <string name="dolby_atmos_subtitle">如果歌曲有更沉浸的環繞聲版本，則優先播放。</string>
 
     <string name="dolby_atmos_unavailable">此裝置不支援杜比全景聲，歌曲將以普通版本播放</string>
-    <string name="force_dolby_atmos">強制開啟杜比全景聲</string>
-    <string name="force_dolby_atmos_subtitle">略過裝置檢測、覆寫獨佔 USB 模式並向擴充功能請求 Atmos 音訊</string>
 
     <string name="export_compatible_downloads">匯出相容的下載</string>
     <string name="sync_downloaded_playlists">保持播放清單更新</string>
@@ -998,6 +996,8 @@
     <string name="sort_date_added_oldest">新增日期（最舊優先）</string>
 
     <string name="sort_date_added_toggle">新增日期</string>
+    <string name="sort_date_modified_toggle">修改日期</string>
+    <string name="sort_genre">音樂類型</string>
 
     <string name="sort_default">預設排序</string>
 
@@ -1840,4 +1840,28 @@
     <string name="app_mode_local_only">僅本機</string>
     <string name="playback_fade">播放、暫停與切歌淡入淡出</string>
     <string name="playback_fade_subtitle">在開始播放、暫停或切換曲目時平滑過渡音量</string>
+    <string name="change_artwork">更換封面</string>
+    <string name="change_album_art">更換專輯封面</string>
+    <string name="change_cover">更換封面</string>
+    <string name="reset_cover">重設封面</string>
+    <string name="choose_from_device">從裝置選擇</string>
+    <string name="search_artwork_hint">搜尋藝人或專輯</string>
+    <string name="artwork_source_all">全部</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">正在更新 %1$d / %2$d 首歌曲…</string>
+    <string name="artwork_updated">封面已更新</string>
+    <string name="artwork_updated_app_only">封面已儲存在 ReChord</string>
+    <string name="artwork_update_failed">無法更新封面</string>
+    <string name="artwork_no_results">找不到封面</string>
+    <string name="artwork_apply">套用</string>
+    <string name="artwork_tracks_count">%1$d 首歌曲</string>
+    <string name="artwork_reset_done">已重設封面</string>
+    <string name="local_switch_to_tabs">切換至分頁</string>
+    <string name="local_switch_to_hub">切換至選單</string>
+    <string name="detail_mesh_background">封面漸層背景</string>
+    <string name="detail_mesh_background_subtitle">在專輯與藝人頁面使用與播放介面相同的多色封面網格背景</string>
+    <string name="support_developer">支持開發者</string>
+    <string name="support_developer_subtitle">請我喝杯咖啡</string>
 </resources>

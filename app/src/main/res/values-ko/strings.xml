@@ -212,8 +212,6 @@
     <string name="dolby_atmos">Dolby Atmos</string>
     <string name="dolby_atmos_subtitle">더 몰입감 있고 입체적인 음원이 있다면 우선 재생합니다.</string>
     <string name="dolby_atmos_unavailable">이 기기에서는 Atmos를 재생할 수 없으므로, 해당 곡들은 일반 버전으로 재생됩니다</string>
-    <string name="force_dolby_atmos">Dolby Atmos 강제 사용</string>
-    <string name="force_dolby_atmos_subtitle">기기 검사 건너뛰기, Bit-Perfect USB 무시 및 애드온에 Atmos 요청</string>
     <string name="spatial_audio">공간 음향</string>
     <string name="spatial_audio_subtitle">더 입체적인 느낌을 내기 위해 스테레오 음원의 공간감을 넓힙니다</string>
     <string name="spatial_audio_atmos_subtitle">이 곡에서는 중지됨 — 이미 Dolby Atmos 입체 음향 제공</string>
@@ -834,6 +832,8 @@
     <string name="sort_date_added">추가한 날짜 (최신순)</string>
     <string name="sort_date_added_oldest">추가한 날짜 (날짜순)</string>
     <string name="sort_date_added_toggle">추가한 날짜</string>
+    <string name="sort_date_modified_toggle">수정한 날짜</string>
+    <string name="sort_genre">장르</string>
     <string name="sort_date_modified">변경한 날짜 (최신순)</string>
     <string name="sort_default">기본 순서</string>
     <string name="sort_library">정렬</string>
@@ -1720,4 +1720,28 @@
     <string name="app_mode_local_only">로컬 전용</string>
     <string name="playback_fade">재생, 일시정지 및 건너뛰기 페이드</string>
     <string name="playback_fade_subtitle">트랙을 재생, 일시정지하거나 건너뛸 때 볼륨을 부드럽게 페이드합니다</string>
+    <string name="change_artwork">아트워크 변경</string>
+    <string name="change_album_art">앨범 아트 변경</string>
+    <string name="change_cover">커버 변경</string>
+    <string name="reset_cover">커버 초기화</string>
+    <string name="choose_from_device">기기에서 선택</string>
+    <string name="search_artwork_hint">아티스트 또는 앨범 검색</string>
+    <string name="artwork_source_all">전체</string>
+    <string name="artwork_source_itunes">iTunes</string>
+    <string name="artwork_source_deezer">Deezer</string>
+    <string name="artwork_source_ytm">YouTube Music</string>
+    <string name="artwork_updating_progress">%1$d / %2$d곡 업데이트 중…</string>
+    <string name="artwork_updated">아트워크가 업데이트되었습니다</string>
+    <string name="artwork_updated_app_only">ReChord에 아트워크가 저장되었습니다</string>
+    <string name="artwork_update_failed">아트워크를 업데이트할 수 없습니다</string>
+    <string name="artwork_no_results">아트워크를 찾을 수 없습니다</string>
+    <string name="artwork_apply">적용</string>
+    <string name="artwork_tracks_count">%1$d곡</string>
+    <string name="artwork_reset_done">아트워크가 초기화되었습니다</string>
+    <string name="local_switch_to_tabs">탭 보기로 전환</string>
+    <string name="local_switch_to_hub">메뉴 보기로 전환</string>
+    <string name="detail_mesh_background">아트워크 메시 배경</string>
+    <string name="detail_mesh_background_subtitle">앨범 및 아티스트 페이지 뒤에 지금 재생 중의 다색 아트워크 메시 사용</string>
+    <string name="support_developer">개발자 후원</string>
+    <string name="support_developer_subtitle">커피 한 잔 사주기</string>
 </resources>
