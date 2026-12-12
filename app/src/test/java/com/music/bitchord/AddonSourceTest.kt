@@ -616,16 +616,16 @@ class AddonSourceTest {
         assertNull(requestFor("/stream/t1").queryParameter("atmos"))
     }
 
-    /** A device with no E-AC-3 decoder would only have to refuse what it asked for. */
+    /** Dolby Atmos setting bypasses the device E-AC-3 decoder check when enabled. */
     @Test
-    fun `no atmos hint is sent when the device cannot decode it`() = runBlocking {
+    fun `atmos hint is still sent when setting is on even if device reports no decoder`() = runBlocking {
         DeviceCodecs.forced = false
         route("/manifest.json", manifest())
         route("/stream/t1", json("""{"url":"https://cdn/a.flac","codec":"flac"}"""))
 
         AddonSource(config()).stream("t1", StreamRequest.Lossless)
 
-        assertNull(requestFor("/stream/t1").queryParameter("atmos"))
+        assertEquals("auto", requestFor("/stream/t1").queryParameter("atmos"))
     }
 
     /**
@@ -1086,13 +1086,24 @@ class AddonSourceTest {
     }
 
     /**
-     * An immersive rendition is routinely the only one an addon will give for a
-     * track, so a device that cannot decode it has to refuse here — there is no
-     * lower-ranked sibling for the resolver to fall to.
+     * When Dolby Atmos is enabled, the device decoder check is bypassed (Force
+     * Dolby Atmos is folded into the main toggle); when disabled, Atmos
+     * renditions are refused.
      */
     @Test
-    fun `an Atmos rendition is refused on a device that cannot decode it`() = runBlocking {
+    fun `an Atmos rendition plays when setting is on even if device reports no decoder`() = runBlocking {
         DeviceCodecs.forced = false
+        route("/manifest.json", manifest())
+        route("/stream/t1", json("""{"url":"https://cdn/a.mp4","codec":"eac3_joc","quality":"Dolby Atmos"}"""))
+
+        val stream = AddonSource(config()).stream("t1", StreamRequest.Lossless)
+        assertNotNull(stream)
+        assertTrue(stream!!.format.isDolbyAtmos)
+    }
+
+    @Test
+    fun `an Atmos rendition is refused when the setting is off`() = runBlocking {
+        AppSettings.dolbyAtmos.value = false
         route("/manifest.json", manifest())
         route("/stream/t1", json("""{"url":"https://cdn/a.mp4","codec":"eac3_joc","quality":"Dolby Atmos"}"""))
 
