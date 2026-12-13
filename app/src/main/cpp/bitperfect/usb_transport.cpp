@@ -86,6 +86,10 @@ constexpr auto kPoll = std::chrono::milliseconds(20);
 constexpr auto kRateReadback = std::chrono::milliseconds(200);
 // How long the clock may take to report itself ready; past this, the stream starts anyway.
 constexpr auto kClockLock = std::chrono::milliseconds(500);
+// Shorter cap when rate was unchanged across set-alt0 -> set-alt: already-locked DACs return in <1 ms,
+// DACs whose PLL relocks on SET_INTERFACE (e.g. ~240 ms) settle cleanly, and broken CLOCK_VALID=0
+// firmware stays bounded.
+constexpr auto kUnchangedClockLock = std::chrono::milliseconds(350);
 // Startup/retune budget across control transfers and clock-family switches (e.g. XMOS 44.1 <-> 48k),
 // matching the 2.5 s silence cap while fitting a SET_CUR retry now that 1-pin selectors are skipped.
 constexpr auto kConfigDeadline = std::chrono::milliseconds(2500);
@@ -512,9 +516,9 @@ public:
     // Waits until the clock reports itself valid, which ends the wait at once on
     // a DAC that locks quickly. True only when it said so; a DAC that cannot
     // say, or is still not ready at the limit, is streamed to anyway.
-    bool awaitClock(const Candidate &c, const Cancelled &cancelled) {
+    bool awaitClock(const Candidate &c, const Cancelled &cancelled, std::chrono::milliseconds timeout = kClockLock) {
         const uint16_t index = static_cast<uint16_t>((c.clock << 8) | c.control);
-        const auto limit = std::min(Clock::now() + kClockLock,
+        const auto limit = std::min(Clock::now() + timeout,
                                     configurationDeadline - std::chrono::milliseconds(kPollTimeoutMs));
         for (;;) {
             uint8_t valid = 0;
@@ -604,10 +608,11 @@ public:
                     }
                 }
             }
-            // The alternate is live by now: wait on CLOCK_VALID only when the clock was changed or forced,
-            // so DACs with broken CLOCK_VALID=0 firmware do not pay 500 ms per unchanged candidate.
+            // The alternate is live after set-alt0 -> set-alt: always poll CLOCK_VALID so DACs whose
+            // PLL relocks on SET_INTERFACE settle before ISO URBs start (returns in <1 ms if already
+            // valid or unsupported; uses a shorter cap when rate was unchanged).
             stage = "clock-valid";
-            return (changed || force) && awaitClock(c, cancelled);
+            return awaitClock(c, cancelled, (changed || force) ? kClockLock : kUnchangedClockLock);
         }
         checkConfigurationDeadline();
         stage = "set-alt";

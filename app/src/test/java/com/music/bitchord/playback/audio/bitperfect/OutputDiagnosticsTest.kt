@@ -91,6 +91,15 @@ class OutputDiagnosticsTest {
     }
 
     @Test
+    fun silentKeepAliveStartsProactivelyOnAndroid14PlusAndVivo() {
+        assertTrue(com.music.bitchord.playback.audio.bitperfect.usb.SilentKeepAlive.shouldStartProactively(34, "Samsung"))
+        assertTrue(com.music.bitchord.playback.audio.bitperfect.usb.SilentKeepAlive.shouldStartProactively(36, "Google"))
+        assertTrue(com.music.bitchord.playback.audio.bitperfect.usb.SilentKeepAlive.shouldStartProactively(31, "vivo"))
+        assertTrue(com.music.bitchord.playback.audio.bitperfect.usb.SilentKeepAlive.shouldStartProactively(33, "iQOO"))
+        assertFalse(com.music.bitchord.playback.audio.bitperfect.usb.SilentKeepAlive.shouldStartProactively(33, "Google"))
+    }
+
+    @Test
     fun speedRatioShowsADacPlayingAtAnotherSpeed() {
         assertEquals(1.0, UsbHealth.speedRatio(192_000, 4_000_000_000L, 48_000), 1e-9)
         assertEquals(0.5, UsbHealth.speedRatio(96_000, 4_000_000_000L, 48_000), 1e-9)

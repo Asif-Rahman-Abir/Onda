@@ -1019,13 +1019,24 @@ internal class UsbProgressWatchdog(
  * (e.g., Vivo OriginOS) aware that media playback is active during app switches or
  * screen-off transitions.
  */
-private object SilentKeepAlive {
+internal object SilentKeepAlive {
     private val executor = java.util.concurrent.Executors.newSingleThreadExecutor {
         Thread(it, "ReChord-keepalive").apply { isDaemon = true }
     }
     @Volatile private var unsupported = false
     @Volatile private var stallDetected = false
     private var track: AudioTrack? = null
+
+    /**
+     * Android 14+ (API 34+) App Freezer / background cgroup throttling can stall
+     * Direct USB workers when AudioFlinger sees no active AudioTrack during
+     * background or screen-off transitions; start proactively on API 34+ and on
+     * vivo/iQOO devices instead of waiting for the first multi-second stall.
+     */
+    internal fun shouldStartProactively(sdkInt: Int, manufacturer: String): Boolean =
+        sdkInt >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            manufacturer.equals("vivo", ignoreCase = true) ||
+            manufacturer.equals("iqoo", ignoreCase = true)
 
     fun enableOnSchedulerStall(speaker: AudioDeviceInfo?) {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
@@ -1035,9 +1046,9 @@ private object SilentKeepAlive {
     }
 
     fun start(speaker: AudioDeviceInfo?) {
-        val isVivo = android.os.Build.MANUFACTURER.equals("vivo", ignoreCase = true) ||
-            android.os.Build.MANUFACTURER.equals("iqoo", ignoreCase = true)
-        if (!isVivo && !stallDetected) return
+        if (!shouldStartProactively(android.os.Build.VERSION.SDK_INT, android.os.Build.MANUFACTURER) &&
+            !stallDetected
+        ) return
         if (unsupported) return
         executor.execute {
             runCatching {
