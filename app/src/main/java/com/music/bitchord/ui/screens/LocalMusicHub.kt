@@ -63,6 +63,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import com.music.bitchord.ui.graphics.forCompactThumbnail
 import com.music.bitchord.R
 import com.music.bitchord.data.LocalGroup
 import com.music.bitchord.data.LocalGroups
@@ -568,23 +571,34 @@ private fun LocalGroupSearchRow(
                     decodePx = 96,
                     modifier = Modifier.fillMaxSize(),
                 )
-                coverArt != null -> AsyncImage(
-                    model = coverArt.artworkAt(160),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                else -> Icon(
-                    imageVector = when {
-                        isArtistGroup -> Icons.Rounded.Person
-                        isDirGroup -> Icons.Rounded.Folder
-                        group.type == com.music.bitchord.data.model.BrowseType.ALBUM -> Icons.Rounded.Album
-                        else -> Icons.Rounded.LibraryMusic
-                    },
-                    contentDescription = null,
-                    tint = palette.onBackgroundVariant,
-                    modifier = Modifier.size(22.dp),
-                )
+                else -> {
+                    Icon(
+                        imageVector = when {
+                            isArtistGroup -> Icons.Rounded.Person
+                            isDirGroup -> Icons.Rounded.Folder
+                            group.type == com.music.bitchord.data.model.BrowseType.ALBUM -> Icons.Rounded.Album
+                            else -> Icons.Rounded.LibraryMusic
+                        },
+                        contentDescription = null,
+                        tint = palette.onBackgroundVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    if (coverArt != null) {
+                        val platformContext = LocalPlatformContext.current
+                        val request = remember(platformContext, coverArt) {
+                            ImageRequest.Builder(platformContext)
+                                .data(coverArt.artworkAt(160))
+                                .forCompactThumbnail()
+                                .build()
+                        }
+                        AsyncImage(
+                            model = request,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
         Spacer(Modifier.width(12.dp))

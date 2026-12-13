@@ -109,7 +109,7 @@ internal object LocalLibraryIndex {
 
     private const val INDEX_V2_NAME = "local-music-index-v2.json"
     private const val INDEX_V1_NAME = "local-music-index-v1.json"
-    private const val TAG_SCHEMA_VERSION = 1
+    private const val TAG_SCHEMA_VERSION = 2
     private const val FIRST_EMIT_COUNT = 10
     private const val FIRST_EMIT_MS = 120L
     private const val PROGRESS_BATCH_SIZE = 25
@@ -929,7 +929,14 @@ internal object LocalLibraryIndex {
         ) {
             val currentSig = LocalMediaRepository.mediaStoreSignature(context)
             ensureGeneration()
-            if (currentSig != null && currentSig == previous?.mediaStoreSignature && oldEntries.isNotEmpty()) {
+            if (currentSig != null &&
+                currentSig == previous?.mediaStoreSignature &&
+                oldEntries.isNotEmpty() &&
+                oldEntries.all {
+                    it.tagSchemaVersion == TAG_SCHEMA_VERSION &&
+                        it.artworkRevisionVersion == LocalArtwork.REVISION_VERSION
+                }
+            ) {
                 val probedCueSig = cueSignatureOf(
                     LocalMediaRepository.probeSiblingCueFilesForPaths(
                         paths = oldEntries.map { it.song.localPath },
@@ -1037,6 +1044,7 @@ internal object LocalLibraryIndex {
                 val prior = priorByUri[item.uri]
                 if (prior == null) previouslyRejected[item.uri] == item.revision
                 else prior.lastModifiedMs == item.lastModifiedMs &&
+                    prior.tagSchemaVersion == TAG_SCHEMA_VERSION &&
                     prior.artworkRevisionVersion == LocalArtwork.REVISION_VERSION &&
                     (item.isMediaStore || prior.sizeBytes == item.sizeBytes) &&
                     (!checkExistingCovers || prior.coverSignature == sidecarsFor(item).joinToString(",") { it.signature })

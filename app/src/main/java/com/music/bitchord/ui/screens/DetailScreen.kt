@@ -167,6 +167,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
+import com.music.bitchord.ui.graphics.forCompactThumbnail
 import coil3.request.transformations
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.delay
@@ -485,7 +486,10 @@ fun DetailScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val externalFallbackLabel = stringResource(R.string.local_storage_external)
     val internalStorageLabel = stringResource(R.string.local_storage_internal)
-    val volumeLabels by produceState(initialValue = emptyMap<String, String>(), key1 = localDirectoryPath != null) {
+    val volumeLabels by produceState(
+        initialValue = com.music.bitchord.data.LocalStorageVolumes.peekExternalDisplayLabels(),
+        key1 = localDirectoryPath != null,
+    ) {
         if (localDirectoryPath != null) {
             value = withContext(Dispatchers.IO) {
                 com.music.bitchord.data.LocalStorageVolumes.detectVolumes(context)
@@ -493,29 +497,14 @@ fun DetailScreen(
             }
         }
     }
-    val folderTree by produceState<LocalGroups.FolderTreeNode?>(
-        initialValue = null,
-        key1 = localDirectoryPath,
-        key2 = allLocalForTree,
-        key3 = volumeLabels,
-    ) {
-        val dir = localDirectoryPath
-        if (dir == null) {
-            value = null
-        } else {
-            val source = allLocalForTree.ifEmpty { rawSongs }
-            value = withContext(Dispatchers.Default) {
-                LocalGroups.folderTreeOf(
-                    folderId = localRoot ?: "local:all",
-                    dirPath = dir,
-                    allSongs = source,
-                    volumeLabels = volumeLabels,
-                    externalFallback = externalFallbackLabel,
-                    internalLabel = internalStorageLabel,
-                )
-            }
-        }
-    }
+    val folderTree = rememberFolderTree(
+        localDirectoryPath = localDirectoryPath,
+        localRoot = localRoot,
+        source = allLocalForTree.ifEmpty { rawSongs },
+        volumeLabels = volumeLabels,
+        externalFallbackLabel = externalFallbackLabel,
+        internalStorageLabel = internalStorageLabel,
+    )
     val localArtistAlbums = remember(localArtistPage, localRoot, rawSongs) {
         if (localArtistPage) {
             LocalGroups.albumsOf(localRoot ?: "local:all", rawSongs, emptyList())
@@ -1816,6 +1805,7 @@ fun DetailScreen(
                             // The track's place on the release, not its place in
                             // what the filter — or a sort — left standing.
                             trackNumber = originalTrackNumbers[song.videoId].takeIf { numbered },
+                            titleColor = palette.onBackground,
                             subtitleColor = palette.onBackgroundVariant,
                             downloadedTint = downloadedTint,
                             isCurrent = isCurrent,
@@ -2324,21 +2314,21 @@ private fun ReleaseHeader(
                     .background(palette.elevated)
                     .thumbnailBorder(SLEEVE_SHAPE),
             ) {
-                if (page.thumbnailUrl == null || artFailed) {
-                    CoverPlaceholder(
-                        icon = page.placeholderIcon(),
-                        base = palette.elevated,
-                        tint = palette.onBackgroundVariant,
+                CoverPlaceholder(
+                    icon = page.placeholderIcon(),
+                    base = palette.elevated,
+                    tint = palette.onBackgroundVariant,
+                    modifier = Modifier.matchParentSize(),
+                )
+                if (page.thumbnailUrl != null) {
+                    AsyncImage(
+                        model = rememberHighResArtRequest(page.thumbnailUrl, maxPx = sleeveMaxPx),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        onState = { artFailed = it is AsyncImagePainter.State.Error },
                         modifier = Modifier.matchParentSize(),
                     )
                 }
-                AsyncImage(
-                    model = rememberHighResArtRequest(page.thumbnailUrl, maxPx = sleeveMaxPx),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    onState = { artFailed = it is AsyncImagePainter.State.Error },
-                    modifier = Modifier.matchParentSize(),
-                )
                 canvas?.let { clip ->
                     CanvasArtworkPlayer(
                         canvas = clip,
@@ -2571,14 +2561,12 @@ private fun ReleaseHeader(
                     )
                 }
                 else -> {
-                    if (singleCoverUrl == null || artFailed) {
-                        CoverPlaceholder(
-                            icon = page.placeholderIcon(),
-                            base = palette.elevated,
-                            tint = palette.onBackgroundVariant,
-                            modifier = Modifier.matchParentSize(),
-                        )
-                    }
+                    CoverPlaceholder(
+                        icon = page.placeholderIcon(),
+                        base = palette.elevated,
+                        tint = palette.onBackgroundVariant,
+                        modifier = Modifier.matchParentSize(),
+                    )
                     if (singleCoverUrl != null) {
                         AsyncImage(
                             model = rememberHighResArtRequest(singleCoverUrl, maxPx = sleeveMaxPx),
@@ -3843,6 +3831,79 @@ private fun AboutSection(
     }
 }
 
+private const val SYNC_FOLDER_TREE_LIMIT = 1_500
+
+@Composable
+private fun rememberFolderTree(
+    localDirectoryPath: String?,
+    localRoot: String?,
+    source: List<Song>,
+    volumeLabels: Map<String, String>,
+    externalFallbackLabel: String,
+    internalStorageLabel: String,
+): LocalGroups.FolderTreeNode? {
+    if (localDirectoryPath == null) return null
+    val syncTree = remember(
+        localDirectoryPath,
+        localRoot,
+        source,
+        volumeLabels,
+        externalFallbackLabel,
+        internalStorageLabel,
+    ) {
+        if (source.size <= SYNC_FOLDER_TREE_LIMIT) {
+            LocalGroups.folderTreeOf(
+                folderId = localRoot ?: "local:all",
+                dirPath = localDirectoryPath,
+                allSongs = source,
+                volumeLabels = volumeLabels,
+                externalFallback = externalFallbackLabel,
+                internalLabel = internalStorageLabel,
+            )
+        } else {
+            null
+        }
+    }
+    if (syncTree != null) return syncTree
+    var retained by remember(localDirectoryPath) { mutableStateOf<LocalGroups.FolderTreeNode?>(null) }
+    val asyncTree by produceState<LocalGroups.FolderTreeNode?>(
+        initialValue = retained,
+        keys = arrayOf(
+            localDirectoryPath,
+            localRoot,
+            source,
+            volumeLabels,
+            externalFallbackLabel,
+            internalStorageLabel,
+        ),
+    ) {
+        val computed = withContext(Dispatchers.Default) {
+            LocalGroups.folderTreeOf(
+                folderId = localRoot ?: "local:all",
+                dirPath = localDirectoryPath,
+                allSongs = source,
+                volumeLabels = volumeLabels,
+                externalFallback = externalFallbackLabel,
+                internalLabel = internalStorageLabel,
+            )
+        }
+        retained = computed
+        value = computed
+    }
+    return asyncTree
+}
+
+@Composable
+private fun rememberCompactThumbRequest(url: String, decodePx: Int): ImageRequest {
+    val context = LocalPlatformContext.current
+    return remember(context, url, decodePx) {
+        ImageRequest.Builder(context)
+            .data(url.artworkAt(decodePx))
+            .forCompactThumbnail()
+            .build()
+    }
+}
+
 @Composable
 internal fun ArtworkCollageSleeve(
     covers: List<String>,
@@ -3852,13 +3913,13 @@ internal fun ArtworkCollageSleeve(
     Column(modifier = modifier) {
         Row(Modifier.weight(1f).fillMaxWidth()) {
             AsyncImage(
-                model = covers[0].artworkAt(decodePx),
+                model = rememberCompactThumbRequest(covers[0], decodePx),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize(),
             )
             AsyncImage(
-                model = covers[1].artworkAt(decodePx),
+                model = rememberCompactThumbRequest(covers[1], decodePx),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize(),
@@ -3866,13 +3927,13 @@ internal fun ArtworkCollageSleeve(
         }
         Row(Modifier.weight(1f).fillMaxWidth()) {
             AsyncImage(
-                model = covers[2].artworkAt(decodePx),
+                model = rememberCompactThumbRequest(covers[2], decodePx),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize(),
             )
             AsyncImage(
-                model = covers[3].artworkAt(decodePx),
+                model = rememberCompactThumbRequest(covers[3], decodePx),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.weight(1f).fillMaxSize(),
@@ -3970,18 +4031,22 @@ private fun LocalChildFolderRow(
                     decodePx = 128,
                     modifier = Modifier.fillMaxSize(),
                 )
-                coverArt != null -> AsyncImage(
-                    model = coverArt.artworkAt(160),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                else -> Icon(
-                    imageVector = Icons.Rounded.Folder,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(24.dp),
-                )
+                else -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    if (coverArt != null) {
+                        AsyncImage(
+                            model = rememberCompactThumbRequest(coverArt, 160),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
         Spacer(Modifier.width(12.dp))

@@ -94,6 +94,7 @@ internal object LocalArtwork {
     @Volatile private var absentLoaded = false
     @Volatile private var absentDirty = false
     private val absentCovers = LinkedHashSet<String>()
+    @Volatile private var absentSnapshot: Set<String> = emptySet()
 
     private fun absentCoversFile(context: Context): File =
         File(File(context.applicationContext.cacheDir, THUMB_CACHE_DIR), ABSENT_COVERS_FILE)
@@ -117,6 +118,7 @@ internal object LocalArtwork {
                         absentDirty = true
                     } else break
                 }
+                absentSnapshot = absentCovers.toSet()
                 absentLoaded = true
             }
         }
@@ -133,6 +135,7 @@ internal object LocalArtwork {
                         it.remove()
                     } else break
                 }
+                absentSnapshot = absentCovers.toSet()
                 absentDirty = true
             }
         }
@@ -325,7 +328,10 @@ internal object LocalArtwork {
         if (unique.isEmpty()) return
         synchronized(cacheLock) {
             val removed = absentCovers.removeAll(unique)
-            if (removed) absentDirty = true
+            if (removed) {
+                absentSnapshot = absentCovers.toSet()
+                absentDirty = true
+            }
         }
         runCatching {
             val disk = thumbnailCache(appContext)
@@ -350,12 +356,21 @@ internal object LocalArtwork {
             runCatching { sharedDiskCache?.clear() }
             sharedDiskCache = null
             absentCovers.clear()
+            absentSnapshot = emptySet()
             absentLoaded = false
             absentDirty = false
             runCatching { File(context.cacheDir, THUMB_CACHE_DIR).deleteRecursively() }
             runCatching { File(context.cacheDir, "embedded_art").deleteRecursively() }
         }
     }
+
+    /** Pre-loads persisted absent-cover URLs off the main thread at app startup. */
+    fun warmAbsentCovers(context: Context) {
+        ensureAbsentLoaded(context)
+    }
+
+    /** Lock-free in-memory check (zero disk I/O) for URLs already known to have no decodable art. */
+    fun isKnownMissing(url: String): Boolean = url in absentSnapshot
 
     private fun knownMissing(context: Context, url: String): Boolean {
         ensureAbsentLoaded(context)

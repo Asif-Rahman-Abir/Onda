@@ -461,7 +461,6 @@ fun rememberLocalFolderGroups(
         initialValue = LocalStorageVolumes.peekExternalDisplayLabels(),
         key1 = context,
         key2 = locale,
-        key3 = songs.size,
     ) {
         value = withContext(Dispatchers.IO) { LocalStorageVolumes.externalDisplayLabels(context) }
         LocalStorageVolumes.volumeChanges(context).collect {

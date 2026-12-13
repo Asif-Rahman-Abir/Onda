@@ -402,8 +402,9 @@ object LocalGroups {
             val bestBySlot = HashMap<String, Candidate>()
             for (i in songs.indices) {
                 val song = songs[i]
-                val cover = song.localAlbumArtwork?.takeIf(String::isNotBlank)
-                    ?: song.thumbnailUrl?.takeIf(String::isNotBlank)
+                val cover = (song.localAlbumArtwork?.takeIf(String::isNotBlank)
+                    ?: song.thumbnailUrl?.takeIf(String::isNotBlank))
+                    ?.takeUnless(LocalArtwork::isKnownMissing)
                     ?: continue
                 val dateAdded = song.localDateAddedSeconds ?: 0L
                 val albumKey = song.albumName?.trim()?.takeIf(String::isNotEmpty)?.lowercase(Locale.ROOT)
@@ -435,8 +436,9 @@ object LocalGroups {
         val seenAlbums = HashSet<String>(limit * 2)
         val out = ArrayList<String>(limit)
         for (song in ordered) {
-            val cover = song.localAlbumArtwork?.takeIf(String::isNotBlank)
-                ?: song.thumbnailUrl?.takeIf(String::isNotBlank)
+            val cover = (song.localAlbumArtwork?.takeIf(String::isNotBlank)
+                ?: song.thumbnailUrl?.takeIf(String::isNotBlank))
+                ?.takeUnless(LocalArtwork::isKnownMissing)
                 ?: continue
             val albumKey = song.albumName?.trim()?.takeIf(String::isNotEmpty)?.lowercase(Locale.ROOT)
             if (albumKey != null && albumKey in seenAlbums) continue
@@ -450,10 +452,11 @@ object LocalGroups {
 
     /** Resolves the best real cover artwork available across [songs], or null when none exists. */
     fun bestCover(songs: List<Song>): String? =
-        LocalArtwork.albumCover(songs)
+        LocalArtwork.albumCover(songs)?.takeUnless(LocalArtwork::isKnownMissing)
             ?: songs.firstNotNullOfOrNull {
-                it.localAlbumArtwork?.takeIf(String::isNotBlank)
-                    ?: it.thumbnailUrl?.takeIf(String::isNotBlank)
+                (it.localAlbumArtwork?.takeIf(String::isNotBlank)
+                    ?: it.thumbnailUrl?.takeIf(String::isNotBlank))
+                    ?.takeUnless(LocalArtwork::isKnownMissing)
             }
 
     private fun album(folderId: String, name: String, songs: List<Song>) = LocalGroup(

@@ -241,8 +241,12 @@ object LocalMediaRepository {
     )
 
     /** What MediaStore writes into a column it has nothing for. */
-    private fun String?.cleanTag(): String? =
-        takeUnless { it.isNullOrBlank() || it == "<unknown>" }
+    private fun String?.cleanTag(): String? {
+        val trimmed = this?.trim() ?: return null
+        return trimmed.takeUnless {
+            it.isEmpty() || it.equals("<unknown>", ignoreCase = true) || it.equals("null", ignoreCase = true)
+        }
+    }
 
     /**
      * A way for a build to look beyond MediaStore — the Android TV app reads USB
@@ -755,35 +759,60 @@ object LocalMediaRepository {
     }
 
     /**
-     * Reads fast binary header specs (~0.1 ms) for MediaStore lossless files so
-     * they carry `localSampleRateHz`, `localBitsPerSample`, `localChannels`,
-     * `localFormat`, `localFileSizeBytes`, and `sourceHiRes` without slowing indexing.
+     * Reads fast binary header tags and audio specs (~0.1 ms) for MediaStore files so
+     * embedded metadata (`title`, `artist`, `album`, `albumArtist`, `trackNumber`,
+     * `discNumber`, `genre`, `year`) overrides stale/truncated Android MediaStore columns,
+     * while preserving `localSampleRateHz`, `localBitsPerSample`, `localChannels`,
+     * `localFormat`, `localFileSizeBytes`, `sourceHiRes`, and ReplayGain tags.
      */
     internal fun enrichMediaStoreSpecs(song: Song, sizeBytes: Long): Song {
         val ext = song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
         val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
-        // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP4) so lossless specs,
-        // ReplayGain tags, and missing genre/year fields are always indexed even when
-        // ReplayGain starts OFF and is toggled ON later.
+        // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP4) so embedded tags,
+        // lossless specs, ReplayGain tags, and missing genre/year fields are always indexed.
         val readHeader = ext in setOf(
             "flac", "wav", "aiff", "aif", "dsf", "alac", "m4a",
             "mp3", "ogg", "oga", "opus", "mp4", "aac",
         )
         val file = if (readHeader) song.localPath?.let(::File)?.takeIf { it.canRead() } else null
         val fast = if (file != null) FastAudioTagReader.readFile(file) else null
+        return mergeMediaStoreFastTags(song, fast, formatLabel, sizeBytes)
+    }
+
+    internal fun mergeMediaStoreFastTags(
+        song: Song,
+        fast: FastAudioTagReader.FastTags?,
+        formatLabel: String?,
+        sizeBytes: Long,
+    ): Song {
+        val ext = song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
         val sr = fast?.sampleRateHz ?: song.localSampleRateHz
         val bps = fast?.bitsPerSample ?: song.localBitsPerSample
         val ch = fast?.channels ?: song.localChannels
         val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps)
+        val embeddedTitle = fast?.title.cleanTag()?.removeAudioExtension()
+        val embeddedArtist = fast?.artist.cleanTag()
+        val embeddedAlbum = fast?.album.cleanTag()
+        val embeddedAlbumArtist = fast?.albumArtist.cleanTag()
+        val embeddedGenre = fast?.genre.cleanTag()
+        val embeddedYear = fast?.year?.takeIf { it in 1000..2999 }
+        val embeddedTrack = fast?.trackNumber?.takeIf { it > 0 }
+        val embeddedDisc = fast?.discNumber?.takeIf { it > 0 }
         return song.copy(
+            title = embeddedTitle ?: song.title,
+            artist = embeddedArtist ?: song.artist,
+            albumName = embeddedAlbum ?: song.albumName,
+            localAlbumArtist = embeddedAlbumArtist ?: song.localAlbumArtist,
+            trackNumber = embeddedTrack ?: song.trackNumber,
+            localDiscNumber = embeddedDisc ?: song.localDiscNumber,
             sourceHiRes = hiRes,
             localSampleRateHz = sr,
             localBitsPerSample = bps,
             localChannels = ch,
             localFormat = formatLabel ?: song.localFormat,
             localFileSizeBytes = sizeBytes.takeIf { it > 0L } ?: song.localFileSizeBytes,
-            localGenre = song.localGenre ?: fast?.genre,
-            localYear = song.localYear ?: fast?.year,
+            localGenre = embeddedGenre ?: song.localGenre,
+            localYear = embeddedYear ?: song.localYear,
             localReplayGainTrackDb = song.localReplayGainTrackDb ?: fast?.replayGainTrackDb,
             localReplayGainAlbumDb = song.localReplayGainAlbumDb ?: fast?.replayGainAlbumDb,
             localReplayGainTrackPeak = song.localReplayGainTrackPeak ?: fast?.replayGainTrackPeak,
