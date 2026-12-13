@@ -273,4 +273,6 @@
     <string name="featured_rediscover">Забытые треки</string>
     <string name="autoplay_mode_familiar">Знакомое</string>
     <string name="autoplay_mode_discovery">Открытия</string>
+    <string name="mixes_yours">Ваши миксы</string>
+    <string name="mixes_none">Миксов пока нет. Продолжайте слушать, и YouTube Music создаст их для вас.</string>
 </resources>

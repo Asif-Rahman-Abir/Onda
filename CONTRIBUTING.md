@@ -12,7 +12,7 @@ Always check the repository for the current active version or development branch
 Use the branch agreed for the task. New feature or fix branches usually start from `develop`. Coordinate branch creation or switches with the maintainer. Approved changes move through `develop` before `main`, with releases run when authorized.
 
 When contributing:
-- Fork the repository and create a descriptive branch (e.g., `fix/streaming-buffer`, `docs/translation-guide`).
+- Fork the repository and create a descriptive branch (e.g., `fix/streaming-buffer`, `docs/translation-guide`). Never include `BitChord` / `bitchord` in branch names, commit messages, or PR titles — name them strictly after the ReChord feature or fix.
 - Keep pull requests focused on a single change or bug fix. Avoid mixing unrelated refactors, cosmetic tweaks, or mass reformatting with functional changes.
 - Keep your branch reasonably synchronized with the target base branch.
 - Provide a clear PR description explaining what was changed and why.

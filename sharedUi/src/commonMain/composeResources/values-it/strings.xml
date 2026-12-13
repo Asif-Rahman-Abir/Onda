@@ -273,4 +273,6 @@
     <string name="featured_rediscover">Riscopri</string>
     <string name="autoplay_mode_familiar">Familiare</string>
     <string name="autoplay_mode_discovery">Scoperta</string>
+    <string name="mixes_yours">I tuoi mix</string>
+    <string name="mixes_none">Ancora nessun mix. Continua ad ascoltare e YouTube Music ne creerà alcuni per te.</string>
 </resources>

@@ -353,4 +353,6 @@
     <string name="featured_rediscover">다시 듣기</string>
     <string name="autoplay_mode_familiar">익숙한 곡</string>
     <string name="autoplay_mode_discovery">새로운 곡</string>
+    <string name="mixes_yours">내 믹스</string>
+    <string name="mixes_none">아직 믹스가 없습니다. 계속 들으면 YouTube Music이 믹스를 만들어 드립니다.</string>
 </resources>

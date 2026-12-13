@@ -273,4 +273,6 @@
     <string name="featured_rediscover">फिर से खोजें</string>
     <string name="autoplay_mode_familiar">परिचित</string>
     <string name="autoplay_mode_discovery">नया खोजें</string>
+    <string name="mixes_yours">आपके मिक्स</string>
+    <string name="mixes_none">अभी कोई मिक्स नहीं है। सुनते रहें, YouTube Music आपके लिए मिक्स बनाएगा।</string>
 </resources>

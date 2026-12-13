@@ -273,4 +273,6 @@
     <string name="featured_rediscover">再発見</string>
     <string name="autoplay_mode_familiar">おなじみ</string>
     <string name="autoplay_mode_discovery">ディスカバリー</string>
+    <string name="mixes_yours">あなたのミックス</string>
+    <string name="mixes_none">まだミックスはありません。聴き続けると、YouTube Music があなた向けのミックスを作成します。</string>
 </resources>
