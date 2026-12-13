@@ -59,12 +59,12 @@
 
 Built on upstream **[BitChord](docs/UPSTREAM-SYNC-POLICY.md)** (YouTube Music, synced lyrics, AutoMix, Listen Together, open add-ons), ReChord adds:
 
-- **Bit-Perfect & USB DAC Audio** — Direct USB (`libusb`) up to 32-bit/384 kHz, DAP hi-res PCM, gapless rate switching, 12-band EQ, ReplayGain, and Fidelity Score telemetry.
+- **Bit-Perfect & USB DAC Audio** — Direct USB (`libusb`) up to 32-bit/384 kHz, DAP hi-res PCM, gapless rate switching, 12-band EQ, ReplayGain, and live Fidelity Score.
 - **Now Playing Skins** — **Default**, **Vinyl** (16 finishes + tonearm), and **Poster** (word-by-word lyrics + rim visualizer), plus audio-first music videos.
 - **Local Hi-Res & Downloads** — Multi-folder indexing (internal/SD/USB), `.cue` splitting, `.m3u8`/`.pls` playlists, tag editing, and custom download templates.
 - **Lyrics & Discovery** — Auto-romanization, unlocked lyrics share cards & videos, per-song offset & Auto-Sync, and Familiar / Discovery Autoplay.
 - **Smooth Everywhere** — Adaptive phone, tablet, DAP, and car layouts with fast cold startup and shared shimmer skeletons.
-- **Free & Open** — No ads, no telemetry, no paywalls, and local cross-fork backups.
+- **Free & Open** — No ads, no paywalls, and local cross-fork backups.
 
 ## Download
 
@@ -89,17 +89,17 @@ Requires Android Studio, Android SDK, NDK 27, and JDK 17 ([CONTRIBUTING.md](CONT
 ## Credits
 
 - **[BitChord](https://github.com/kushagrasinghx/BitChord)** by **[Kushagra Singh (`@kushagrasinghx`)](https://github.com/kushagrasinghx)** and [contributors](MAINTAINERS.md) *(GPL-3.0)* — **Code foundation of ReChord** (core architecture, playback, lyrics, AutoMix, Listen Together, and upstream releases).
-- **[Mochy Music](https://github.com/realidkroo/Mochy-Music)** by **[@realidkroo](https://github.com/realidkroo)** *(GPL-3.0)* — **Original design inspiration** (independently built in ReChord) for the **Vinyl (black)** and **Poster** skin concepts. ReChord keeps full credit intact and stays free with no paywalls.
-- **[Auris](https://github.com/OreoMuncher45/Auris)** by **[@OreoMuncher45](https://github.com/OreoMuncher45)** *(GPL-3.0)* — **Behavioral inspiration & adapted utilities** for the **Audio Fidelity UI & score**, **skeleton loading**, and **startup optimization** (plus glass freeze and list-key utilities).
-- **Third-Party Components** — Full copyrights and licenses for **Mornye**, **Echo Music**, **Kyant0/backdrop**, **AutoMix**, **Orchard**, **Convx**, **Signalsmith**, **Oboe**, **libusb**, **DSD-Nexus / FFmpeg DST**, **am-lyrics**, and lyrics providers live in **[NOTICE](NOTICE)**.
+- **[Mochy Music](https://github.com/realidkroo/Mochy-Music)** by **[@realidkroo](https://github.com/realidkroo)** *(GPL-3.0)* — **Original design inspiration** for the **Vinyl (black)** and **Poster** skin concepts. ReChord keeps full credit intact and stays free with no paywalls.
+- **[Auris](https://github.com/OreoMuncher45/Auris)** by **[@OreoMuncher45](https://github.com/OreoMuncher45)** *(GPL-3.0)* — **Behavioral inspiration & adapted components** for the **Audio Fidelity UI & score**, **skeleton loading**, and **startup optimization**.
+- **Third-Party Components** — Full third-party copyrights and licenses live in **[NOTICE](NOTICE)**.
 
 ## License
 
 Licensed as a whole under **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-- **Derivative Work (GPLv3 §5):** Modified from [BitChord](https://github.com/kushagrasinghx/BitChord) (© BitChord / Kushagra Singh & contributors); ReChord changes © 2026 [@dabestakoh](https://github.com/dabestakoh) & contributors.
-- **Copyleft (GPLv3 §§4–6):** Free to use, study, share, and modify under GPL-3.0 while preserving credits, marking changes, and sharing Corresponding Source under GPL-3.0.
-- **No Warranty (GPLv3 §§15–16):** Provided **"as is"**, without warranty of any kind.
+- **Derivative Work:** Modified from [BitChord](https://github.com/kushagrasinghx/BitChord) (© BitChord / Kushagra Singh & contributors); ReChord changes © 2026 [@dabestakoh](https://github.com/dabestakoh) & contributors.
+- **Copyleft:** Free to use, study, share, and modify under GPL-3.0 while preserving credits, marking changes, and sharing Corresponding Source under GPL-3.0.
+- **No Warranty:** Provided **"as is"**, without warranty of any kind.
 - **Independence:** Not affiliated with YouTube, Google, Spotify, Apple, Qobuz, or any music service. Hosts no copyrighted media; users are responsible for local laws and service terms.
 
 ## Support
