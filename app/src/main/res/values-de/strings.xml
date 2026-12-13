@@ -1897,4 +1897,5 @@
     <string name="detail_mesh_background_subtitle">Mehrfarbigen Cover-Verlauf aus der Wiedergabeansicht hinter Alben und Künstlern verwenden</string>
     <string name="support_developer">Entwickler unterstützen</string>
     <string name="support_developer_subtitle">Spendiere mir einen Kaffee</string>
+    <string name="credits">Mitwirkende</string>
 </resources>

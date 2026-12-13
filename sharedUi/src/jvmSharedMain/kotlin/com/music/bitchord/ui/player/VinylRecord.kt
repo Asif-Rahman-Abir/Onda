@@ -1,3 +1,8 @@
+/*
+ * Vinyl (black) skin concept inspired by Mochy Music by @realidkroo
+ * (https://github.com/realidkroo/Mochy-Music, GPL-3.0).
+ * Licensed under the GNU General Public License v3.0 (see LICENSE and NOTICE).
+ */
 package com.music.bitchord.ui.player
 
 import androidx.compose.animation.core.Animatable

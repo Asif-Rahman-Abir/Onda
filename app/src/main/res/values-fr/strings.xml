@@ -1898,4 +1898,5 @@
     <string name="detail_mesh_background_subtitle">Utiliser le maillage multicolore du lecteur derrière les pages d\'album et d\'artiste</string>
     <string name="support_developer">Soutenir le développeur</string>
     <string name="support_developer_subtitle">Offrir un café</string>
+    <string name="credits">Crédits</string>
 </resources>
