@@ -1836,4 +1836,5 @@
     <string name="detail_mesh_background_subtitle">Usa la mesh multicolore del lettore dietro le pagine di album e artisti</string>
     <string name="support_developer">Supporta lo sviluppatore</string>
     <string name="support_developer_subtitle">Offrimi un caffè</string>
+    <string name="credits">Crediti</string>
 </resources>

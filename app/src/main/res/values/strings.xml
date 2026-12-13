@@ -1772,4 +1772,5 @@
     <string name="detail_mesh_background_subtitle">Use Now Playing\'s multi-color artwork mesh behind album and artist pages</string>
     <string name="support_developer">Support the developer</string>
     <string name="support_developer_subtitle">Buy me a coffee</string>
+    <string name="credits">Credits</string>
 </resources>

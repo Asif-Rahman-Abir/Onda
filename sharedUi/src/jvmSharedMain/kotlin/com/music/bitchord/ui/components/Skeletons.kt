@@ -1,3 +1,8 @@
+/*
+ * Shared shimmer skeleton loading behavior inspired by Auris by @OreoMuncher45
+ * (https://github.com/OreoMuncher45/Auris, GPL-3.0).
+ * Licensed under the GNU General Public License v3.0 (see LICENSE and NOTICE).
+ */
 package com.music.bitchord.ui.components
 
 import androidx.compose.animation.core.LinearEasing

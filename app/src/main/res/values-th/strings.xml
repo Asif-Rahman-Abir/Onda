@@ -1870,4 +1870,5 @@
     <string name="detail_mesh_background_subtitle">ใช้พื้นหลังเมชหลากสีจากหน้ากำลังเล่นด้านหลังหน้าอัลบั้มและศิลปิน</string>
     <string name="support_developer">สนับสนุนผู้พัฒนา</string>
     <string name="support_developer_subtitle">เลี้ยงกาแฟสักแก้ว</string>
+    <string name="credits">เครดิต</string>
 </resources>

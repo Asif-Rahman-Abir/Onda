@@ -1955,4 +1955,5 @@
     <string name="detail_mesh_background_subtitle">Użyj wielokolorowej siatki okładki z odtwarzacza w tle stron albumów i wykonawców</string>
     <string name="support_developer">Wesprzyj twórcę</string>
     <string name="support_developer_subtitle">Postaw mi kawę</string>
+    <string name="credits">Podziękowania</string>
 </resources>

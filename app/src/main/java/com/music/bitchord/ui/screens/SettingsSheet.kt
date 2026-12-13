@@ -164,6 +164,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
@@ -2319,26 +2320,7 @@ fun SettingsScreen(
         // The version line is the page's colophon, not a setting: it belongs to
         // the whole list, so it goes when the list is narrowed to a few rows.
         if (section == null && searchQuery.isBlank()) {
-        Text(
-            text = buildAnnotatedString {
-                append("ReChord $version${com.music.bitchord.BuildConfig.BUILD_NUMBER.let { if (it.isEmpty()) "" else " (b$it)" }}  ")
-                val linkStyles = TextLinkStyles(
-                    style = SpanStyle(
-                        color = MaterialTheme.colorScheme.primary,
-                        textDecoration = TextDecoration.Underline,
-                    ),
-                )
-                withLink(LinkAnnotation.Url("https://github.com/dabestakoh/ReChord", linkStyles)) {
-                    append("GitHub")
-                }
-            },
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 24.dp, bottom = 8.dp),
-        )
+            SettingsColophon(version = version)
         }
     }
 
@@ -3919,6 +3901,37 @@ private fun SettingsCategoryList(localOnly: Boolean = false, onOpen: (SettingsCa
 }
 
 private const val SUPPORT_DEVELOPER_URL = "https://buymeacoffee.com/dabestakoh"
+private const val REPO_URL = "https://github.com/dabestakoh/ReChord"
+private const val LICENSE_URL = "$REPO_URL/blob/main/LICENSE"
+private const val NOTICE_URL = "$REPO_URL/blob/main/NOTICE"
+
+@Composable
+private fun SettingsColophon(version: String) {
+    val creditsLabel = stringResource(R.string.credits)
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = MaterialTheme.colorScheme.primary,
+            textDecoration = TextDecoration.Underline,
+        ),
+    )
+    Text(
+        text = buildAnnotatedString {
+            val build = com.music.bitchord.BuildConfig.BUILD_NUMBER
+            append("ReChord $version${if (build.isEmpty()) "" else " (b$build)"}  ·  ")
+            withLink(LinkAnnotation.Url(REPO_URL, linkStyles)) { append("GitHub") }
+            append("  ·  ")
+            withLink(LinkAnnotation.Url(LICENSE_URL, linkStyles)) { append("GPL-3.0") }
+            append("  ·  ")
+            withLink(LinkAnnotation.Url(NOTICE_URL, linkStyles)) { append(creditsLabel) }
+        },
+        style = MaterialTheme.typography.labelSmall.copy(lineHeight = 20.sp),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = GROUP_INSET, end = GROUP_INSET, top = 24.dp, bottom = 8.dp),
+    )
+}
 
 @Composable
 private fun SupportDeveloperGroup(search: SettingsSearch) {

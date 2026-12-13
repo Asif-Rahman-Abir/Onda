@@ -1864,4 +1864,5 @@
     <string name="detail_mesh_background_subtitle">在专辑和艺人页面使用与播放页相同的多色封面网格背景</string>
     <string name="support_developer">支持开发者</string>
     <string name="support_developer_subtitle">请我喝杯咖啡</string>
+    <string name="credits">致谢</string>
 </resources>

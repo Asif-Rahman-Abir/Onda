@@ -13,9 +13,10 @@ Copyright: Copyright (C) BitChord Project / Kushagra Singh (@kushagrasinghx)
            and contributors (see MAINTAINERS.md)
 License:   GNU General Public License v3.0 (GPL-3.0)
 
-ReChord is a modified derivative work forked from BitChord. ReChord's
-modifications are maintained in 2026 by @dabestakoh and contributors and are
-distributed under the same GNU GPL-3.0 license.
+ReChord is a modified derivative work forked from BitChord (including the
+upstream Android TV module by Nithyanantha). ReChord's modifications are
+maintained in 2026 by @dabestakoh and contributors and are distributed under
+the same GNU GPL-3.0 license.
 
 ================================================================================
 Mochy Music — GNU GPL-3.0 (Design Inspiration)
