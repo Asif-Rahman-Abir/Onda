@@ -104,7 +104,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 import com.music.bitchord.ui.graphics.forCompactThumbnail
-import com.music.bitchord.ui.graphics.rememberBrowseArtworkRequest
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.isMatchPending
@@ -561,20 +561,11 @@ private fun SongRowContent(
             }
         } else {
             Box(Modifier.trackArtSize(52.dp, song.isVideo)) {
-                val platformContext = LocalPlatformContext.current
                 val artModel: Any? = if (song.localUri != null) {
                     val localUrl = song.localAlbumArtwork ?: song.thumbnailUrl
-                    remember(localUrl) {
-                        localUrl?.let {
-                            ImageRequest.Builder(platformContext)
-                                .data(it)
-                                .size(ROW_ART_PX)
-                                .forCompactThumbnail()
-                                .build()
-                        }
-                    }
+                    rememberCompactArtworkRequest(localUrl, ROW_ART_PX, opaque = true)
                 } else {
-                    rememberBrowseArtworkRequest(
+                    rememberCompactArtworkRequest(
                         com.music.bitchord.ui.player.rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
                         ROW_ART_PX,
                     )

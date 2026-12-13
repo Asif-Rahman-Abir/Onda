@@ -56,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import com.music.bitchord.R
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.artworkAt
@@ -311,7 +312,7 @@ private fun DownloadManagerRow(
     ) {
         Box(Modifier.size(ART_SIZE), contentAlignment = Alignment.Center) {
             AsyncImage(
-                model = item.song.artworkAt(ROW_ART_PX),
+                model = rememberCompactArtworkRequest(item.song.artworkAt(ROW_ART_PX), ROW_ART_PX),
                 contentDescription = null,
                 modifier = Modifier
                     .size(ART_SIZE)

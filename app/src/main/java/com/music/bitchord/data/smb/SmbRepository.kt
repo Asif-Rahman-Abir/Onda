@@ -5,14 +5,12 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.remote.RemoteArtwork
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * SMB library as [Song] rows, shaped like every other library in the app so
@@ -26,7 +24,7 @@ import java.util.Locale
 object SmbRepository {
 
     private const val TAG_READ_CONCURRENCY = 4
-    private const val CACHE_CHECKPOINT_EVERY = 100
+    private const val CACHE_CHECKPOINT_EVERY = 500
     private const val UNKNOWN_ARTIST = "Unknown Artist"
 
     private data class HeaderReadResult(
@@ -43,38 +41,48 @@ object SmbRepository {
         val share = SmbAuth.share
         val basePath = SmbAuth.basePath
         val listing = SmbClient.listLibrary().getOrThrow()
+        val audio = listing.audio
+        if (audio.isEmpty()) return@withContext emptyList()
         val artByDir = listing.images.groupBy { dirKey(it.path) }
-        val sem = Semaphore(TAG_READ_CONCURRENCY)
-        val newlyCached = java.util.concurrent.atomic.AtomicInteger(0)
+        val results = arrayOfNulls<Song>(audio.size)
+        val nextIndex = AtomicInteger(0)
+        val newlyCached = AtomicInteger(0)
+        val workerCount = minOf(TAG_READ_CONCURRENCY, audio.size)
         try {
             coroutineScope {
-                listing.audio.map { entry ->
-                    async {
-                        val id = SmbConfig.idFor(host, share, entry.path)
-                        val cached = SmbTagCache.get(id, entry.size, entry.lastModifiedMs)
-                        val fastTags = cached ?: sem.withPermit {
-                            val result = readFastTags(entry)
-                            if (result.readSucceeded) {
-                                SmbTagCache.put(id, entry.size, entry.lastModifiedMs, result.tags)
-                                if (newlyCached.incrementAndGet() % CACHE_CHECKPOINT_EVERY == 0) {
-                                    SmbTagCache.saveIfDirty()
+                repeat(workerCount) {
+                    launch {
+                        while (true) {
+                            val idx = nextIndex.getAndIncrement()
+                            if (idx >= audio.size) break
+                            val entry = audio[idx]
+                            val id = SmbConfig.idFor(host, share, entry.path)
+                            val cached = SmbTagCache.get(id, entry.size, entry.lastModifiedMs)
+                            val fastTags = cached ?: run {
+                                val result = readFastTags(entry)
+                                if (result.readSucceeded) {
+                                    SmbTagCache.put(id, entry.size, entry.lastModifiedMs, result.tags)
+                                    if (newlyCached.incrementAndGet() % CACHE_CHECKPOINT_EVERY == 0) {
+                                        SmbTagCache.saveIfDirty()
+                                    }
                                 }
+                                result.tags
                             }
-                            result.tags
+                            val coverUrls = artByDir[dirKey(entry.path)].orEmpty()
+                                .map { streamUrl(host, share, it.path) }
+                            results[idx] = mergeSmbTags(
+                                host = host,
+                                share = share,
+                                basePath = basePath,
+                                entry = entry,
+                                coverUrl = RemoteArtwork.pick(coverUrls),
+                                fastTags = fastTags,
+                            )
                         }
-                        val coverUrls = artByDir[dirKey(entry.path)].orEmpty()
-                            .map { streamUrl(host, share, it.path) }
-                        mergeSmbTags(
-                            host = host,
-                            share = share,
-                            basePath = basePath,
-                            entry = entry,
-                            coverUrl = RemoteArtwork.pick(coverUrls),
-                            fastTags = fastTags,
-                        )
                     }
-                }.awaitAll()
+                }
             }
+            results.filterNotNull()
         } finally {
             SmbTagCache.saveIfDirty()
         }

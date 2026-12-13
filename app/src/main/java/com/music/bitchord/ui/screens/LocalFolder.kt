@@ -97,8 +97,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
-import com.music.bitchord.ui.graphics.forCompactThumbnail
-import java.util.concurrent.ConcurrentHashMap
+import com.music.bitchord.data.LocalArtwork
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
@@ -1735,12 +1735,10 @@ private fun LocalGroup.usesFourTileCollage(): Boolean =
 
 @Composable
 private fun rememberLocalThumbModel(url: String?, px: Int): Any? {
-    if (url == null) return null
-    if (!url.startsWith("localcover:")) return url.artworkAt(px)
-    val ctx = LocalPlatformContext.current
-    return remember(url, px) {
-        ImageRequest.Builder(ctx).data(url).size(px).forCompactThumbnail().build()
-    }
+    if (url == null || LocalArtwork.isKnownMissing(url)) return null
+    val isLocalCover = url.startsWith("localcover:")
+    val resolved = if (isLocalCover) url else url.artworkAt(px)
+    return rememberCompactArtworkRequest(resolved, px, opaque = isLocalCover)
 }
 
 private fun LocalGroup.placeholderIcon(): ImageVector = when {

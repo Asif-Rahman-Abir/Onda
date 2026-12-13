@@ -167,7 +167,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
-import com.music.bitchord.ui.graphics.forCompactThumbnail
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import coil3.request.transformations
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.delay
@@ -3894,15 +3894,8 @@ private fun rememberFolderTree(
 }
 
 @Composable
-private fun rememberCompactThumbRequest(url: String, decodePx: Int): ImageRequest {
-    val context = LocalPlatformContext.current
-    return remember(context, url, decodePx) {
-        ImageRequest.Builder(context)
-            .data(url.artworkAt(decodePx))
-            .forCompactThumbnail()
-            .build()
-    }
-}
+private fun rememberCompactThumbRequest(url: String?, decodePx: Int): ImageRequest? =
+    rememberCompactArtworkRequest(url?.artworkAt(decodePx), decodePx)
 
 @Composable
 internal fun ArtworkCollageSleeve(
@@ -4150,7 +4143,7 @@ private fun CompactSongRow(
     ) {
         Box(Modifier.trackArtSize(48.dp, song.isVideo)) {
             AsyncImage(
-                model = song.artworkAt(ROW_ART_PX),
+                model = rememberCompactArtworkRequest(song.artworkAt(ROW_ART_PX), ROW_ART_PX),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -4214,7 +4207,7 @@ private fun SuggestedSongRow(
     ) {
         Box(Modifier.trackArtSize(52.dp, song.isVideo)) {
             AsyncImage(
-                model = song.artworkAt(ROW_ART_PX),
+                model = rememberCompactArtworkRequest(song.artworkAt(ROW_ART_PX), ROW_ART_PX),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -4345,7 +4338,7 @@ private fun TopReleaseCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = item.thumbnailUrl.artworkAt(CARD_ART_PX),
+            model = rememberCompactArtworkRequest(item.thumbnailUrl.artworkAt(CARD_ART_PX), CARD_ART_PX),
             contentDescription = null,
             modifier = Modifier
                 .size(96.dp)
@@ -4457,7 +4450,7 @@ private fun SectionCard(
             .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress),
     ) {
         AsyncImage(
-            model = item.thumbnailUrl.artworkAt(CARD_ART_PX),
+            model = rememberCompactArtworkRequest(item.thumbnailUrl.artworkAt(CARD_ART_PX), CARD_ART_PX),
             contentDescription = null,
             modifier = Modifier
                 .fillMaxWidth()
