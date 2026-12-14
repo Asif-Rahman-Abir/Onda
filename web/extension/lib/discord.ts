@@ -408,8 +408,9 @@ export async function buildPresence(token: string, track: DiscordNowPlaying, opt
   if (options.button1Visible) buttons.push([resolveVariables(options.button1Text || DEFAULT_BUTTON_1, track), watchUrl]);
   if (options.button2Visible) buttons.push([resolveVariables(options.button2Text || DEFAULT_BUTTON_2, track), PROJECT_URL]);
   const art = track.artworkUrl?.startsWith('http') ? track.artworkUrl : null;
-  // An unreachable mirror keeps the raw URL, as RpcImage.ExternalImage does.
-  const largeImage = art ? ((await externalAsset(token, art)) ?? art) : null;
+  // Discord clients do not render raw https:// URLs in assets.large_image;
+  // send null (app icon) if mirroring fails rather than a broken placeholder.
+  const largeImage = art ? await externalAsset(token, art) : null;
   return {
     activities: [
       {

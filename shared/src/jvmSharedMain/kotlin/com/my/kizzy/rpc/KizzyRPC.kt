@@ -160,6 +160,10 @@ open class KizzyRPC(
     }
 
     companion object {
+        fun trimArtworkCache() {
+            ArtworkCache.clear()
+        }
+
         suspend fun getUserInfo(
             token: String,
             userAgent: String = "Discord-Android/314013;RNA",

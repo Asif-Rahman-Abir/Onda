@@ -5,9 +5,18 @@ import io.ktor.client.call.body
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+
+@Serializable
+private data class ExternalAssetRequest(
+    val urls: List<String>,
+)
 
 @Serializable
 private data class ExternalAssetResponse(
@@ -15,6 +24,11 @@ private data class ExternalAssetResponse(
     @SerialName("external_asset_path")
     val externalAssetPath: String? = null,
 )
+
+private val externalAssetJson = Json { ignoreUnknownKeys = true }
+private const val ATTEMPT_TIMEOUT_MS = 4_500L
+private const val RETRY_DELAY_MS = 250L
+private const val MAX_ATTEMPTS = 2
 
 suspend fun fetchExternalAsset(
     client: HttpClient,
@@ -26,17 +40,41 @@ suspend fun fetchExternalAsset(
 ): String? {
     if (imageUrl.startsWith("mp:")) return imageUrl
     val api = "https://discord.com/api/v9/applications/$applicationId/external-assets"
-    return runCatching {
-        val response = client.post(api) {
-            header("Authorization", token)
-            header("User-Agent", userAgent ?: "Discord-Android/314013;RNA")
-            if (superPropertiesBase64 != null) header("X-Super-Properties", superPropertiesBase64)
-            header("Content-Type", "application/json")
-            setBody("{\"urls\":[\"$imageUrl\"]}")
+    val payload = externalAssetJson.encodeToString(ExternalAssetRequest(urls = listOf(imageUrl)))
+
+    for (attempt in 0 until MAX_ATTEMPTS) {
+        var shouldRetry = false
+        var timedOut = true
+        val result = withTimeoutOrNull(ATTEMPT_TIMEOUT_MS) {
+            try {
+                val response = client.post(api) {
+                    header("Authorization", token)
+                    header("User-Agent", userAgent ?: "Discord-Android/314013;RNA")
+                    if (superPropertiesBase64 != null) header("X-Super-Properties", superPropertiesBase64)
+                    header("Content-Type", "application/json")
+                    setBody(payload)
+                }
+                val code = response.status.value
+                if (code !in 200..299) {
+                    timedOut = false
+                    shouldRetry = code >= 500
+                    return@withTimeoutOrNull null
+                }
+                val text = response.body<String>()
+                timedOut = false
+                val list = externalAssetJson.decodeFromString<List<ExternalAssetResponse>>(text)
+                list.firstOrNull()?.externalAssetPath?.takeIf { it.isNotBlank() }?.let { "mp:$it" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                timedOut = false
+                shouldRetry = true
+                null
+            }
         }
-        val text = response.body<String>()
-        val json = Json { ignoreUnknownKeys = true }
-        val list = json.decodeFromString<List<ExternalAssetResponse>>(text)
-        list.firstOrNull()?.externalAssetPath?.let { "mp:$it" }
-    }.getOrNull()
+        if (result != null) return result
+        if (attempt + 1 >= MAX_ATTEMPTS || (!timedOut && !shouldRetry)) return null
+        delay(RETRY_DELAY_MS)
+    }
+    return null
 }
