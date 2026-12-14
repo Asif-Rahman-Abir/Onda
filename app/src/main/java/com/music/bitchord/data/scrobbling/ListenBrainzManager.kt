@@ -153,7 +153,19 @@ object ListenBrainzManager {
             }
         }
 
-    private fun parseDurationMs(text: String?): Long {
+    /**
+     * ListenBrainz official submission rule: a track counts as a listen if it
+     * played to natural end, reached at least 4 minutes, or played at least
+     * half of its duration.
+     */
+    internal fun qualifiesAsListen(ended: Boolean, playedMs: Long, durationMs: Long?): Boolean {
+        if (ended) return true
+        if (playedMs <= 0L) return false
+        if (playedMs >= 240_000L) return true
+        return durationMs != null && durationMs > 0L && playedMs * 2L >= durationMs
+    }
+
+    internal fun parseDurationMs(text: String?): Long {
         if (text == null) return 0L
         val parts = text.split(":")
         if (parts.size != 2) return 0L

@@ -2659,9 +2659,19 @@ object AppSettings {
     }
 
     fun setListenBrainzToken(value: String) {
-        listenBrainzToken.value = value
-        putSecret(KEY_LISTENBRAINZ_TOKEN, value)
-        if (value.isBlank()) ScrobbleRetry.clearListenBrainz()
+        val previous = listenBrainzToken.value
+        val trimmed = value.trim()
+        listenBrainzToken.value = trimmed
+        putSecret(KEY_LISTENBRAINZ_TOKEN, trimmed)
+        if (trimmed.isBlank()) {
+            setListenBrainzEnabled(false)
+            ScrobbleRetry.clearListenBrainz()
+        } else {
+            if (previous.isNotBlank() && previous != trimmed) {
+                ScrobbleRetry.clearListenBrainz()
+            }
+            setListenBrainzEnabled(true)
+        }
     }
 
     fun setListenBrainzPrimaryArtistOnly(value: Boolean) {

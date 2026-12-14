@@ -152,7 +152,7 @@ fun AccountAndScrobblingScreen(
                     },
                     trailing = {
                         IosSwitch(
-                            checked = listenBrainzEnabled,
+                            checked = listenBrainzEnabled && listenBrainzToken.isNotBlank(),
                             onCheckedChange = { checked ->
                                 if (checked && listenBrainzToken.isBlank()) {
                                     onOpenListenBrainzLogin()
