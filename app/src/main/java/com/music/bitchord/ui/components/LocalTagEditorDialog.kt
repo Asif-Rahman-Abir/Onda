@@ -90,16 +90,16 @@ internal fun LocalTagEditorDialog(
     val scope = rememberCoroutineScope()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val useGlass = LocalLiquidGlassEnabled.current && isGlassSupported() && !reduceDynamicBlur
-    val directWrite = remember(song) { LocalTagWriter.supportsDirectFileWrite(song) }
+    val directWrite = remember(song.videoId) { LocalTagWriter.supportsDirectFileWrite(song) }
 
-    var title by remember(song) { mutableStateOf(song.title) }
-    var artist by remember(song) { mutableStateOf(song.artist) }
-    var album by remember(song) { mutableStateOf(song.albumName.orEmpty()) }
-    var albumArtist by remember(song) { mutableStateOf(song.localAlbumArtist.orEmpty()) }
-    var trackText by remember(song) { mutableStateOf(song.trackNumber?.toString().orEmpty()) }
-    var discText by remember(song) { mutableStateOf(song.localDiscNumber?.toString().orEmpty()) }
-    var genre by remember(song) { mutableStateOf(song.localGenre.orEmpty()) }
-    var year by remember(song) { mutableStateOf(song.localYear?.toString().orEmpty()) }
+    var title by remember(song.videoId) { mutableStateOf(song.title) }
+    var artist by remember(song.videoId) { mutableStateOf(song.artist) }
+    var album by remember(song.videoId) { mutableStateOf(song.albumName.orEmpty()) }
+    var albumArtist by remember(song.videoId) { mutableStateOf(song.localAlbumArtist.orEmpty()) }
+    var trackText by remember(song.videoId) { mutableStateOf(song.trackNumber?.toString().orEmpty()) }
+    var discText by remember(song.videoId) { mutableStateOf(song.localDiscNumber?.toString().orEmpty()) }
+    var genre by remember(song.videoId) { mutableStateOf(song.localGenre.orEmpty()) }
+    var year by remember(song.videoId) { mutableStateOf(song.localYear?.toString().orEmpty()) }
     var saving by remember { mutableStateOf(false) }
     var showAllFilesPrompt by remember { mutableStateOf(false) }
     var pendingTags by remember { mutableStateOf<LocalTagWriter.EditableTags?>(null) }
