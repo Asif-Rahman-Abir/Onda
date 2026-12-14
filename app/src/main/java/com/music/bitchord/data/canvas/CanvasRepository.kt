@@ -74,6 +74,7 @@ object CanvasRepository {
      * ([NowPlayingScreen], which checks [AppSettings.canvasOverCellular]).
      */
     suspend fun canvasFor(song: Song): CanvasArtwork? {
+        if (AppSettings.appMode.value == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY) return null
         // Only skip when there is no catalogue identity to search on.
         if (song.videoId.isBlank() && (song.localUri != null || song.localPath != null)) return null
 
@@ -175,6 +176,7 @@ object CanvasRepository {
      * the right edition.
      */
     suspend fun canvasForAlbum(album: String, artist: String): CanvasArtwork? {
+        if (AppSettings.appMode.value == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY) return null
         val name = album.cleaned()
         val credit = artist.cleanedArtist()
         if (name.isBlank() || credit.isBlank()) return null

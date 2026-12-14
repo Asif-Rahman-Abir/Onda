@@ -68,7 +68,7 @@ object ArtistSignatureRepository {
 
     /** Effective base, or null when the provider is off/unconfigured. */
     fun effectiveBaseUrl(enabled: Boolean, baseUrl: String): String? {
-        if (!enabled) return null
+        if (!enabled || com.music.bitchord.data.settings.AppSettings.appMode.value == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY) return null
         val base = normalizeBaseUrl(baseUrl)
         return base.takeIf { isValidBaseUrl(it) }
     }
