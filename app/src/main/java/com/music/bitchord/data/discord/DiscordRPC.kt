@@ -142,12 +142,14 @@ class DiscordRPC(
 
     /**
      * The name Discord puts after "Listening to". Taken from the app's own
-     * label so it tracks a rename, with the dev flavor's suffix dropped —
-     * a side-by-side dev install should still look like bitchord to everyone
+     * label so it tracks a rename, with the dev/preview flavor's suffix dropped —
+     * a side-by-side preview install should still look like ReChord to everyone
      * else on Discord.
      */
     private fun appName(): String =
-        context.getString(R.string.app_name).removeSuffix(" Dev")
+        context.getString(R.string.app_name)
+            .removeSuffix(" Preview")
+            .removeSuffix(" Dev")
 
     companion object {
         const val PROJECT_URL = "https://github.com/dabestakoh/ReChord"
