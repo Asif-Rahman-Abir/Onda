@@ -1712,8 +1712,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
         queueOpen = opening
         if (opening) closeLyrics()
     }
-    val lyricsLoadingLines = stringArrayResource(Res.array.lyrics_loading_lines)
-    val lyricsLoadingText = remember(song.videoId) { lyricsLoadingLines.random() }
+    val lyricsLoadingText = "..."
     val lyricsTranslation = rememberLyricsTranslation(
         trackId = song.videoId,
         lyrics = lyrics,

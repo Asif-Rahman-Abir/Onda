@@ -1118,6 +1118,11 @@ internal fun List<LocalGroup>.sortedLocalGroups(
 fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
     val alphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false)
     val byTitle = Comparator<Song> { first, second -> alphabet.compare(first.title, second.title) }
+    val byAlbumTrack = compareBy<Song> { it.albumName.isNullOrBlank() }
+        .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
+        .thenBy { it.localDiscNumber ?: 1 }
+        .thenBy { it.trackNumber ?: Int.MAX_VALUE }
+        .then(byTitle).thenBy { it.videoId }
     return when (order) {
         LocalMusicSort.TITLE_ASC -> sortedWith(byTitle.thenBy { it.videoId })
         LocalMusicSort.TITLE_DESC -> sortedWith(byTitle.reversed().thenBy { it.videoId })
@@ -1140,28 +1145,22 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
         LocalMusicSort.GENRE_ASC -> sortedWith(
             compareBy<Song> { it.localGenre.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(a.localGenre.orEmpty().trim(), b.localGenre.orEmpty().trim()) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.GENRE_DESC -> sortedWith(
             compareBy<Song> { it.localGenre.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(b.localGenre.orEmpty().trim(), a.localGenre.orEmpty().trim()) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.ARTIST_ASC -> sortedWith(
             Comparator<Song> { a, b -> alphabet.compare(a.artist, b.artist) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.ARTIST_DESC -> sortedWith(
             Comparator<Song> { a, b -> alphabet.compare(b.artist, a.artist) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
-        LocalMusicSort.ALBUM_ASC -> sortedWith(
-            compareBy<Song> { it.albumName.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
-                .thenBy { it.localDiscNumber ?: 1 }
-                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
+        LocalMusicSort.ALBUM_ASC -> sortedWith(byAlbumTrack)
         LocalMusicSort.ALBUM_DESC -> sortedWith(
             compareBy<Song> { it.albumName.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(b.albumName.orEmpty(), a.albumName.orEmpty()) }
@@ -1171,11 +1170,11 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
         )
         LocalMusicSort.YEAR_DESC -> sortedWith(
             compareByDescending<Song> { it.localYear ?: Int.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.YEAR_ASC -> sortedWith(
             compareBy<Song> { it.localYear ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.DURATION_DESC -> sortedWith(
             compareByDescending<Song> { parseDurationSeconds(it.durationText) ?: -1 }

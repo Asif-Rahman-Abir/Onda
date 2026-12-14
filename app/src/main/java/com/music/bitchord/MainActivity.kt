@@ -6020,9 +6020,9 @@ private fun BitChordApp(
                 isAlbum = detail?.type == BrowseType.ALBUM,
                 isLocalArtist = isLocalArtistDetail,
                 isLocalAlbumArtist = LocalGroups.isAlbumArtist(detail?.browseId),
-                // Only a page whose files carry track tags — not an artist
-                // overview spanning multiple albums — offers track-number sort.
-                offerTrackNumber = !isLocalArtistDetail && (detail?.songs as? UiState.Success)?.data
+                // Offer track-number sort whenever the page's tracks carry track tags,
+                // including Album Artist and Artist views.
+                offerTrackNumber = (detail?.songs as? UiState.Success)?.data
                     .orEmpty()
                     .any { it.trackNumber != null },
                 onSelect = { option, dismiss ->
