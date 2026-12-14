@@ -13,6 +13,8 @@ import com.music.bitchord.data.stats.RankedSong
 import com.music.bitchord.data.stats.ReplayYearData
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.merge
 import java.time.LocalDate
 import java.time.Month
 import java.util.Locale
@@ -209,15 +211,14 @@ fun rememberReplayYear(active: Boolean): ReplayYear? {
         if (!active) return@LaunchedEffect
         val shown = ReplayYear.yearShown(LocalDate.now()) ?: run { year = null; return@LaunchedEffect }
         delay(HOME_SETTLE_MS)
-        var seenChanges = ListeningStats.changes.value
         val data = ListeningStats.year(shown)
         year = if (data.summary.isEmpty) null else ReplayYear(data)
-        ListeningStats.changes.collectLatest { rev ->
-            if (rev != seenChanges) {
-                seenChanges = rev
-                val refreshed = ListeningStats.year(shown)
-                year = if (refreshed.summary.isEmpty) null else ReplayYear(refreshed)
-            }
+        merge(
+            ListeningStats.changes.drop(1),
+            ListeningStats.peerRevision.drop(1),
+        ).collectLatest {
+            val refreshed = ListeningStats.year(shown)
+            year = if (refreshed.summary.isEmpty) null else ReplayYear(refreshed)
         }
     }
     return year

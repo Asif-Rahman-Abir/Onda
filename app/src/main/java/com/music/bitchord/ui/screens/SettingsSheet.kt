@@ -231,6 +231,8 @@ fun SettingsScreen(
     onAccountScrobbling: () -> Unit,
     onEqualizer: () -> Unit,
     onOpenReplay: () -> Unit,
+    /** Opens [DriveBackupScreen], under Backup and Restore. */
+    onDriveBackup: () -> Unit,
     onLyricsSources: () -> Unit,
     onTranslationLanguage: () -> Unit,
     onSources: () -> Unit,
@@ -2115,6 +2117,10 @@ fun SettingsScreen(
                     onClick = { confirmImport = true },
                 )
             }
+            val driveBackupTitle = stringResource(R.string.drive_backup_title)
+            row(driveBackupTitle, "backup", "restore", "google", "drive", "cloud", "sync") {
+                DriveBackupSettingsRow(title = driveBackupTitle, onClick = onDriveBackup)
+            }
             val resetStatsTitle = stringResource(R.string.reset_listening_stats)
             row(resetStatsTitle, "reset", "clear", "delete", "replay", "stats", "history") {
                 SettingsRow(
@@ -2442,6 +2448,7 @@ fun SettingsScreen(
                         com.music.bitchord.data.stats.ListeningRecorder.resetSession()
                         com.music.bitchord.data.stats.ListeningStats.clearAll()
                         withContext(Dispatchers.IO) {
+                            com.music.bitchord.data.backup.ReplaySync.clearSynced(context)
                             com.music.bitchord.data.stats.TimeOfDayTasteStore.clear(context)
                         }
                         if (includeLocal) {
@@ -3840,6 +3847,7 @@ private fun HomeSectionSettings() {
     val shelves = linkedMapOf(
         HomeSections.RECENTS to stringResource(R.string.home_recently_played),
         HomeSections.EXPLORE to stringResource(R.string.explore),
+        HomeSections.RADIO to stringResource(R.string.radio),
         HomeSections.QUICK_PICKS to stringResource(R.string.shelf_quick_picks),
         HomeSections.MOODS to stringResource(R.string.find_your_mood),
         HomeSections.TOP_SONGS to stringResource(R.string.top_songs),
@@ -3866,6 +3874,7 @@ private fun HomeSectionSwitches(title: String, sections: Map<String, String>, ov
                 HomeSections.ARTIST -> SfIcons.Artist
                 HomeSections.RECENTS -> SfIcons.History
                 HomeSections.EXPLORE -> SfIcons.Apps
+                HomeSections.RADIO -> SfIcons.Radio
                 HomeSections.QUICK_PICKS -> SfIcons.PlaylistPlay
                 HomeSections.MOODS -> SfIcons.Label
                 HomeSections.TOP_SONGS -> SfIcons.BarChart

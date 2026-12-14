@@ -199,13 +199,17 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // queues never see half-open state.
         recordInit.join()
         PlaylistSync.init(this)
+        // Bind listening and peer directories synchronously (lightweight; month warm-up
+        // runs on ListeningStats' background writer) before DriveBackup registers its
+        // foreground catch-up worker so a cold-start sync never sees an uninitialized store.
+        ListeningStats.init(this)
+        com.music.bitchord.data.backup.DriveBackup.init(this)
         cacheInit.join()
         backgroundInit.join()
         // Non-critical stats, search history, version-bump image cache clear,
         // and orphan cleanup run completely off the startup critical path.
         CoroutineScope(Dispatchers.IO).launch {
             SearchHistory.init(this@BitChordApplication)
-            ListeningStats.init(this@BitChordApplication)
             com.music.bitchord.data.stats.TimeOfDayTasteStore.init(this@BitChordApplication)
             com.music.bitchord.data.stats.PersistentTasteStore.init(this@BitChordApplication)
             ArtistFacts.init(this@BitChordApplication)

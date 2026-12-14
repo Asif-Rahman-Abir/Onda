@@ -362,4 +362,6 @@
     <string name="featured_rediscover">Rediscover</string>
     <string name="autoplay_mode_familiar">Familiar</string>
     <string name="autoplay_mode_discovery">Discovery</string>
+    <string name="mixes_yours">Your Mixes</string>
+    <string name="mixes_none">No mixes yet. Keep listening and YouTube Music will make some for you.</string>
 </resources>

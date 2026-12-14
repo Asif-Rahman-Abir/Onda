@@ -203,6 +203,11 @@ import com.music.bitchord.ui.screens.EqualizerPresetPage
 import com.music.bitchord.ui.screens.SettingsChoicePage
 import com.music.bitchord.ui.components.SpotifyImportAlert
 import com.music.bitchord.ui.screens.WearOsScreen
+import com.music.bitchord.ui.screens.DriveBackupAlerts
+import com.music.bitchord.ui.screens.DriveBackupAlertsHost
+import com.music.bitchord.ui.screens.DriveBackupScreen
+import com.music.bitchord.ui.screens.DriveDevicesScreen
+import com.music.bitchord.ui.screens.MixesScreen
 import com.music.bitchord.ui.screens.AccountAndScrobblingScreen
 import com.music.bitchord.ui.screens.DiscordDialog
 import com.music.bitchord.ui.screens.DiscordDialogHost
@@ -1028,7 +1033,7 @@ private fun BitChordApp(
         }
     }
     LaunchedEffect(localOnly, route) {
-        if (localOnly && route == AppRoute.Explore) {
+        if (localOnly && (route == AppRoute.Explore || route == AppRoute.Radio)) {
             navigator.pop()
         }
     }
@@ -1353,6 +1358,7 @@ private fun BitChordApp(
     val currentListState = when {
         route == AppRoute.Explore && detail == null ->
             if (selectedMoodGenre == null) exploreListState else moodGenreListState
+        route == AppRoute.Radio && detail == null -> radioListState
         selectedTab == TAB_HOME -> homeListState
         selectedTab == TAB_LIBRARY -> libraryListState
         selectedTab == TAB_LOCAL -> localTabListState
@@ -1367,6 +1373,7 @@ private fun BitChordApp(
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val currentFeed = when {
         route == AppRoute.Explore && detail == null && selectedMoodGenre == null -> MainViewModel.Feed.EXPLORE
+        route == AppRoute.Radio && detail == null -> MainViewModel.Feed.MIXES
         route != null || detail != null -> null
         selectedTab == TAB_HOME -> MainViewModel.Feed.HOME
         selectedTab == TAB_LIBRARY -> MainViewModel.Feed.LIBRARY
@@ -1385,6 +1392,7 @@ private fun BitChordApp(
         MainViewModel.Feed.HOME -> homePull
         MainViewModel.Feed.EXPLORE -> explorePull
         MainViewModel.Feed.LIBRARY -> libraryPull
+        MainViewModel.Feed.MIXES -> explorePull
         null -> null
     }
     val detailTitleDrop = with(LocalDensity.current) { DETAIL_TITLE_DROP.toPx() }
@@ -3145,6 +3153,18 @@ private fun BitChordApp(
                                 pullState = explorePull,
                                 contentPadding = listPadding,
                             )
+                        } else if (pageRoute == AppRoute.Radio) {
+                            RadioRoutePage(
+                                viewModel = viewModel,
+                                signedIn = signedIn,
+                                account = account,
+                                listState = radioListState,
+                                pullState = explorePull,
+                                refreshing = MainViewModel.Feed.MIXES in refreshing,
+                                onItemLongPress = onShelfLongPress,
+                                onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                contentPadding = listPadding,
+                            )
                         } else if (pageRoute == AppRoute.Replay) {
                             ReplayScreen(
                                 state = replay,
@@ -3233,6 +3253,20 @@ private fun BitChordApp(
                             )
                         } else if (pageRoute == AppRoute.WearOs) {
                             WearOsScreen(contentPadding = listPadding)
+                        } else if (pageRoute == AppRoute.DriveBackup) {
+                            DriveBackupScreen(
+                                contentPadding = listPadding,
+                                onOpenDevices = { navigator.push(AppRoute.DriveDevices) },
+                                onConfirmDisconnect = { driveAlerts.disconnect = true },
+                                onConfirmRemove = { driveAlerts.remove = it },
+                                onRename = { driveAlerts.renaming = it },
+                            )
+                        } else if (pageRoute == AppRoute.DriveDevices) {
+                            DriveDevicesScreen(
+                                contentPadding = listPadding,
+                                onConfirmRestore = { driveAlerts.restore = it },
+                                onDone = { navigator.pop() },
+                            )
                         } else if (pageRoute == AppRoute.ListenTogether) {
                             ListenTogetherScreen(
                                 signedIn = signedIn,
@@ -3292,6 +3326,7 @@ private fun BitChordApp(
                                     replayLandingPage = ReplayStoryPage.INTRO
                                     navigator.push(AppRoute.Replay)
                                 },
+                                onDriveBackup = { navigator.push(AppRoute.DriveBackup) },
                                 onLyricsSources = { showLyricsSources = true },
                                 onTranslationLanguage = { showTranslationLanguage = true },
                                 onSources = { navigator.push(AppRoute.Sources) },
@@ -3719,6 +3754,11 @@ private fun BitChordApp(
                                     navigator.push(AppRoute.Explore)
                                     viewModel.onExploreShown()
                                 },
+                                radioTitle = stringResource(R.string.radio),
+                                onRadioClick = {
+                                    navigator.push(AppRoute.Radio)
+                                    viewModel.onMixesShown()
+                                },
                                 // Nothing on Home is seen while the greeting covers it.
                                 artworkMotion = artworkMotion,
                                 replayYear = replayYearBadge,
@@ -4047,6 +4087,7 @@ private fun BitChordApp(
                         AppRoute.Spotify -> stringResource(R.string.spotify)
                         AppRoute.Downloads -> stringResource(R.string.downloads)
                         AppRoute.Explore -> selectedMoodGenre?.title ?: exploreLabel
+                        AppRoute.Radio -> stringResource(R.string.radio)
                         AppRoute.Discord -> "Discord"
                         AppRoute.History -> stringResource(R.string.history)
                         is AppRoute.LibraryShowAll -> route.shelf.title
@@ -4056,6 +4097,8 @@ private fun BitChordApp(
                         AppRoute.Sources -> stringResource(R.string.sources)
                         AppRoute.ListenTogether -> stringResource(R.string.listen_together)
                         AppRoute.WearOs -> stringResource(R.string.wear_os_page_title)
+                        AppRoute.DriveBackup -> stringResource(R.string.drive_backup_title)
+                        AppRoute.DriveDevices -> stringResource(R.string.drive_devices_title)
                         AppRoute.Equalizer -> stringResource(R.string.equalizer)
                         AppRoute.Settings -> stringResource(R.string.settings)
                         is AppRoute.SettingsSection -> stringResource(route.category.title)
@@ -4085,6 +4128,7 @@ private fun BitChordApp(
                             // stays out of the way until that has been scrolled off.
                             route == AppRoute.Replay -> replayScrolled
                             route == AppRoute.Explore -> selectedMoodGenre != null || scrolled
+                            route == AppRoute.Radio -> scrolled
                             route != null -> true
                             detail != null && detailActiveShelf != null -> true
                             detail != null -> detailScrolled
@@ -6517,6 +6561,13 @@ private fun BitChordApp(
             )
         }
 
+        DriveBackupAlertsHost(
+            alerts = driveAlerts,
+            hazeState = hazeState,
+            // Back to the backup page, where the bar shows the restore running.
+            onRestoreStarted = { if (navigator.visibleRoute() == AppRoute.DriveDevices) navigator.pop() },
+        )
+
         if (confirmFixedVolume || pendingFixedVolumeApproval != null) {
             ConfirmationAlert(
                 hazeState = hazeState,
@@ -6589,6 +6640,50 @@ private class AppChromeModals {
     var discordDialog by mutableStateOf<DiscordDialog?>(null)
     var songActions by mutableStateOf<Song?>(null)
     var showLyricsOffset by mutableStateOf(false)
+    val driveAlerts = DriveBackupAlerts()
+    val radioListState = androidx.compose.foundation.lazy.LazyListState()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RadioRoutePage(
+    viewModel: MainViewModel,
+    signedIn: Boolean,
+    account: com.music.bitchord.data.model.Account?,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    pullState: androidx.compose.material3.pulltorefresh.PullToRefreshState,
+    refreshing: Boolean,
+    onItemLongPress: (ShelfItem) -> Unit,
+    onSignIn: () -> Unit,
+    contentPadding: PaddingValues,
+) {
+    val mixesState by viewModel.mixes.collectAsStateWithLifecycle()
+    LaunchedEffect(signedIn, account) {
+        viewModel.onMixesShown()
+    }
+    MixesScreen(
+        title = stringResource(R.string.radio),
+        state = mixesState,
+        signedIn = signedIn,
+        listState = listState,
+        onItemClick = { item ->
+            item.browseId?.let { browseId ->
+                viewModel.openDetail(
+                    browseId = browseId,
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    thumbnailUrl = item.thumbnailUrl,
+                )
+            }
+        },
+        onItemLongPress = onItemLongPress,
+        onRetry = viewModel::loadMixes,
+        onSignIn = onSignIn,
+        refreshing = refreshing,
+        onRefresh = { viewModel.refresh(MainViewModel.Feed.MIXES) },
+        pullState = pullState,
+        contentPadding = contentPadding,
+    )
 }
 
 /**
