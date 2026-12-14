@@ -19,6 +19,7 @@ import com.my.kizzy.gateway.entities.presence.Metadata
 import com.my.kizzy.gateway.entities.presence.Presence
 import com.my.kizzy.gateway.entities.presence.Timestamps
 import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
@@ -26,6 +27,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ConnectionPool
+import java.util.concurrent.TimeUnit
 
 /**
  * Modified by Zion Huang
@@ -39,11 +42,24 @@ open class KizzyRPC(
     private val superPropertiesBase64: String? = null,
 ) {
     private val discordWebSocket = DiscordWebSocket(token, os, browser, device)
-    private val discordApiClient = HttpClient()
+    private val discordConnectionPool = ConnectionPool(2, 60, TimeUnit.SECONDS)
+    private val discordApiClient = HttpClient(OkHttp) {
+        engine {
+            config {
+                // Evict idle sockets well before Cloudflare/NAT ~4 min silent HTTP/2 drops.
+                connectionPool(discordConnectionPool)
+                connectTimeout(5, TimeUnit.SECONDS)
+                readTimeout(5, TimeUnit.SECONDS)
+                writeTimeout(5, TimeUnit.SECONDS)
+                retryOnConnectionFailure(true)
+            }
+        }
+    }
 
     fun closeRPC() {
         discordWebSocket.close()
         discordApiClient.close()
+        discordConnectionPool.evictAll()
     }
 
     fun isRpcRunning(): Boolean {
@@ -111,6 +127,7 @@ open class KizzyRPC(
                     imageUrl = image,
                     userAgent = userAgent,
                     superPropertiesBase64 = superPropertiesBase64,
+                    onRetry = { discordConnectionPool.evictAll() },
                 )
             }
         }

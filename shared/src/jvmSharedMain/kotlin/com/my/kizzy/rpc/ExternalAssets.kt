@@ -37,6 +37,7 @@ suspend fun fetchExternalAsset(
     imageUrl: String,
     userAgent: String? = null,
     superPropertiesBase64: String? = null,
+    onRetry: (() -> Unit)? = null,
 ): String? {
     if (imageUrl.startsWith("mp:")) return imageUrl
     val api = "https://discord.com/api/v9/applications/$applicationId/external-assets"
@@ -75,6 +76,7 @@ suspend fun fetchExternalAsset(
         if (result != null) return result
         if (attempt + 1 >= MAX_ATTEMPTS || (!timedOut && !shouldRetry)) return null
         delay(RETRY_DELAY_MS)
+        onRetry?.invoke()
     }
     return null
 }
