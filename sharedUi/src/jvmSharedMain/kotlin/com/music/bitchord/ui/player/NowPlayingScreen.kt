@@ -1940,12 +1940,14 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
             lyricsControlsOpen = false
         }
     }
-    // How collapsed the sleeve is, whichever surface asked for it — one 420ms
-    // ease for the queue and the lyrics both.
-    val animatedCollapse = animateFloatAsState(
-        targetValue = if (lyricsOpen || queueOpen) 1f else 0f,
-        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-        label = "sleeveCollapse",
+    // How collapsed the sleeve is when Lyrics owns the transition (280ms,
+    // matching QUEUE_TRAVEL_MS). When Queue owns the transition, this parks at
+    // 1f while open and snaps to 0f on close so handing off at the end of
+    // queueSlide never jumps back to a slower trailing animation.
+    val animatedCollapse = rememberSleeveCollapse(
+        lyricsOpen = lyricsOpen,
+        queueOpen = queueOpen,
+        queueSlide = queueSlide,
     )
     // A queue tap/drag already owns a 420ms progress value. Reusing it avoids
     // driving this large layout from two independent animations on every frame.
@@ -5502,4 +5504,51 @@ private fun PosterLyricsSlot(
             landscape = landscape,
         )
     }
+}
+
+@Composable
+private fun rememberSleeveCollapse(
+    lyricsOpen: Boolean,
+    queueOpen: Boolean,
+    queueSlide: MutableFloatState,
+): State<Float> {
+    val collapse = remember {
+        Animatable(if (lyricsOpen || queueOpen) 1f else 0f)
+    }
+    var prevLyricsOpen by remember { mutableStateOf(lyricsOpen) }
+    LaunchedEffect(lyricsOpen, queueOpen) {
+        val wasLyricsOpen = prevLyricsOpen
+        prevLyricsOpen = lyricsOpen
+        val target = if (lyricsOpen || queueOpen) 1f else 0f
+        if (queueOpen) {
+            // Queue drives the sleeve via queueSlide; park at 1f so Queue -> Lyrics stays seamless.
+            collapse.snapTo(1f)
+            return@LaunchedEffect
+        }
+        if (!lyricsOpen && !wasLyricsOpen) {
+            // Closing Queue -> Main: queueSlide owns the return animation; park at 0f
+            // so handing off at the end of queueSlide never jumps to a trailing animation.
+            collapse.snapTo(0f)
+            return@LaunchedEffect
+        }
+        if (lyricsOpen) {
+            // If Lyrics opened while Queue was open, mid-open, or mid-close, seed from
+            // queueSlide so the sleeve continues smoothly from its current height and
+            // clear queueSlide so closing Lyrics later won't hit a stale non-zero slide.
+            val seed = queueSlide.floatValue
+            if (seed > 0f) {
+                collapse.snapTo(seed)
+                queueSlide.floatValue = 0f
+            }
+        }
+        if (collapse.value == target) return@LaunchedEffect
+        collapse.animateTo(
+            targetValue = target,
+            animationSpec = tween(
+                durationMillis = (QUEUE_TRAVEL_MS * abs(target - collapse.value)).roundToInt(),
+                easing = FastOutSlowInEasing,
+            ),
+        )
+    }
+    return collapse.asState()
 }
