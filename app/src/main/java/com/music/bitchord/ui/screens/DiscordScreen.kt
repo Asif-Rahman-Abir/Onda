@@ -56,6 +56,7 @@ import coil3.compose.AsyncImage
 import com.music.bitchord.R
 import com.music.bitchord.auth.clearDiscordWebSession
 import com.music.bitchord.data.NerdStats
+import com.music.bitchord.data.discord.DiscordArtworkSource
 import com.music.bitchord.data.discord.DiscordRPC
 import com.music.bitchord.data.discord.SuperProperties
 import com.music.bitchord.data.discord.discordAudioQualityLine
@@ -97,13 +98,46 @@ enum class DiscordActivityKind(val value: String, val verb: String, val label: S
  * rendered by the activity, above the tab bar and mini player, rather than
  * inside the scrolling screen where a full-screen scrim would be trapped.
  */
-enum class DiscordDialog { TOKEN, STATUS, ACTIVITY_TYPE, ACTIVITY_NAME, BUTTON_1, BUTTON_2 }
+enum class DiscordDialog { TOKEN, STATUS, ACTIVITY_TYPE, ACTIVITY_NAME, BUTTON_1, BUTTON_2, ARTWORK_SOURCE }
 
 private fun statusOf(value: String) =
     DiscordPresenceStatus.entries.firstOrNull { it.value == value } ?: DiscordPresenceStatus.ONLINE
 
 private fun kindOf(value: String) =
     DiscordActivityKind.entries.firstOrNull { it.value == value } ?: DiscordActivityKind.LISTENING
+
+@Composable
+private fun localizedArtworkSourceCopy(): Map<DiscordArtworkSource, Pair<String, String>> = mapOf(
+    DiscordArtworkSource.AUTO to (
+        stringResource(R.string.discord_artwork_source_auto) to
+            stringResource(R.string.discord_artwork_source_auto_detail)
+        ),
+    DiscordArtworkSource.APPLE_MUSIC to (
+        stringResource(R.string.discord_artwork_source_apple_music) to
+            stringResource(R.string.discord_artwork_source_apple_music_detail)
+        ),
+    DiscordArtworkSource.DEEZER to (
+        stringResource(R.string.discord_artwork_source_deezer) to
+            stringResource(R.string.discord_artwork_source_deezer_detail)
+        ),
+    DiscordArtworkSource.YOUTUBE_MUSIC to (
+        stringResource(R.string.discord_artwork_source_youtube_music) to
+            stringResource(R.string.discord_artwork_source_youtube_music_detail)
+        ),
+    DiscordArtworkSource.OFF to (
+        stringResource(R.string.off) to
+            stringResource(R.string.discord_artwork_source_off_detail)
+        ),
+)
+
+@Composable
+private fun DiscordArtworkSource.localizedLabel(): String = when (this) {
+    DiscordArtworkSource.AUTO -> stringResource(R.string.discord_artwork_source_auto)
+    DiscordArtworkSource.APPLE_MUSIC -> stringResource(R.string.discord_artwork_source_apple_music)
+    DiscordArtworkSource.DEEZER -> stringResource(R.string.discord_artwork_source_deezer)
+    DiscordArtworkSource.YOUTUBE_MUSIC -> stringResource(R.string.discord_artwork_source_youtube_music)
+    DiscordArtworkSource.OFF -> stringResource(R.string.off)
+}
 
 @Composable
 private fun localizedStatusCopy(): Map<DiscordPresenceStatus, Pair<String, String>> = mapOf(
@@ -171,6 +205,7 @@ fun DiscordScreen(
     val rpcEnabled by AppSettings.discordRpcEnabled.collectAsStateWithLifecycle()
     val useDetails by AppSettings.discordUseDetails.collectAsStateWithLifecycle()
     val showAudioQuality by AppSettings.discordShowAudioQuality.collectAsStateWithLifecycle()
+    val artworkSource by AppSettings.discordArtworkSource.collectAsStateWithLifecycle()
     val advancedMode by AppSettings.discordAdvancedMode.collectAsStateWithLifecycle()
     val status by AppSettings.discordStatus.collectAsStateWithLifecycle()
     val activityType by AppSettings.discordActivityType.collectAsStateWithLifecycle()
@@ -290,6 +325,15 @@ fun DiscordScreen(
                     )
                 },
                 onClick = { AppSettings.setDiscordShowAudioQuality(!showAudioQuality) },
+            )
+            RowDivider()
+            SettingsRow(
+                icon = SfIcons.Album,
+                title = stringResource(R.string.discord_artwork_source),
+                subtitle = stringResource(R.string.discord_artwork_source_subtitle),
+                value = DiscordArtworkSource.fromValue(artworkSource).localizedLabel(),
+                enabled = connected && rpcEnabled,
+                onClick = { onOpenDialog(DiscordDialog.ARTWORK_SOURCE) },
             )
             RowDivider()
             SettingsRow(
@@ -625,15 +669,16 @@ private fun RichPresencePreview(
             val chosen = text.ifEmpty { fallback }
             if (song != null) DiscordRPC.resolveVariables(chosen, song) else chosen
         }
-        if (button1Visible) {
+        val trackUrl = song?.let(DiscordRPC::watchUrl)
+        if (button1Visible && (song == null || trackUrl != null)) {
             Spacer(Modifier.height(12.dp))
             PresenceButton(
                 label = resolved(button1Text, DiscordRPC.DEFAULT_BUTTON_1),
-                enabled = song != null,
+                enabled = trackUrl != null,
                 onClick = {
-                    song?.let {
+                    trackUrl?.let { url ->
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, DiscordRPC.watchUrl(it).toUri()),
+                            Intent(Intent.ACTION_VIEW, url.toUri()),
                         )
                     }
                 },
@@ -859,6 +904,25 @@ fun DiscordDialogHost(
                     } else {
                         AppSettings.setDiscordButton2Text(input.trim())
                     }
+                    onDismiss()
+                },
+                onDismiss = onDismiss,
+            )
+        }
+
+        DiscordDialog.ARTWORK_SOURCE -> {
+            val current by AppSettings.discordArtworkSource.collectAsStateWithLifecycle()
+            val copy = localizedArtworkSourceCopy()
+            ChoiceAlert(
+                hazeState = hazeState,
+                title = stringResource(R.string.discord_artwork_source),
+                message = stringResource(R.string.discord_artwork_source_dialog_message),
+                options = DiscordArtworkSource.entries,
+                selected = DiscordArtworkSource.fromValue(current),
+                label = { copy.getValue(it).first },
+                detail = { copy.getValue(it).second },
+                onSelect = {
+                    AppSettings.setDiscordArtworkSource(it.value)
                     onDismiss()
                 },
                 onDismiss = onDismiss,

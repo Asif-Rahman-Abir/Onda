@@ -1870,4 +1870,13 @@
     <string name="support_developer">Apoyar al desarrollador</string>
     <string name="support_developer_subtitle">Invítame un café</string>
     <string name="credits">Créditos</string>
+    <string name="discord_artwork_source">Fuente de portadas</string>
+    <string name="discord_artwork_source_subtitle">Catálogo en línea para portadas locales</string>
+    <string name="discord_artwork_source_dialog_message">Elige qué catálogo en línea busca portadas al reproducir archivos locales o de red.</string>
+    <string name="discord_artwork_source_auto">Automático</string>
+    <string name="discord_artwork_source_auto_detail">Probar Apple Music, luego Deezer y luego YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Buscar portadas en Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Buscar portadas en Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Buscar portadas en YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Mostrar el icono de ReChord en lugar de buscar portadas</string>
 </resources>

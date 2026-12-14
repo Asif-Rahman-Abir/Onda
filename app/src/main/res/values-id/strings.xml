@@ -1865,4 +1865,13 @@
     <string name="support_developer">Dukung pengembang</string>
     <string name="support_developer_subtitle">Traktir saya kopi</string>
     <string name="credits">Kredit</string>
+    <string name="discord_artwork_source">Sumber sampul album</string>
+    <string name="discord_artwork_source_subtitle">Katalog online untuk sampul lagu lokal</string>
+    <string name="discord_artwork_source_dialog_message">Pilih katalog online yang digunakan untuk mencari sampul album saat memutar file lokal atau jaringan.</string>
+    <string name="discord_artwork_source_auto">Otomatis</string>
+    <string name="discord_artwork_source_auto_detail">Coba Apple Music, lalu Deezer, lalu YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Cari sampul di Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Cari sampul di Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Cari sampul di YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Tampilkan ikon ReChord tanpa mencari sampul</string>
 </resources>

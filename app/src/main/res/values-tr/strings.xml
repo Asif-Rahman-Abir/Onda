@@ -1855,4 +1855,13 @@
     <string name="support_developer">Geliştiriciyi destekle</string>
     <string name="support_developer_subtitle">Bana bir kahve ısmarla</string>
     <string name="credits">Emeği Geçenler</string>
+    <string name="discord_artwork_source">Albüm kapağı kaynağı</string>
+    <string name="discord_artwork_source_subtitle">Yerel parça kapakları için çevrimiçi katalog</string>
+    <string name="discord_artwork_source_dialog_message">Yerel veya ağ dosyaları çalınırken albüm kapaklarının aranacağı çevrimiçi kataloğu seçin.</string>
+    <string name="discord_artwork_source_auto">Otomatik</string>
+    <string name="discord_artwork_source_auto_detail">Önce Apple Music, sonra Deezer, sonra YouTube Music dene</string>
+    <string name="discord_artwork_source_apple_music_detail">Kapakları Apple Music\'te ara</string>
+    <string name="discord_artwork_source_deezer_detail">Kapakları Deezer\'da ara</string>
+    <string name="discord_artwork_source_youtube_music_detail">Kapakları YouTube Music\'te ara</string>
+    <string name="discord_artwork_source_off_detail">Kapak aramak yerine ReChord simgesini göster</string>
 </resources>

@@ -1956,4 +1956,13 @@
     <string name="support_developer">Wesprzyj twórcę</string>
     <string name="support_developer_subtitle">Postaw mi kawę</string>
     <string name="credits">Podziękowania</string>
+    <string name="discord_artwork_source">Źródło okładek albumów</string>
+    <string name="discord_artwork_source_subtitle">Katalog online do wyszukiwania okładek plików lokalnych</string>
+    <string name="discord_artwork_source_dialog_message">Wybierz katalog online do wyszukiwania okładek albumów podczas odtwarzania plików lokalnych lub sieciowych.</string>
+    <string name="discord_artwork_source_auto">Automatycznie</string>
+    <string name="discord_artwork_source_auto_detail">Wypróbuj Apple Music, potem Deezer, potem YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Szukaj okładek w Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Szukaj okładek w Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Szukaj okładek w YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Pokaż ikonę ReChord zamiast szukać okładek</string>
 </resources>

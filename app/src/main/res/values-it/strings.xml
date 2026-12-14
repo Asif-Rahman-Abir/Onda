@@ -1837,4 +1837,13 @@
     <string name="support_developer">Supporta lo sviluppatore</string>
     <string name="support_developer_subtitle">Offrimi un caffè</string>
     <string name="credits">Crediti</string>
+    <string name="discord_artwork_source">Origine copertine album</string>
+    <string name="discord_artwork_source_subtitle">Catalogo online per le copertine dei brani locali</string>
+    <string name="discord_artwork_source_dialog_message">Scegli quale catalogo online cerca le copertine quando riproduci file locali o di rete.</string>
+    <string name="discord_artwork_source_auto">Automatica</string>
+    <string name="discord_artwork_source_auto_detail">Prova Apple Music, poi Deezer, poi YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Cerca copertine su Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Cerca copertine su Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Cerca copertine su YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Mostra l\'icona di ReChord invece di cercare copertine</string>
 </resources>

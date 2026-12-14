@@ -249,6 +249,7 @@ internal class ScrobblePresence(
                 AppSettings.discordButton1Visible,
                 AppSettings.discordButton2Text,
                 AppSettings.discordButton2Visible,
+                AppSettings.discordArtworkSource,
                 AppSettings.playbackSpeed,
             ) { it.toList() }
                 .distinctUntilChanged()
@@ -294,6 +295,7 @@ internal class ScrobblePresence(
                 .drop(1)
                 .collect { metered ->
                     if (metered == null) return@collect
+                    com.music.bitchord.data.discord.DiscordArtworkLookup.clearTransientBackoff()
                     val rpc = discordRpc ?: return@collect
                     withContext(Dispatchers.IO) { runCatching { rpc.wakeUp() } }
                     // Re-pushed rather than left to the gateway's own replay,
@@ -354,6 +356,7 @@ internal class ScrobblePresence(
                 activityType = AppSettings.discordActivityType.value,
                 activityName = AppSettings.discordActivityName.value,
                 audioQuality = audioQuality,
+                artworkSource = AppSettings.discordArtworkSource.value,
             ).onFailure {
                 TrackLog.d("BitChord", "Discord presence failed: ${it.message}", about = song.videoId)
             }

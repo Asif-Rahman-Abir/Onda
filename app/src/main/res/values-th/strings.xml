@@ -1871,4 +1871,13 @@
     <string name="support_developer">สนับสนุนผู้พัฒนา</string>
     <string name="support_developer_subtitle">เลี้ยงกาแฟสักแก้ว</string>
     <string name="credits">เครดิต</string>
+    <string name="discord_artwork_source">แหล่งปกอัลบั้ม</string>
+    <string name="discord_artwork_source_subtitle">แค็ตตาล็อกออนไลน์สำหรับปกเพลงในเครื่อง</string>
+    <string name="discord_artwork_source_dialog_message">เลือกแค็ตตาล็อกออนไลน์ที่ใช้ค้นหาปกอัลบั้มเมื่อเล่นไฟล์ในเครื่องหรือบนเครือข่าย</string>
+    <string name="discord_artwork_source_auto">อัตโนมัติ</string>
+    <string name="discord_artwork_source_auto_detail">ลอง Apple Music แล้วตามด้วย Deezer และ YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">ค้นหาปกใน Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">ค้นหาปกใน Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">ค้นหาปกใน YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">แสดงไอคอน ReChord แทนการค้นหาปก</string>
 </resources>

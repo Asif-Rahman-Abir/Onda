@@ -1950,4 +1950,13 @@
     <string name="support_developer">Поддержать разработчика</string>
     <string name="support_developer_subtitle">Угостить кофе</string>
     <string name="credits">Благодарности</string>
+    <string name="discord_artwork_source">Источник обложек альбомов</string>
+    <string name="discord_artwork_source_subtitle">Онлайн-каталог для обложек локальных треков</string>
+    <string name="discord_artwork_source_dialog_message">Выберите онлайн-каталог для поиска обложек при воспроизведении локальных или сетевых файлов.</string>
+    <string name="discord_artwork_source_auto">Авто</string>
+    <string name="discord_artwork_source_auto_detail">Сначала Apple Music, затем Deezer, затем YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Искать обложки в Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Искать обложки в Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Искать обложки в YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Показывать значок ReChord без поиска обложек</string>
 </resources>

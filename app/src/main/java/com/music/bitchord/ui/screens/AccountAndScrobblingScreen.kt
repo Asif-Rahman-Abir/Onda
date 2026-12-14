@@ -56,6 +56,8 @@ fun AccountAndScrobblingScreen(
     val discordUsername by AppSettings.discordUsername.collectAsStateWithLifecycle()
     val discordRpcEnabled by AppSettings.discordRpcEnabled.collectAsStateWithLifecycle()
     val spotifyConnected by AppSettings.spotifySpdcToken.collectAsStateWithLifecycle()
+    val appMode by AppSettings.appMode.collectAsStateWithLifecycle()
+    val localOnly = appMode == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY
 
     Column(
         modifier = modifier
@@ -65,59 +67,62 @@ fun AccountAndScrobblingScreen(
     ) {
         SettingsPageTitle(stringResource(R.string.account_integrations))
 
-        // One card: who is signed in, which profile is listening, and the way
-        // out, with the explanation of profiles underneath.
-        SettingsGroup(
-            footer = if (signedIn) stringResource(R.string.account_profiles_help) else null,
-            topSpacing = 0.dp,
-        ) {
-            AccountCard(
-                signedIn = signedIn,
-                account = account,
-                onSignIn = onSignIn,
-                onClick = onSwitchChannel,
-                grouped = true,
-            )
-            if (signedIn) {
-                FullWidthDivider()
-                SettingsRow(
-                    icon = SfIcons.SwitchAccount,
-                    title = stringResource(R.string.listen_as),
-                    subtitle = channelName ?: stringResource(R.string.default_youtube_profile),
+        if (!localOnly) {
+            // One card: who is signed in, which profile is listening, and the way
+            // out, with the explanation of profiles underneath.
+            SettingsGroup(
+                footer = if (signedIn) stringResource(R.string.account_profiles_help) else null,
+                topSpacing = 0.dp,
+            ) {
+                AccountCard(
+                    signedIn = signedIn,
+                    account = account,
+                    onSignIn = onSignIn,
                     onClick = onSwitchChannel,
+                    grouped = true,
                 )
-                FullWidthDivider()
-                DestructiveRow(label = stringResource(R.string.sign_out), onClick = onSignOut)
+                if (signedIn) {
+                    FullWidthDivider()
+                    SettingsRow(
+                        icon = SfIcons.SwitchAccount,
+                        title = stringResource(R.string.listen_as),
+                        subtitle = channelName ?: stringResource(R.string.default_youtube_profile),
+                        onClick = onSwitchChannel,
+                    )
+                    FullWidthDivider()
+                    DestructiveRow(label = stringResource(R.string.sign_out), onClick = onSignOut)
+                }
             }
-        }
 
-        SettingsGroup(
-            header = stringResource(R.string.spotify),
-            footer = stringResource(R.string.spotify_connect_subtitle),
-        ) {
-            SettingsRow(
-                iconPainter = painterResource(Res.drawable.spotify_logo),
-                title = stringResource(R.string.spotify),
-                subtitle = stringResource(
-                    if (spotifyConnected.isNotBlank()) R.string.connected else R.string.tap_to_connect,
-                ),
-                onClick = onOpenSpotify,
-            )
-            if (spotifyConnected.isNotBlank()) {
-                FullWidthDivider()
-                DestructiveRow(
-                    label = stringResource(R.string.spotify_disconnect),
-                    onClick = {
-                        clearSpotifyWebSession()
-                        AppSettings.setSpotifySpdcToken("")
-                    },
+            SettingsGroup(
+                header = stringResource(R.string.spotify),
+                footer = stringResource(R.string.spotify_connect_subtitle),
+            ) {
+                SettingsRow(
+                    iconPainter = painterResource(Res.drawable.spotify_logo),
+                    title = stringResource(R.string.spotify),
+                    subtitle = stringResource(
+                        if (spotifyConnected.isNotBlank()) R.string.connected else R.string.tap_to_connect,
+                    ),
+                    onClick = onOpenSpotify,
                 )
+                if (spotifyConnected.isNotBlank()) {
+                    FullWidthDivider()
+                    DestructiveRow(
+                        label = stringResource(R.string.spotify_disconnect),
+                        onClick = {
+                            clearSpotifyWebSession()
+                            AppSettings.setSpotifySpdcToken("")
+                        },
+                    )
+                }
             }
         }
 
         SettingsGroup(
             header = stringResource(R.string.rich_presence),
             footer = stringResource(R.string.rich_presence_footer),
+            topSpacing = if (localOnly) 0.dp else 18.dp,
         ) {
             SettingsRow(
                 icon = ImageVector.vectorResource(R.drawable.ic_discord),

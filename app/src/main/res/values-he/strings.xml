@@ -1903,4 +1903,13 @@
     <string name="support_developer">תמיכה במפתח</string>
     <string name="support_developer_subtitle">קנו לי קפה</string>
     <string name="credits">קרדיטים</string>
+    <string name="discord_artwork_source">מקור עטיפות אלבום</string>
+    <string name="discord_artwork_source_subtitle">קטלוג מקוון לעטיפות של קבצים מקומיים</string>
+    <string name="discord_artwork_source_dialog_message">בחר איזה קטלוג מקוון יחפש עטיפות אלבום בעת ניגון קבצים מקומיים או מהרשת.</string>
+    <string name="discord_artwork_source_auto">אוטומטי</string>
+    <string name="discord_artwork_source_auto_detail">נסה את Apple Music, לאחר מכן Deezer ולבסוף YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">חפש עטיפות ב-Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">חפש עטיפות ב-Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">חפש עטיפות ב-YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">הצג את סמל ReChord במקום לחפש עטיפות</string>
 </resources>

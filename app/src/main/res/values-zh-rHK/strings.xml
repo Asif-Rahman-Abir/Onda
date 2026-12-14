@@ -1860,4 +1860,13 @@
     <string name="support_developer">支持開發者</string>
     <string name="support_developer_subtitle">請我飲杯咖啡</string>
     <string name="credits">致謝</string>
+    <string name="discord_artwork_source">專輯封面來源</string>
+    <string name="discord_artwork_source_subtitle">用於搜尋本機曲目封面的線上目錄</string>
+    <string name="discord_artwork_source_dialog_message">選擇播放本機或網路音訊時用於搜尋專輯封面的線上目錄。</string>
+    <string name="discord_artwork_source_auto">自動</string>
+    <string name="discord_artwork_source_auto_detail">依序嘗試 Apple Music、Deezer 與 YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">在 Apple Music 搜尋封面</string>
+    <string name="discord_artwork_source_deezer_detail">在 Deezer 搜尋封面</string>
+    <string name="discord_artwork_source_youtube_music_detail">在 YouTube Music 搜尋封面</string>
+    <string name="discord_artwork_source_off_detail">不搜尋封面，改為顯示 ReChord 圖示</string>
 </resources>

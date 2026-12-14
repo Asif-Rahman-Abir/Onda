@@ -1903,4 +1903,13 @@
     <string name="support_developer">Apoiar o desenvolvedor</string>
     <string name="support_developer_subtitle">Pague um café</string>
     <string name="credits">Créditos</string>
+    <string name="discord_artwork_source">Fonte de capas de álbum</string>
+    <string name="discord_artwork_source_subtitle">Catálogo online para capas de faixas locais</string>
+    <string name="discord_artwork_source_dialog_message">Escolha qual catálogo online busca capas de álbum ao reproduzir arquivos locais ou de rede.</string>
+    <string name="discord_artwork_source_auto">Automático</string>
+    <string name="discord_artwork_source_auto_detail">Tentar Apple Music, depois Deezer e depois YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Buscar capas no Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Buscar capas no Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Buscar capas no YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Mostrar o ícone do ReChord em vez de buscar capas</string>
 </resources>

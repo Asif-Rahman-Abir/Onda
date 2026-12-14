@@ -1805,4 +1805,13 @@
     <string name="support_developer">Ủng hộ nhà phát triển</string>
     <string name="support_developer_subtitle">Mời tôi một ly cà phê</string>
     <string name="credits">Ghi công</string>
+    <string name="discord_artwork_source">Nguồn ảnh bìa album</string>
+    <string name="discord_artwork_source_subtitle">Danh mục trực tuyến để tìm ảnh bìa bài hát nội bộ</string>
+    <string name="discord_artwork_source_dialog_message">Chọn danh mục trực tuyến dùng để tìm ảnh bìa album khi phát tệp nội bộ hoặc tệp mạng.</string>
+    <string name="discord_artwork_source_auto">Tự động</string>
+    <string name="discord_artwork_source_auto_detail">Thử Apple Music, rồi Deezer, rồi YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Tìm ảnh bìa trên Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Tìm ảnh bìa trên Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Tìm ảnh bìa trên YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Hiển thị biểu tượng ReChord thay vì tìm ảnh bìa</string>
 </resources>

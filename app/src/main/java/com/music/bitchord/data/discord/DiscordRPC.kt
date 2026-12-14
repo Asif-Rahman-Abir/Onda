@@ -67,6 +67,7 @@ class DiscordRPC(
         activityType: String = "listening",
         activityName: String = "",
         audioQuality: String? = null,
+        artworkSource: String = DiscordArtworkSource.AUTO.value,
     ) = runCatching {
         val currentTime = System.currentTimeMillis()
 
@@ -82,13 +83,14 @@ class DiscordRPC(
         val remainingDuration = durationMillis - currentPlaybackTimeMillis
         val adjustedRemainingDuration = (remainingDuration / playbackSpeed).toLong()
 
+        val trackUrl = watchUrl(song)
         val buttonsList = mutableListOf<Pair<String, String>>()
-        if (button1Visible) {
+        if (button1Visible && trackUrl != null) {
             val resolvedText = resolveVariables(
                 button1Text.ifEmpty { DEFAULT_BUTTON_1 },
                 song,
             )
-            buttonsList.add(resolvedText to watchUrl(song))
+            buttonsList.add(resolvedText to trackUrl)
         }
         if (button2Visible) {
             val resolvedText = resolveVariables(
@@ -107,22 +109,25 @@ class DiscordRPC(
 
         val name = activityName.ifEmpty { appName() }
 
+        val artworkUrl = song.artworkAt(ART_PX)
+            ?.let { com.music.bitchord.data.model.youTubeThumbnailFallback(it) ?: it }
+            ?.takeIf { it.startsWith("http") }
+            ?: DiscordArtworkLookup.resolve(song, DiscordArtworkSource.fromValue(artworkSource))
+
         setActivity(
             name = name,
             details = songTitleWithRate,
             state = song.artist,
-            detailsUrl = watchUrl(song),
+            detailsUrl = trackUrl,
             // Asked for at a size Discord's own card actually draws — the row
             // thumbnail our lists use is 160px and reads soft blown up to the
             // 96dp sleeve in a presence card.
             //
-            // A track with no artwork — or with artwork Discord can't reach,
-            // which is anything that isn't an http URL — sends none, and Discord
-            // draws the ReChord application's own icon in its place.
-            largeImage = song.artworkAt(ART_PX)
-                ?.let { com.music.bitchord.data.model.youTubeThumbnailFallback(it) ?: it }
-                ?.takeIf { it.startsWith("http") }
-                ?.let(RpcImage::ExternalImage),
+            // Local, SMB, WebDAV, and downloaded tracks with non-HTTP covers
+            // fall back to [DiscordArtworkLookup] so Discord still shows album
+            // art; if that is off or finds no confident match, Discord draws
+            // the ReChord application's own icon in its place.
+            largeImage = artworkUrl?.let(RpcImage::ExternalImage),
             smallImage = null,
             // The card's optional third information line. Kept absent for
             // ordinary lossy streams so Discord only calls attention to a
@@ -159,9 +164,13 @@ class DiscordRPC(
 
         /** Discord draws the sleeve at roughly 96dp; 480px covers it on any density. */
         private const val ART_PX = 480
+        private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
 
-        fun watchUrl(song: Song): String =
-            "https://music.youtube.com/watch?v=${song.videoId}"
+        fun isYouTubeVideoId(videoId: String): Boolean =
+            YOUTUBE_VIDEO_ID_REGEX.matches(videoId)
+
+        fun watchUrl(song: Song): String? =
+            song.videoId.takeIf(::isYouTubeVideoId)?.let { "https://music.youtube.com/watch?v=$it" }
 
         /**
          * Resolves template variables in text.

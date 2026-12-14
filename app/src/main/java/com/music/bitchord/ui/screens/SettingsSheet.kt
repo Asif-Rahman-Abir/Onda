@@ -446,13 +446,13 @@ fun SettingsScreen(
                 }
             }
 
-            if (!localOnly) SearchableSettingsGroup(search) {
+            SearchableSettingsGroup(search) {
                 val accountTitle = stringResource(R.string.account_integrations)
                 // What the row opens is the scrobbling screen, so the services it
                 // signs into are worth typing at this field even though none of
                 // them is named on the row itself.
-                row(accountTitle, "scrobbling", "last.fm", "listenbrainz") {
-                    val avatarUrl = account?.thumbnailUrl?.takeIf { signedIn }
+                row(accountTitle, "discord", "scrobbling", "last.fm", "listenbrainz") {
+                    val avatarUrl = account?.thumbnailUrl?.takeIf { signedIn && !localOnly }
                     SettingsRow(
                         icon = SfIcons.Person,
                         iconContent = avatarUrl?.let { url ->
@@ -466,25 +466,31 @@ fun SettingsScreen(
                             }
                         },
                         title = accountTitle,
-                        subtitle = account?.email?.takeIf { it.isNotBlank() }
-                            ?: stringResource(if (signedIn) R.string.signed_in else R.string.not_signed_in),
+                        subtitle = if (localOnly) {
+                            stringResource(R.string.discord)
+                        } else {
+                            account?.email?.takeIf { it.isNotBlank() }
+                                ?: stringResource(if (signedIn) R.string.signed_in else R.string.not_signed_in)
+                        },
                         onClick = onAccountScrobbling,
                     )
                 }
-                // Sits with the account rather than with Playback: a party is up to
-                // five signed-in people, and being signed in is the whole of what
-                // the row needs before it will do anything.
-                val listenTogetherTitle = stringResource(R.string.listen_together)
-                row(listenTogetherTitle, "jam", "party", "sync", "friends") {
-                    SettingsRow(
-                        icon = SfIcons.Groups,
-                        title = listenTogetherTitle,
-                        subtitle = party.code?.let {
-                            stringResource(R.string.listen_together_in_party, it)
-                        } ?: stringResource(R.string.listen_together_subtitle),
-                        badge = party.members.size.takeIf { party.inParty && it > 1 }?.toString(),
-                        onClick = onListenTogether,
-                    )
+                if (!localOnly) {
+                    // Sits with the account rather than with Playback: a party is up to
+                    // five signed-in people, and being signed in is the whole of what
+                    // the row needs before it will do anything.
+                    val listenTogetherTitle = stringResource(R.string.listen_together)
+                    row(listenTogetherTitle, "jam", "party", "sync", "friends") {
+                        SettingsRow(
+                            icon = SfIcons.Groups,
+                            title = listenTogetherTitle,
+                            subtitle = party.code?.let {
+                                stringResource(R.string.listen_together_in_party, it)
+                            } ?: stringResource(R.string.listen_together_subtitle),
+                            badge = party.members.size.takeIf { party.inParty && it > 1 }?.toString(),
+                            onClick = onListenTogether,
+                        )
+                    }
                 }
             }
 

@@ -1898,4 +1898,13 @@
     <string name="support_developer">डेवलपर का समर्थन करें</string>
     <string name="support_developer_subtitle">मेरे लिए एक कॉफ़ी खरीदें</string>
     <string name="credits">श्रेय</string>
+    <string name="discord_artwork_source">एल्बम कवर स्रोत</string>
+    <string name="discord_artwork_source_subtitle">लोकल ट्रैक कवर के लिए ऑनलाइन कैटलॉग</string>
+    <string name="discord_artwork_source_dialog_message">चुनें कि लोकल या नेटवर्क फ़ाइलें चलाते समय कौन सा ऑनलाइन कैटलॉग एल्बम कवर खोजेगा।</string>
+    <string name="discord_artwork_source_auto">ऑटो</string>
+    <string name="discord_artwork_source_auto_detail">पहले Apple Music, फिर Deezer, फिर YouTube Music आज़माएँ</string>
+    <string name="discord_artwork_source_apple_music_detail">Apple Music में कवर खोजें</string>
+    <string name="discord_artwork_source_deezer_detail">Deezer में कवर खोजें</string>
+    <string name="discord_artwork_source_youtube_music_detail">YouTube Music में कवर खोजें</string>
+    <string name="discord_artwork_source_off_detail">कवर खोजने के बजाय ReChord आइकन दिखाएँ</string>
 </resources>

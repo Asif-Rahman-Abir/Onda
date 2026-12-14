@@ -1866,4 +1866,13 @@
     <string name="support_developer">開発者を支援</string>
     <string name="support_developer_subtitle">コーヒーをおごる</string>
     <string name="credits">クレジット</string>
+    <string name="discord_artwork_source">アルバムアートワークの取得元</string>
+    <string name="discord_artwork_source_subtitle">ローカル曲のジャケット検索に使うオンラインカタログ</string>
+    <string name="discord_artwork_source_dialog_message">ローカルファイルやネットワーク再生時にアルバムジャケットを検索するオンラインカタログを選択します。</string>
+    <string name="discord_artwork_source_auto">自動</string>
+    <string name="discord_artwork_source_auto_detail">Apple Music、Deezer、YouTube Music の順に検索</string>
+    <string name="discord_artwork_source_apple_music_detail">Apple Music でジャケットを検索</string>
+    <string name="discord_artwork_source_deezer_detail">Deezer でジャケットを検索</string>
+    <string name="discord_artwork_source_youtube_music_detail">YouTube Music でジャケットを検索</string>
+    <string name="discord_artwork_source_off_detail">ジャケットを検索せず ReChord アイコンを表示</string>
 </resources>

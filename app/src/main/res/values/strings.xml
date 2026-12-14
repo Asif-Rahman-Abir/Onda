@@ -521,6 +521,18 @@
     <string name="discord_presence_footer">The card updates when the track, position or playback state changes. It clears when playback stops.</string>
     <string name="discord_show_audio_quality">Show audio quality</string>
     <string name="discord_show_audio_quality_subtitle">Hi-Res, lossless and Dolby specs on the presence card</string>
+    <string name="discord_artwork_source">Album artwork source</string>
+    <string name="discord_artwork_source_subtitle">Online catalog used for local track covers</string>
+    <string name="discord_artwork_source_dialog_message">Choose which online catalog looks up album covers when playing local or network files.</string>
+    <string name="discord_artwork_source_auto">Auto</string>
+    <string name="discord_artwork_source_auto_detail">Try Apple Music, then Deezer, then YouTube Music</string>
+    <string name="discord_artwork_source_apple_music" translatable="false">Apple Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Look up covers in Apple Music</string>
+    <string name="discord_artwork_source_deezer" translatable="false">Deezer</string>
+    <string name="discord_artwork_source_deezer_detail">Look up covers in Deezer</string>
+    <string name="discord_artwork_source_youtube_music" translatable="false">YouTube Music</string>
+    <string name="discord_artwork_source_youtube_music_detail">Look up covers in YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Show the ReChord icon instead of looking up covers</string>
     <string name="discord_sign_in_footer">Signing in opens Discord\'s login page. Nothing is typed into ReChord.</string>
     <string name="discord_token">Discord token</string>
     <string name="discord_token_description">Paste your Discord account token. It stays encrypted on this device and is sent only to Discord.</string>

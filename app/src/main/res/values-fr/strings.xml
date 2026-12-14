@@ -1899,4 +1899,13 @@
     <string name="support_developer">Soutenir le développeur</string>
     <string name="support_developer_subtitle">Offrir un café</string>
     <string name="credits">Crédits</string>
+    <string name="discord_artwork_source">Source des pochettes</string>
+    <string name="discord_artwork_source_subtitle">Catalogue en ligne pour les pochettes locales</string>
+    <string name="discord_artwork_source_dialog_message">Choisissez le catalogue en ligne utilisé pour rechercher les pochettes des fichiers locaux ou réseau.</string>
+    <string name="discord_artwork_source_auto">Automatique</string>
+    <string name="discord_artwork_source_auto_detail">Essayer Apple Music, puis Deezer, puis YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Rechercher les pochettes sur Apple Music</string>
+    <string name="discord_artwork_source_deezer_detail">Rechercher les pochettes sur Deezer</string>
+    <string name="discord_artwork_source_youtube_music_detail">Rechercher les pochettes sur YouTube Music</string>
+    <string name="discord_artwork_source_off_detail">Afficher l\'icône ReChord sans rechercher de pochette</string>
 </resources>

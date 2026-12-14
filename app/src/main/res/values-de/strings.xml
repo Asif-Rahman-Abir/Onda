@@ -1898,4 +1898,13 @@
     <string name="support_developer">Entwickler unterstützen</string>
     <string name="support_developer_subtitle">Spendiere mir einen Kaffee</string>
     <string name="credits">Mitwirkende</string>
+    <string name="discord_artwork_source">Albumcover-Quelle</string>
+    <string name="discord_artwork_source_subtitle">Online-Katalog für lokale Albumcover</string>
+    <string name="discord_artwork_source_dialog_message">Wähle aus, welcher Online-Katalog Albumcover für lokale oder Netzwerkdateien sucht.</string>
+    <string name="discord_artwork_source_auto">Automatisch</string>
+    <string name="discord_artwork_source_auto_detail">Zuerst Apple Music, dann Deezer, dann YouTube Music</string>
+    <string name="discord_artwork_source_apple_music_detail">Cover bei Apple Music suchen</string>
+    <string name="discord_artwork_source_deezer_detail">Cover bei Deezer suchen</string>
+    <string name="discord_artwork_source_youtube_music_detail">Cover bei YouTube Music suchen</string>
+    <string name="discord_artwork_source_off_detail">ReChord-Symbol statt Online-Cover anzeigen</string>
 </resources>
