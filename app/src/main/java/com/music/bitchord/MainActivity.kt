@@ -7229,6 +7229,7 @@ private val LOCAL_SORT_SPECS = listOf(
     CompactLocalSortSpec(R.string.sort_duration, LocalMusicSort.DURATION_ASC, LocalMusicSort.DURATION_DESC, LocalMusicSort.DURATION_DESC),
     CompactLocalSortSpec(R.string.sort_filename, LocalMusicSort.FILENAME_ASC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.FILENAME_ASC),
     CompactLocalSortSpec(R.string.sort_sample_rate_label, LocalMusicSort.SAMPLE_RATE_ASC, LocalMusicSort.SAMPLE_RATE_DESC, LocalMusicSort.SAMPLE_RATE_DESC),
+    CompactLocalSortSpec(R.string.sort_track_number, LocalMusicSort.TRACK_NUMBER_ASC, LocalMusicSort.TRACK_NUMBER_DESC, LocalMusicSort.TRACK_NUMBER_ASC),
     CompactLocalSortSpec(R.string.sort_track_count, LocalMusicSort.TRACK_COUNT_ASC, LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_DESC),
 )
 

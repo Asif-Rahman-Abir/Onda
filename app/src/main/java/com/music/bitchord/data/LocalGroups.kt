@@ -1035,8 +1035,10 @@ internal fun List<LocalGroup>.sortedLocalGroups(
     val byTitle = Comparator<LocalGroup> { first, second -> alphabet.compare(first.title, second.title) }
         .thenBy { it.browseId }
     return when (order) {
-        LocalMusicSort.TITLE_ASC, LocalMusicSort.FILENAME_ASC, LocalMusicSort.ALBUM_ASC -> sortedWith(byTitle)
-        LocalMusicSort.TITLE_DESC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.ALBUM_DESC -> sortedWith(byTitle.reversed())
+        LocalMusicSort.TITLE_ASC, LocalMusicSort.FILENAME_ASC, LocalMusicSort.ALBUM_ASC,
+        LocalMusicSort.TRACK_NUMBER_ASC -> sortedWith(byTitle)
+        LocalMusicSort.TITLE_DESC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.ALBUM_DESC,
+        LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(byTitle.reversed())
         LocalMusicSort.ARTIST_ASC -> sortedWith(
             compareBy<LocalGroup> { it.subtitle.lowercase(Locale.ROOT) }.then(byTitle),
         )
@@ -1202,6 +1204,18 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
             compareBy<Song> { (it.localSampleRateHz ?: 0) <= 0 }
                 .thenBy { it.localSampleRateHz ?: Int.MAX_VALUE }
                 .thenBy { it.localBitsPerSample ?: Int.MAX_VALUE }
+                .then(byTitle).thenBy { it.videoId },
+        )
+        LocalMusicSort.TRACK_NUMBER_ASC -> sortedWith(
+            compareBy<Song> { it.trackNumber == null }
+                .thenBy { it.localDiscNumber ?: 1 }
+                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
+                .then(byTitle).thenBy { it.videoId },
+        )
+        LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(
+            compareBy<Song> { it.trackNumber == null }
+                .thenByDescending { it.localDiscNumber ?: 1 }
+                .thenByDescending { it.trackNumber ?: Int.MIN_VALUE }
                 .then(byTitle).thenBy { it.videoId },
         )
         LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_ASC -> sortedWith(byTitle.thenBy { it.videoId })

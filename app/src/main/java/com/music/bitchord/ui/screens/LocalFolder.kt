@@ -261,6 +261,8 @@ enum class LocalFolderTab {
                 LocalMusicSort.FILENAME_DESC,
                 LocalMusicSort.SAMPLE_RATE_DESC,
                 LocalMusicSort.SAMPLE_RATE_ASC,
+                LocalMusicSort.TRACK_NUMBER_ASC,
+                LocalMusicSort.TRACK_NUMBER_DESC,
             )
             ALBUMS -> listOf(
                 LocalMusicSort.TITLE_ASC,
@@ -2305,5 +2307,6 @@ internal fun LocalMusicSort.localizedLabel(): String = when (this) {
     LocalMusicSort.DURATION_ASC -> stringResource(R.string.sort_duration_shortest)
     LocalMusicSort.FILENAME_ASC, LocalMusicSort.FILENAME_DESC -> stringResource(R.string.sort_filename)
     LocalMusicSort.SAMPLE_RATE_DESC, LocalMusicSort.SAMPLE_RATE_ASC -> stringResource(R.string.sort_sample_rate_label)
+    LocalMusicSort.TRACK_NUMBER_ASC, LocalMusicSort.TRACK_NUMBER_DESC -> stringResource(R.string.sort_track_number)
     LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_ASC -> stringResource(R.string.sort_track_count)
 }
