@@ -337,6 +337,7 @@ internal fun LazyListScope.localMusicHubItems(
                     isPlaying = isCurrentRow(song) && isPlaying,
                     searchPlayingStyle = true,
                     activeTint = palette.accent,
+                    titleColor = palette.onBackground,
                     subtitleColor = palette.onBackgroundVariant,
                     rowBackground = androidx.compose.ui.graphics.Color.Transparent,
                     downloadedTint = null,

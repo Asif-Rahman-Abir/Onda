@@ -377,6 +377,8 @@ class PoTokenWebView private constructor(
                     "User-Agent" to USER_AGENT,
                     "Accept" to "application/json",
                     "Content-Type" to "application/json+protobuf",
+                    "Origin" to "https://www.youtube.com",
+                    "Referer" to "https://www.youtube.com/",
                     "x-goog-api-key" to GOOGLE_API_KEY,
                     "x-user-agent" to "grpc-web-javascript/0.1",
                 ).toHeaders())
@@ -443,7 +445,7 @@ class PoTokenWebView private constructor(
         private const val GOOGLE_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
         private const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
         private const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val JS_INTERFACE = "PoTokenWebView"
 
         // Init does network round-trips (botguard Create/GenerateIT) + JS execution; a WebView

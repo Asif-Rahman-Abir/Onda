@@ -75,6 +75,7 @@ internal class ScrobblePresence(
         get() = listenBrainzDurationMs
 
     fun observe() {
+        observeListenBrainz()
         observeDiscord()
     }
 
@@ -118,14 +119,25 @@ internal class ScrobblePresence(
     }
 
     /**
-     * Closes the old listen and opens [song]'s. The old one counts only when it
-     * [ended]: a manual skip means the song was not listened to.
+     * Closes the old listen and opens [song]'s. The old one counts when it
+     * [ended] naturally or reached ListenBrainz's ≥50% / ≥4-minute threshold.
      */
-    fun onTrackListen(song: Song?, durationMs: Long?, isPlaying: Boolean, ended: Boolean) {
+    fun onTrackListen(
+        song: Song?,
+        durationMs: Long?,
+        isPlaying: Boolean,
+        ended: Boolean,
+        prevPlayedMs: Long = 0L,
+    ) {
         val prevSong = listenBrainzSong
         val prevStart = listenBrainzStartMs
-        if (prevSong != null && ended && prevStart > 0L) {
-            submitListenBrainzFinished(prevSong, prevStart, listenBrainzDurationMs)
+        val effectiveDurationMs =
+            listenBrainzDurationMs
+                ?: prevSong?.let { ListenBrainzManager.parseDurationMs(it.durationText).takeIf { d -> d > 0L } }
+        if (prevSong != null && prevStart > 0L &&
+            ListenBrainzManager.qualifiesAsListen(ended, prevPlayedMs, effectiveDurationMs)
+        ) {
+            submitListenBrainzFinished(prevSong, prevStart, effectiveDurationMs)
         }
         listenBrainzSong = song
         listenBrainzStartMs = if (isPlaying) System.currentTimeMillis() else 0L
@@ -141,7 +153,7 @@ internal class ScrobblePresence(
      */
     fun close() {
         // A swipe-away or stop never fires STATE_ENDED, so this is the last
-        // chance to close out the track that was playing.
+        // chance to close out the track that was playing if it met the listen threshold.
         val lastSong = listenBrainzSong
         if (lastSong != null && listenBrainzStartMs > 0L) {
             val lbEnabled =
@@ -149,15 +161,22 @@ internal class ScrobblePresence(
             val lbToken = AppSettings.listenBrainzToken.value
             if (lbEnabled && lbToken.isNotBlank()) {
                 val lastStart = listenBrainzStartMs
-                val lastDuration = player()?.duration?.takeIf { it > 0 }
-                CoroutineScope(Dispatchers.IO).launch {
-                    ScrobbleRetry.submitListenBrainz(
-                        song = lastSong,
-                        startMs = lastStart,
-                        endMs = System.currentTimeMillis(),
-                        durationMs = lastDuration,
-                        primaryArtistOnly = AppSettings.listenBrainzPrimaryArtistOnly.value,
-                    )
+                val exo = player()
+                val lastDuration =
+                    listenBrainzDurationMs
+                        ?: exo?.duration?.takeIf { it > 0 }
+                        ?: ListenBrainzManager.parseDurationMs(lastSong.durationText).takeIf { it > 0L }
+                val playedMs = exo?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                if (ListenBrainzManager.qualifiesAsListen(ended = false, playedMs = playedMs, durationMs = lastDuration)) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        ScrobbleRetry.submitListenBrainz(
+                            song = lastSong,
+                            startMs = lastStart,
+                            endMs = System.currentTimeMillis(),
+                            durationMs = lastDuration,
+                            primaryArtistOnly = AppSettings.listenBrainzPrimaryArtistOnly.value,
+                        )
+                    }
                 }
             }
         }
@@ -173,6 +192,42 @@ internal class ScrobblePresence(
                 }
                 runCatching { rpc.closeRPC() }
             }
+        }
+    }
+
+    /**
+     * Reacts immediately when the user turns ListenBrainz on or updates their
+     * token mid-playback: pushes `playing_now` for the active track and flushes
+     * any queued listens without waiting for the next track transition.
+     */
+    private fun observeListenBrainz() {
+        scope.launch {
+            combine(
+                AppSettings.listenBrainzEnabled,
+                AppSettings.listenBrainzToken,
+            ) { enabled, token ->
+                token.takeIf { AppSettings.scrobblingAvailable && enabled && it.isNotBlank() }
+            }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { activeToken ->
+                    if (activeToken == null) return@collect
+                    player()?.takeIf { it.isPlaying }?.let { exo ->
+                        val song = exo.currentMediaItem?.toSong()
+                        if (song != null) {
+                            val durationMs = exo.duration.takeIf { it > 0 }
+                            if (listenBrainzSong?.videoId != song.videoId || listenBrainzStartMs == 0L) {
+                                listenBrainzSong = song
+                                listenBrainzStartMs = System.currentTimeMillis()
+                                listenBrainzDurationMs = durationMs
+                            } else if (listenBrainzDurationMs == null) {
+                                listenBrainzDurationMs = durationMs
+                            }
+                            submitListenBrainzPlayingNow(song, exo.currentPosition, durationMs)
+                        }
+                    }
+                    ScrobbleRetry.flushAsync()
+                }
         }
     }
 

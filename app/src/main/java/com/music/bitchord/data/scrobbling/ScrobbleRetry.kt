@@ -130,20 +130,28 @@ object ScrobbleRetry {
     private suspend fun flushLocked() {
         val box = requireOutbox() ?: return
         val scrobblingAvailable = AppSettings.scrobblingAvailable
-        val listenBrainz =
-            if (scrobblingAvailable && AppSettings.listenBrainzEnabled.value) listenBrainzAccount() else ""
-        val accounts =
+        val signedInListenBrainz = listenBrainzAccount()
+        val retainedAccounts =
             buildSet {
-                if (listenBrainz.isNotBlank()) add(listenBrainz)
+                if (signedInListenBrainz.isNotBlank()) add(signedInListenBrainz)
             }
 
         // Leftovers from a replaced credential or a sign-out that raced the
         // cleanup: not deliverable, and not something to keep on disk.
-        withContext(Dispatchers.IO) { box.retainAccounts(accounts) }
-        if (accounts.isEmpty()) return
+        // Pausing the toggle (listenBrainzEnabled == false) keeps the token,
+        // so queued listens stay on disk until re-enabled or signed out.
+        withContext(Dispatchers.IO) { box.retainAccounts(retainedAccounts) }
+
+        val drainAccounts =
+            buildSet {
+                if (scrobblingAvailable && AppSettings.listenBrainzEnabled.value && signedInListenBrainz.isNotBlank()) {
+                    add(signedInListenBrainz)
+                }
+            }
+        if (drainAccounts.isEmpty()) return
 
         val result =
-            box.drain(accounts) { event ->
+            box.drain(drainAccounts) { event ->
                 deliver(event)
             }
         if (result.sent > 0 || result.dropped > 0) {

@@ -360,6 +360,29 @@ object Innertube {
     private fun authUserFor(session: SessionScope?): String =
         channelOverride?.authUser ?: session?.authUser ?: "0"
 
+    /** Snapshot of the signed-in session identity for atomic transfer to InnerTubeX. */
+    internal data class SessionIdentity(
+        val cookie: String?,
+        val dataSyncId: String?,
+        val pageId: String?,
+        val authUser: String,
+    )
+
+    /** Atomic snapshot of the active signed-in session (respecting any chosen brand channel). */
+    internal fun currentSessionIdentity(): SessionIdentity {
+        val activeCookie = cookie
+        if (activeCookie.isNullOrBlank()) {
+            return SessionIdentity(cookie = null, dataSyncId = null, pageId = null, authUser = "0")
+        }
+        val activeScope = scope
+        return SessionIdentity(
+            cookie = activeCookie,
+            dataSyncId = dataSyncIdFor(activeScope),
+            pageId = pageIdFor(activeScope),
+            authUser = authUserFor(activeScope),
+        )
+    }
+
     /**
      * The WEB_REMIX version to claim, live if the shell has been read.
      *

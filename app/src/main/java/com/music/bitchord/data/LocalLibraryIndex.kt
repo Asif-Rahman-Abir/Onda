@@ -295,7 +295,19 @@ internal object LocalLibraryIndex {
 
         lock.withLock {
             if (mutableClearing.value) return@withLock
-            mutableSongs.value = mutableSongs.value.map { s -> findReplacement(s) ?: s }
+            var changed = false
+            mutableSongs.value = mutableSongs.value.map { s ->
+                val repl = findReplacement(s)
+                if (repl != null) {
+                    if (repl != s) changed = true
+                    repl
+                } else {
+                    s
+                }
+            }
+            // Evict groupByIdCache and list caches immediately when a song changed so open or
+            // reopened album/artist pages reflect edited track numbers, tags, and release order.
+            if (changed) LocalGroups.clearCaches()
             val saved = read(appContext) ?: return@withLock
             val nextEntries = saved.entries.map { entry ->
                 val repl = findReplacement(entry.song)

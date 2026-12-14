@@ -33,10 +33,15 @@ object EnhancedLrc {
         // caller is better served parsing it as one.
         if (rows.none { it.words.isNotEmpty() }) return emptyList()
 
-        return rows.mapIndexedNotNull { index, row ->
+        val parsed = ArrayList<Pair<LyricLine, String?>>(rows.size)
+        rows.forEachIndexed { index, row ->
+            val leadingAgent = extractVoiceAgentPrefix(row.plain)
             if (row.words.isEmpty()) {
-                val text = decodeEntities(row.plain)
-                return@mapIndexedNotNull if (text.isEmpty()) null else LyricLine(row.timeMs, text)
+                val decoded = decodeEntities(row.plain)
+                val agent = leadingAgent ?: extractVoiceAgentPrefix(decoded)
+                val cleanText = stripLeadingVoicePrefix(decoded)
+                if (cleanText.isNotEmpty()) parsed += LyricLine(row.timeMs, cleanText) to agent
+                return@forEachIndexed
             }
             // A word runs until the next one starts; the last runs until the
             // next line does. Without a next line — the closing word of the
@@ -51,14 +56,30 @@ object EnhancedLrc {
                 val wordEnd = row.words.getOrNull(i + 1)?.let { stamp(it) } ?: lineEnd
                 TimedRun(wordStart, wordEnd, decodeEntities(match.groupValues[4]))
             }
-            val words = wordsFromRuns(runs)
-            if (words.isEmpty()) return@mapIndexedNotNull null
-            LyricLine(
-                timeMs = minOf(row.timeMs, words.first().startMs),
-                text = words.joinToString(" ") { it.text },
-                words = words,
+            val rawWords = wordsFromRuns(runs)
+            if (rawWords.isEmpty()) return@forEachIndexed
+            val rawText = rawWords.joinToString(" ") { it.text }
+            val agent = leadingAgent ?: extractVoiceAgentPrefix(rawText)
+            val cleanWords = stripWordVoicePrefix(rawWords)
+            val cleanText = stripLeadingVoicePrefix(rawText)
+            if (cleanText.isEmpty()) return@forEachIndexed
+            val line = LyricLine(
+                timeMs = minOf(row.timeMs, cleanWords.firstOrNull()?.startMs ?: row.timeMs),
+                text = cleanText,
+                words = cleanWords,
             )
-        }.withInstrumentalGaps()
+            parsed += line to agent
+        }
+        val withSides = if (parsed.any { it.second != null }) {
+            val sides = lineAlignments(parsed.map { it.second }, emptyMap())
+            parsed.mapIndexed { idx, (line, _) ->
+                val side = sides[idx]
+                if (side == line.alignment) line else line.copy(alignment = side)
+            }
+        } else {
+            parsed.map { it.first }
+        }
+        return withSides.withInstrumentalGaps()
     }
 
     private class Row(val timeMs: Long, val words: List<MatchResult>, val plain: String)

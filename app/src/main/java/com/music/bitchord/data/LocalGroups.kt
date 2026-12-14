@@ -176,7 +176,7 @@ object LocalGroups {
         }
         val group = parse(browseId) ?: return emptyList()
         return when (group.kind) {
-            ALBUM -> folderSongs.filter { it.albumName == group.name }.sortedForAlbum()
+            ALBUM -> folderSongs.filter { it.albumName?.trim().equals(group.name.trim(), ignoreCase = true) }.sortedForAlbum()
             RELEASE -> {
                 val keys = releaseKeysFor(folderSongs)
                 folderSongs.filter { keys[it] == group.name }.sortedForAlbum()
@@ -242,9 +242,12 @@ object LocalGroups {
         val claimed = asked.mapTo(HashSet()) { it.title.lowercase(Locale.ROOT) }
         val releaseKeys = if (folderId == "local:all") releaseKeysFor(songs) else null
         val derived = songs
-            .groupBy { if (releaseKeys != null) releaseKeys[it] else it.albumName }
+            .groupBy {
+                if (releaseKeys != null) releaseKeys[it]
+                else it.albumName?.trim()?.takeIf(String::isNotEmpty)?.lowercase(Locale.ROOT)
+            }
             .mapNotNull { (key, group) ->
-                val name = group.first().albumName ?: singlesTitle
+                val name = group.first().albumName?.trim()?.takeIf(String::isNotEmpty) ?: singlesTitle
                 // Null is every track that never said what release it was off,
                 // and there is no row to draw for "no album" — those are the
                 // Songs tab's and nothing else's.
@@ -1118,6 +1121,11 @@ internal fun List<LocalGroup>.sortedLocalGroups(
 fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
     val alphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false)
     val byTitle = Comparator<Song> { first, second -> alphabet.compare(first.title, second.title) }
+    val byAlbumTrack = compareBy<Song> { it.albumName.isNullOrBlank() }
+        .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
+        .thenBy { it.localDiscNumber ?: 1 }
+        .thenBy { it.trackNumber ?: Int.MAX_VALUE }
+        .then(byTitle).thenBy { it.videoId }
     return when (order) {
         LocalMusicSort.TITLE_ASC -> sortedWith(byTitle.thenBy { it.videoId })
         LocalMusicSort.TITLE_DESC -> sortedWith(byTitle.reversed().thenBy { it.videoId })
@@ -1140,28 +1148,22 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
         LocalMusicSort.GENRE_ASC -> sortedWith(
             compareBy<Song> { it.localGenre.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(a.localGenre.orEmpty().trim(), b.localGenre.orEmpty().trim()) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.GENRE_DESC -> sortedWith(
             compareBy<Song> { it.localGenre.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(b.localGenre.orEmpty().trim(), a.localGenre.orEmpty().trim()) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.ARTIST_ASC -> sortedWith(
             Comparator<Song> { a, b -> alphabet.compare(a.artist, b.artist) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.ARTIST_DESC -> sortedWith(
             Comparator<Song> { a, b -> alphabet.compare(b.artist, a.artist) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
-        LocalMusicSort.ALBUM_ASC -> sortedWith(
-            compareBy<Song> { it.albumName.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
-                .thenBy { it.localDiscNumber ?: 1 }
-                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
+        LocalMusicSort.ALBUM_ASC -> sortedWith(byAlbumTrack)
         LocalMusicSort.ALBUM_DESC -> sortedWith(
             compareBy<Song> { it.albumName.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(b.albumName.orEmpty(), a.albumName.orEmpty()) }
@@ -1171,11 +1173,11 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
         )
         LocalMusicSort.YEAR_DESC -> sortedWith(
             compareByDescending<Song> { it.localYear ?: Int.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.YEAR_ASC -> sortedWith(
             compareBy<Song> { it.localYear ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byAlbumTrack),
         )
         LocalMusicSort.DURATION_DESC -> sortedWith(
             compareByDescending<Song> { parseDurationSeconds(it.durationText) ?: -1 }
@@ -1246,20 +1248,23 @@ private fun List<Song>.sortedByTitle(): List<Song> {
 fun List<Song>.sortedForAlbum(): List<Song> {
     if (none { it.trackNumber != null }) return this
     return sortedWith(
-        compareBy<Song> { it.localDiscNumber ?: 1 }.thenBy { it.trackNumber ?: Int.MAX_VALUE }
+        compareBy<Song> { it.trackNumber == null }
+            .thenBy { it.localDiscNumber ?: 1 }
+            .thenBy { it.trackNumber ?: Int.MAX_VALUE }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
     )
 }
 
 /**
  * Whether a track list is one album's own tracks rather than an artist's mixed
- * rows: every song names the same album and at least one carries a tag number.
- * Only then does a numbered row show the tag's number rather than its place.
+ * rows: every song names the same album (case/whitespace-normalized) and at
+ * least one carries a tag number. Only then does a numbered row show the tag's
+ * number rather than its place.
  */
 fun List<Song>.useTrackTags(): Boolean {
     if (isEmpty() || none { it.trackNumber != null }) return false
-    val album = first().albumName ?: return false
-    return all { it.albumName == album }
+    val album = first().albumName?.trim()?.takeIf(String::isNotEmpty)?.lowercase(Locale.ROOT) ?: return false
+    return all { it.albumName?.trim()?.lowercase(Locale.ROOT) == album }
 }
 
 

@@ -2899,9 +2899,22 @@ internal fun List<Song>.sortedForDetail(
     alphabet: LocalAlphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false),
 ): List<Song> {
     val byTitle = Comparator<Song> { a, b -> alphabet.compare(a.title, b.title) }
+    val byAlbumTrack = compareBy<Song> { it.albumName.isNullOrBlank() }
+        .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
+        .thenBy { it.localDiscNumber ?: 1 }
+        .thenBy { it.trackNumber ?: Int.MAX_VALUE }
+        .then(byTitle).thenBy { it.videoId }
+    // Keep album -> disc -> track order for local/tagged libraries; preserve pure
+    // alphabetical tie-breaking on online playlists whose tracks carry no track numbers.
+    val secondaryOrder = if (any { it.trackNumber != null || it.localDiscNumber != null }) {
+        byAlbumTrack
+    } else {
+        byTitle.thenBy { it.videoId }
+    }
     return when (sort) {
         SongSort.DEFAULT -> this
-        // Group multi-disc albums by disc number first, then track number.
+        // Group by album (no-op on a single album, prevents interleaving Track 1s on
+        // Album Artist / Artist pages), then disc number, then track number.
         // Untagged rows go after tagged ones in their original order.
         SongSort.TRACK_NUMBER -> if (none { it.trackNumber != null }) {
             this
@@ -2909,6 +2922,8 @@ internal fun List<Song>.sortedForDetail(
             withIndex()
                 .sortedWith(
                     compareBy<IndexedValue<Song>> { (_, song) -> song.trackNumber == null }
+                        .thenBy { (_, song) -> song.albumName.isNullOrBlank() }
+                        .thenComparator { (_, a), (_, b) -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
                         .thenBy { (_, song) -> song.localDiscNumber ?: 1 }
                         .thenBy { (_, song) -> song.trackNumber ?: Int.MAX_VALUE }
                         .thenBy { (position, _) -> position },
@@ -2919,19 +2934,13 @@ internal fun List<Song>.sortedForDetail(
         SongSort.TITLE_DESC -> sortedWith(byTitle.reversed().thenBy { it.videoId })
         SongSort.ARTIST_ASC -> sortedWith(
             Comparator<Song> { a, b -> alphabet.compare(a.artist, b.artist) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(secondaryOrder),
         )
         SongSort.ARTIST_DESC -> sortedWith(
             Comparator<Song> { a, b -> alphabet.compare(b.artist, a.artist) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(secondaryOrder),
         )
-        SongSort.ALBUM_ASC -> sortedWith(
-            compareBy<Song> { it.albumName.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
-                .thenBy { it.localDiscNumber ?: 1 }
-                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
+        SongSort.ALBUM_ASC -> sortedWith(byAlbumTrack)
         SongSort.ALBUM_DESC -> sortedWith(
             compareBy<Song> { it.albumName.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(b.albumName.orEmpty(), a.albumName.orEmpty()) }
@@ -2942,20 +2951,20 @@ internal fun List<Song>.sortedForDetail(
         SongSort.GENRE_ASC -> sortedWith(
             compareBy<Song> { it.localGenre.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(a.localGenre.orEmpty().trim(), b.localGenre.orEmpty().trim()) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(secondaryOrder),
         )
         SongSort.GENRE_DESC -> sortedWith(
             compareBy<Song> { it.localGenre.isNullOrBlank() }
                 .thenComparator { a, b -> alphabet.compare(b.localGenre.orEmpty().trim(), a.localGenre.orEmpty().trim()) }
-                .then(byTitle).thenBy { it.videoId },
+                .then(secondaryOrder),
         )
         SongSort.YEAR_DESC -> sortedWith(
             compareByDescending<Song> { it.localYear ?: Int.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(secondaryOrder),
         )
         SongSort.YEAR_ASC -> sortedWith(
             compareBy<Song> { it.localYear ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(secondaryOrder),
         )
         SongSort.DATE_ADDED_ASC -> withIndex()
             .sortedWith(compareBy<IndexedValue<Song>> { (position, song) ->

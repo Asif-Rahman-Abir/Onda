@@ -81,7 +81,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -302,8 +301,8 @@ fun SongRow(
      * repeat the same cover — an album's own track listing.
      */
     trackNumber: Int? = null,
-    /** Primary title color (defaults to [LocalContentColor], white on dark detail meshes). */
-    titleColor: Color = LocalContentColor.current,
+    /** Primary title color (defaults to [MaterialTheme.colorScheme.onBackground]; detail meshes pass `palette.onBackground`). */
+    titleColor: Color = MaterialTheme.colorScheme.onBackground,
     /**
      * The artist line, and the track number when there is one.
      *
@@ -499,7 +498,7 @@ private fun SongRowContent(
     onMore: (() -> Unit)?,
     modifier: Modifier = Modifier,
     trackNumber: Int? = null,
-    titleColor: Color = LocalContentColor.current,
+    titleColor: Color = MaterialTheme.colorScheme.onBackground,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     downloadedTint: Color? = MaterialTheme.colorScheme.primary,
     isCurrent: Boolean = false,

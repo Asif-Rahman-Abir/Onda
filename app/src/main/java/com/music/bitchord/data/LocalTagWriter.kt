@@ -137,6 +137,9 @@ object LocalTagWriter {
             }
             val ok = runCatching { writeViaContentUri(context, contentUri, ext!!, tags) }.getOrDefault(false)
             if (ok) {
+                if (file != null) {
+                    MediaScannerConnection.scanFile(context.applicationContext, arrayOf(file.path), null, null)
+                }
                 val key = updatedSong.localUri ?: updatedSong.videoId
                 clearTextOverridesPreservingArtwork(key, updatedSong.videoId)
                 LocalLibraryIndex.updateSongInPlace(context, updatedSong, newLastModifiedMs = System.currentTimeMillis())
@@ -990,25 +993,16 @@ object LocalTagWriter {
 
     private fun rewriteMp4Bytes(file: File, tags: EditableTags): ByteArray? {
         if (file.length() > maxMp4DirectBytes()) return null
-        val existingCover = runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(file.path)
-                retriever.embeddedPicture
-            } finally {
-                runCatching { retriever.release() }
-            }
-        }.getOrNull()
-        val isPng = existingCover != null && existingCover.size >= 4 &&
-            existingCover[0] == 0x89.toByte() && existingCover[1] == 0x50.toByte()
-        return Mp4Tagger.tag(
+        return Mp4Tagger.replaceTagsOrNull(
             bytes = file.readBytes(),
             title = tags.title,
             artist = tags.artist,
-            album = tags.album.ifBlank { null },
-            lyrics = null,
-            cover = existingCover,
-            coverIsPng = isPng,
+            album = tags.album.trim().ifBlank { null },
+            albumArtist = tags.albumArtist.trim().ifBlank { null },
+            trackNumber = tags.trackNumber,
+            discNumber = tags.discNumber,
+            genre = tags.genre.trim().ifBlank { null },
+            year = tags.year.trim().ifBlank { null },
         )
     }
 

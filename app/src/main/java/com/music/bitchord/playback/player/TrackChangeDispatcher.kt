@@ -240,11 +240,9 @@ internal class TrackChangeDispatcher(host: TrackChangeDispatcherHost) : TrackCha
         val newSong = mediaItem?.toSong()
         val durationMs = exoPlayer.duration.takeIf { it > 0 }
 
-        // ListenBrainz: submit finished for old song, playing_now for new song.
-        // The finished listen only counts when the track actually ended —
-        // an auto-advance, a repeat, or a crossfade at the very end. A
-        // manual skip (SEEK) means the song wasn't listened to, so it must
-        // not be scrobbled.
+        // ListenBrainz: submit finished for old song (when it ended naturally or
+        // reached ListenBrainz's ≥50% / ≥4-minute threshold) and playing_now for
+        // the new song.
         val ended = previousEnded
         val prevSong = presence.listeningSong
         val prevDurMs = presence.listeningDurationMs
@@ -272,7 +270,7 @@ internal class TrackChangeDispatcher(host: TrackChangeDispatcherHost) : TrackCha
                 }
             }
         }
-        presence.onTrackListen(newSong, durationMs, exoPlayer.isPlaying, ended)
+        presence.onTrackListen(newSong, durationMs, exoPlayer.isPlaying, ended, prevPlayedMs)
 
         // The renderer is still configured for the track that just ended at
         // this point. Clear its measurements before Discord takes its snapshot

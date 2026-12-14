@@ -2,11 +2,13 @@ package com.music.bitchord.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -188,14 +190,18 @@ fun BitChordTheme(
     amoled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val scheme = if (amoled) AmoledColors else if (darkTheme) DarkColors else LightColors
     MaterialTheme(
-        colorScheme = if (amoled) AmoledColors else if (darkTheme) DarkColors else LightColors,
+        colorScheme = scheme,
         typography = when (font) {
             AppFont.DEFAULT -> BitChordTypography
             AppFont.LEGACY -> LegacyTypography
         },
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides scheme.onBackground) {
+            content()
+        }
+    }
 }
 
 /**

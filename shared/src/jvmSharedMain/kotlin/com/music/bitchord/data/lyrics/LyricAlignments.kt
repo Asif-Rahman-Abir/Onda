@@ -71,3 +71,93 @@ internal fun lineAlignments(
         if (it == LyricAlignment.Start) LyricAlignment.End else LyricAlignment.Start
     }
 }
+
+private val VOICE_AGENT_PREFIX = Regex("""^\s*(v\d{1,4})\s*:\s*""", RegexOption.IGNORE_CASE)
+private val VOICE_AGENT_BARE = Regex("""^\s*v\d{1,4}\s*$""", RegexOption.IGNORE_CASE)
+
+internal fun extractVoiceAgentPrefix(text: String): String? =
+    VOICE_AGENT_PREFIX.find(text)?.groupValues?.get(1)?.lowercase()
+
+internal fun stripLeadingVoicePrefix(text: String): String {
+    val match = VOICE_AGENT_PREFIX.find(text) ?: return text
+    return text.substring(match.range.last + 1).trimStart()
+}
+
+internal fun stripWordVoicePrefix(words: List<LyricWord>): List<LyricWord> {
+    if (words.isEmpty()) return words
+    val first = words.first()
+    val match = VOICE_AGENT_PREFIX.find(first.text)
+    if (match != null) {
+        val remainder = first.text.substring(match.range.last + 1).trimStart()
+        return if (remainder.isEmpty()) {
+            words.drop(1)
+        } else {
+            listOf(first.copy(text = remainder)) + words.drop(1)
+        }
+    }
+    if (words.size >= 2 && VOICE_AGENT_BARE.matches(first.text) && words[1].text.startsWith(":")) {
+        val second = words[1]
+        val remainder = second.text.substring(1).trimStart()
+        return if (remainder.isEmpty()) {
+            words.drop(2)
+        } else {
+            listOf(second.copy(text = remainder)) + words.drop(2)
+        }
+    }
+    return words
+}
+
+/**
+ * Strips Apple/TTML voice-agent prefixes (`v1:`, `v2:`, `v1000:`, `v2000:`)
+ * that LRC exports embed at the start of sung lines, and — when the list does
+ * not already carry structural duet alignment — feeds the extracted voice IDs
+ * into [lineAlignments] so duets keep left/right layout without leaking raw
+ * agent tags into the displayed lyrics.
+ */
+internal fun List<LyricLine>.stripVoiceAgentPrefixes(): List<LyricLine> {
+    if (isEmpty()) return this
+    var anyPrefix = false
+    val singers = ArrayList<String?>(size)
+    val cleaned = ArrayList<LyricLine>(size)
+    for (line in this) {
+        val match = VOICE_AGENT_PREFIX.find(line.text)
+        val agent = match?.groupValues?.get(1)?.lowercase()
+        val strippedLine = if (match != null) {
+            anyPrefix = true
+            val newText = line.text.substring(match.range.last + 1).trimStart()
+            val newWords = stripWordVoicePrefix(line.words)
+            line.copy(text = newText, words = newWords)
+        } else {
+            line
+        }
+        val bg = strippedLine.background
+        val finalLine = if (bg != null) {
+            val bgMatch = VOICE_AGENT_PREFIX.find(bg.text)
+            if (bgMatch != null) {
+                anyPrefix = true
+                strippedLine.copy(
+                    background = bg.copy(
+                        text = bg.text.substring(bgMatch.range.last + 1).trimStart(),
+                        words = stripWordVoicePrefix(bg.words),
+                    ),
+                )
+            } else {
+                strippedLine
+            }
+        } else {
+            strippedLine
+        }
+        // If a line's entire body was just a bare `v1:` tag with no lyric text, drop it.
+        if (match != null && finalLine.text.isEmpty() && finalLine.background == null) continue
+        singers += agent
+        cleaned += finalLine
+    }
+    if (!anyPrefix) return this
+    val alreadyAligned = cleaned.any { it.alignment != LyricAlignment.Start }
+    if (alreadyAligned || singers.all { it == null }) return cleaned
+    val sides = lineAlignments(singers, emptyMap())
+    return cleaned.mapIndexed { index, line ->
+        val side = sides[index]
+        if (side == line.alignment) line else line.copy(alignment = side)
+    }
+}

@@ -95,41 +95,188 @@ object Mp4Tagger {
         cover: ByteArray?,
         coverIsPng: Boolean = false,
     ): ByteArray {
-        val hasNewCover = cover != null && cover.isNotEmpty()
-        val moov = runCatching {
+        val newItems = if (cover != null && cover.isNotEmpty()) {
+            listOf(coverItem(cover, coverIsPng))
+        } else {
+            emptyList()
+        }
+        return replaceIlstAtoms(bytes, removeTypes = setOf("covr"), newItems = newItems)
+    }
+
+    /**
+     * Replaces editable text/numeric metadata atoms (`©nam`, `©ART`, `©alb`, `aART`, `trkn`,
+     * `disk`, `©gen`, `gnre`, `©day`) inside every existing `moov/udta/meta/ilst` while
+     * preserving untouched atoms (`covr`, `©lyr`, word lyrics, ReplayGain `----`, etc.)
+     * verbatim and patching `stco`/`co64` offsets by the exact signed byte delta.
+     *
+     * When no `udta/meta/ilst` exists yet and at least one tag is non-empty, inserts a fresh
+     * `udta/meta/ilst`. Returns [bytes] unchanged on any unrecognized box layout.
+     */
+    fun replaceTags(
+        bytes: ByteArray,
+        title: String,
+        artist: String,
+        album: String?,
+        albumArtist: String? = null,
+        trackNumber: Int? = null,
+        discNumber: Int? = null,
+        genre: String? = null,
+        year: String? = null,
+    ): ByteArray = replaceTagsOrNull(
+        bytes = bytes,
+        title = title,
+        artist = artist,
+        album = album,
+        albumArtist = albumArtist,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        genre = genre,
+        year = year,
+    ) ?: bytes
+
+    /**
+     * Same as [replaceTags], but returns `null` when [bytes] lacks a valid `moov` box or
+     * rewriting fails so callers (e.g. [com.music.bitchord.data.LocalTagWriter]) can fall back
+     * instead of treating an unmodified buffer as a successful write.
+     */
+    fun replaceTagsOrNull(
+        bytes: ByteArray,
+        title: String,
+        artist: String,
+        album: String?,
+        albumArtist: String? = null,
+        trackNumber: Int? = null,
+        discNumber: Int? = null,
+        genre: String? = null,
+        year: String? = null,
+    ): ByteArray? {
+        val existingTrackTotal = readExistingPairTotal(bytes, "trkn")
+        val existingDiscTotal = readExistingPairTotal(bytes, "disk")
+        val newItems = mutableListOf<ByteArray>()
+        if (title.isNotBlank()) newItems += textItem("©nam", title.trim())
+        if (artist.isNotBlank()) newItems += textItem("©ART", artist.trim())
+        if (!album.isNullOrBlank()) newItems += textItem("©alb", album.trim())
+        if (!albumArtist.isNullOrBlank()) newItems += textItem("aART", albumArtist.trim())
+        if (trackNumber != null && trackNumber in 1..65535) {
+            newItems += pairItem("trkn", trackNumber, total = existingTrackTotal, payloadBytes = 8)
+        }
+        if (discNumber != null && discNumber in 1..65535) {
+            newItems += pairItem("disk", discNumber, total = existingDiscTotal, payloadBytes = 6)
+        }
+        if (!genre.isNullOrBlank()) newItems += textItem("©gen", genre.trim())
+        if (!year.isNullOrBlank()) newItems += textItem("©day", year.trim())
+        return replaceIlstAtomsOrNull(bytes, removeTypes = EDITABLE_TAG_ATOMS, newItems = newItems)
+    }
+
+    private val EDITABLE_TAG_ATOMS = setOf("©nam", "©ART", "©alb", "aART", "trkn", "disk", "©gen", "gnre", "©day")
+
+    /** Reads the 16-bit total count (bytes 4..5 of a `trkn`/`disk` `data` payload) if present, else 0. */
+    private fun readExistingPairTotal(bytes: ByteArray, atomType: String): Int = runCatching {
+        val moov = parseBoxes(bytes, 0, bytes.size).firstOrNull { it.type == "moov" } ?: return 0
+        for (u in parseBoxes(bytes, moov.contentOffset, moov.end)) {
+            if (u.type != "udta") continue
+            val m = parseBoxes(bytes, u.contentOffset, u.end).firstOrNull { it.type == "meta" } ?: continue
+            val off = metaChildrenOffset(bytes, m) ?: continue
+            val ilst = parseBoxes(bytes, off, m.end).firstOrNull { it.type == "ilst" } ?: continue
+            val atom = parseBoxes(bytes, ilst.contentOffset, ilst.end).firstOrNull { it.type == atomType } ?: continue
+            val data = parseBoxes(bytes, atom.contentOffset, atom.end).firstOrNull { it.type == "data" } ?: continue
+            val payloadStart = data.contentOffset + 8
+            if (payloadStart + 6 <= data.end) {
+                val total = ((bytes[payloadStart + 4].toInt() and 0xFF) shl 8) or
+                    (bytes[payloadStart + 5].toInt() and 0xFF)
+                if (total in 1..65535) return total
+            }
+        }
+        0
+    }.getOrDefault(0)
+
+    private fun metaChildrenOffset(bytes: ByteArray, meta: BoxRef): Int? {
+        if (meta.contentOffset + 8 <= meta.end) {
+            val quickTimeChild = String(bytes, meta.contentOffset + 4, 4, Charsets.ISO_8859_1)
+            if (quickTimeChild == "hdlr" || quickTimeChild == "ilst") return meta.contentOffset
+        }
+        return if (meta.contentOffset + 4 <= meta.end) meta.contentOffset + 4 else null
+    }
+
+    private fun replaceIlstAtoms(
+        bytes: ByteArray,
+        removeTypes: Set<String>,
+        newItems: List<ByteArray>,
+    ): ByteArray = replaceIlstAtomsOrNull(bytes, removeTypes, newItems) ?: bytes
+
+    private fun replaceIlstAtomsOrNull(
+        bytes: ByteArray,
+        removeTypes: Set<String>,
+        newItems: List<ByteArray>,
+    ): ByteArray? {
+        val initialMoov = runCatching {
             parseBoxes(bytes, 0, bytes.size).firstOrNull { it.type == "moov" }
-        }.getOrNull() ?: return bytes
+        }.getOrNull() ?: return null
 
         return runCatching {
-            val moovChildren = parseBoxes(bytes, moov.contentOffset, moov.end)
-            val udta = moovChildren.firstOrNull { it.type == "udta" }
-            val meta = udta?.let { u ->
-                parseBoxes(bytes, u.contentOffset, u.end).firstOrNull { it.type == "meta" }
-            }
-            val ilst = meta?.let { m ->
-                // `meta` is a FullBox: 4 bytes of version/flags precede its children.
-                if (m.contentOffset + 4 <= m.end) {
-                    parseBoxes(bytes, m.contentOffset + 4, m.end).firstOrNull { it.type == "ilst" }
-                } else null
-            }
-
-            if (udta != null && meta != null && ilst != null) {
-                val children = parseBoxes(bytes, ilst.contentOffset, ilst.end)
-                val kept = ArrayList<ByteArray>(children.size + 1)
-                for (child in children) {
-                    if (child.type != "covr") {
-                        kept.add(bytes.copyOfRange(child.offset, child.end))
+            val udtaCount = parseBoxes(bytes, initialMoov.contentOffset, initialMoov.end)
+                .count { u ->
+                    u.type == "udta" && parseBoxes(bytes, u.contentOffset, u.end).any { m ->
+                        m.type == "meta" && metaChildrenOffset(bytes, m)?.let { off ->
+                            parseBoxes(bytes, off, m.end).any { it.type == "ilst" }
+                        } == true
                     }
                 }
-                if (hasNewCover) {
-                    kept.add(coverItem(cover!!, coverIsPng))
+
+            if (udtaCount == 0) {
+                return@runCatching if (newItems.isNotEmpty()) {
+                    insert(bytes, initialMoov, udtaAtom(metaAtom(ilstAtom(newItems))))
+                } else {
+                    bytes
                 }
+            }
+
+            // Update every `udta/meta/ilst` in reverse offset order so even files previously
+            // given a duplicate `udta` never leave stale `trkn`/`©nam` atoms behind.
+            var current = bytes
+            for (targetIndex in (udtaCount - 1) downTo 0) {
+                val moov = parseBoxes(current, 0, current.size).firstOrNull { it.type == "moov" }
+                    ?: return@runCatching null
+                var seen = 0
+                var targetUdta: BoxRef? = null
+                var targetMeta: BoxRef? = null
+                var targetIlst: BoxRef? = null
+                for (u in parseBoxes(current, moov.contentOffset, moov.end)) {
+                    if (u.type != "udta") continue
+                    val m = parseBoxes(current, u.contentOffset, u.end).firstOrNull { it.type == "meta" } ?: continue
+                    val off = metaChildrenOffset(current, m) ?: continue
+                    val ilst = parseBoxes(current, off, m.end).firstOrNull { it.type == "ilst" } ?: continue
+                    if (seen == targetIndex) {
+                        targetUdta = u
+                        targetMeta = m
+                        targetIlst = ilst
+                        break
+                    }
+                    seen++
+                }
+                val udta = targetUdta ?: continue
+                val meta = targetMeta ?: continue
+                val ilst = targetIlst ?: continue
+
+                val children = parseBoxes(current, ilst.contentOffset, ilst.end)
+                val kept = ArrayList<ByteArray>(children.size + if (targetIndex == 0) newItems.size else 0)
+                for (child in children) {
+                    if (child.type !in removeTypes) {
+                        kept.add(current.copyOfRange(child.offset, child.end))
+                    }
+                }
+                // Write the new atoms only into the primary `ilst`; strip stale copies from any
+                // duplicate `udta` boxes without duplicating artwork (`covr`) or tags.
+                if (targetIndex == 0) {
+                    kept.addAll(newItems)
+                }
+
                 val newIlst = ilstAtom(kept)
                 val delta = newIlst.size - ilst.size
-                val result = ByteArray(bytes.size + delta)
-                bytes.copyInto(result, 0, 0, ilst.offset)
+                val result = ByteArray(current.size + delta)
+                current.copyInto(result, 0, 0, ilst.offset)
                 newIlst.copyInto(result, ilst.offset)
-                bytes.copyInto(result, ilst.offset + newIlst.size, ilst.end, bytes.size)
+                current.copyInto(result, ilst.offset + newIlst.size, ilst.end, current.size)
 
                 fun updateBoxSize(box: BoxRef) {
                     if (box.rawSize32 == 0L) return
@@ -147,7 +294,7 @@ object Mp4Tagger {
 
                 if (delta != 0) {
                     val updatedMoov = parseBoxes(result, 0, result.size).firstOrNull { it.type == "moov" }
-                        ?: return@runCatching bytes
+                        ?: return@runCatching null
                     val offsetBoxes = mutableListOf<BoxRef>()
                     collectOffsetBoxes(result, updatedMoov, offsetBoxes)
                     offsetBoxes.forEach { box ->
@@ -157,13 +304,10 @@ object Mp4Tagger {
                         }
                     }
                 }
-                result
-            } else if (hasNewCover) {
-                insert(bytes, moov, udtaAtom(metaAtom(ilstAtom(listOf(coverItem(cover!!, coverIsPng))))))
-            } else {
-                bytes
+                current = result
             }
-        }.getOrDefault(bytes)
+            current
+        }.getOrNull()
     }
 
     private fun insert(bytes: ByteArray, moov: BoxRef, udta: ByteArray): ByteArray {
@@ -298,6 +442,19 @@ object Mp4Tagger {
     /** Type indicator 13 = JPEG, 14 = PNG. */
     private fun coverItem(image: ByteArray, isPng: Boolean): ByteArray =
         box("covr", dataAtom(if (isPng) 14 else 13, image))
+
+    /**
+     * Binary iTunes integer pair atom (`trkn` = 8-byte payload, `disk` = 6-byte payload):
+     * 2 bytes padding + big-endian uint16 [number] + big-endian uint16 [total] (+ 2 bytes padding for `trkn`).
+     */
+    private fun pairItem(fourCc: String, number: Int, total: Int = 0, payloadBytes: Int): ByteArray {
+        val payload = ByteArray(payloadBytes)
+        payload[2] = ((number ushr 8) and 0xFF).toByte()
+        payload[3] = (number and 0xFF).toByte()
+        payload[4] = ((total ushr 8) and 0xFF).toByte()
+        payload[5] = (total and 0xFF).toByte()
+        return box(fourCc, dataAtom(0, payload))
+    }
 
     /**
      * A `----` item: iTunes' escape hatch for a field it has no four-byte code
