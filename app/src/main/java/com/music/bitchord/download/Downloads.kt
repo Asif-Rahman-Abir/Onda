@@ -15,6 +15,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.music.bitchord.data.FastAudioTagReader
+import com.music.bitchord.data.LocalLibraryIndex
 import com.music.bitchord.data.innertube.StreamResolver
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.durationMillis
@@ -1244,10 +1246,88 @@ object Downloads {
 
     private val recordLock = Any()
 
+    /**
+     * Extracts `(sampleRateHz, bitsPerSample)` from a persisted [downloadFormat] badge
+     * such as `"FLAC • 96 kHz • 24-bit"`, `"OPUS • 48 kHz"`, or `"AAC • 44.1 kHz"`.
+     */
+    internal fun parseDownloadFormatSpecs(downloadFormat: String?): Pair<Int?, Int?> {
+        if (downloadFormat.isNullOrBlank()) return null to null
+        val khzMatch = DOWNLOAD_KHZ_REGEX.find(downloadFormat)
+        val sampleRateHz = khzMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+            ?.let { Math.round(it * 1_000.0).toInt() }
+            ?.takeIf { it in 8_000..11_289_600 }
+        val bitsMatch = DOWNLOAD_BITS_REGEX.find(downloadFormat)
+        val bitsPerSample = bitsMatch?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?.takeIf { it in 1..64 }
+        return sampleRateHz to bitsPerSample
+    }
+
+    private val DOWNLOAD_KHZ_REGEX = Regex("""(\d+(?:\.\d+)?)\s*kHz""", RegexOption.IGNORE_CASE)
+    private val DOWNLOAD_BITS_REGEX = Regex("""(\d+)\s*-?\s*bit""", RegexOption.IGNORE_CASE)
+
+    private fun buildIndexedLookup(): Pair<Map<String, Song>, Map<String, Song>> {
+        val indexed = LocalLibraryIndex.songs.value
+        if (indexed.isEmpty()) return emptyMap<String, Song>() to emptyMap()
+        val byUri = HashMap<String, Song>(indexed.size)
+        val byPath = HashMap<String, Song>(indexed.size)
+        for (s in indexed) {
+            s.localUri?.let { byUri.putIfAbsent(it, s) }
+            s.localPath?.let { byPath.putIfAbsent(it, s) }
+        }
+        return byUri to byPath
+    }
+
+    private fun buildDownloadedSong(
+        videoId: String,
+        meta: SavedSongMetadata,
+        uriString: String,
+        uri: Uri,
+        downloadFormat: String?,
+        dateAddedSeconds: Long?,
+        dateModifiedSeconds: Long?,
+        indexedByUri: Map<String, Song>,
+        indexedByPath: Map<String, Song>,
+    ): Song {
+        val filePath = uri.takeIf { it.scheme == "file" }?.path
+        val indexed = indexedByUri[uriString] ?: filePath?.let { indexedByPath[it] }
+        val (badgeSr, badgeBps) = parseDownloadFormatSpecs(downloadFormat)
+        val sr = indexed?.localSampleRateHz ?: badgeSr
+        val bps = indexed?.localBitsPerSample ?: badgeBps
+        val formatToken = indexed?.localFormat
+            ?: downloadFormat?.substringBefore('•')?.trim()?.takeIf { it.isNotEmpty() }
+            ?: filePath?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
+        val isHiRes = indexed?.sourceHiRes == true ||
+            FastAudioTagReader.isHiResAudio(formatToken, sr, bps)
+        return Song(
+            videoId = videoId,
+            title = meta.title,
+            artist = meta.artist,
+            thumbnailUrl = meta.thumbnailUrl,
+            durationText = meta.durationText,
+            albumName = meta.albumName,
+            localUri = uriString,
+            localPath = filePath ?: indexed?.localPath,
+            downloadFormat = downloadFormat,
+            localDateAddedSeconds = dateAddedSeconds,
+            localDateModifiedSeconds = dateModifiedSeconds,
+            trackNumber = indexed?.trackNumber,
+            localDiscNumber = indexed?.localDiscNumber,
+            localAlbumArtist = indexed?.localAlbumArtist,
+            localGenre = indexed?.localGenre,
+            localYear = indexed?.localYear,
+            localSampleRateHz = sr,
+            localBitsPerSample = bps,
+            localChannels = indexed?.localChannels,
+            localFormat = indexed?.localFormat,
+            sourceHiRes = isHiRes,
+        )
+    }
+
     /** Returns all downloaded songs whose files still exist on disk. */
     suspend fun getDownloadedSongs(context: Context): List<Song> = withContext(Dispatchers.IO) {
         val metaMap = _savedMetadata.value
         val displayNamesByUri = displayNamesByUri(_savedCopies.value)
+        val (indexedByUri, indexedByPath) = buildIndexedLookup()
         val result = mutableListOf<Song>()
         val seenUris = mutableSetOf<String>()
         val migratedAddedByUri = mutableMapOf<String, Long>()
@@ -1277,18 +1357,17 @@ object Downloads {
                         migratedFormatByUri[meta.uri] = it
                     }
                 result.add(
-                    Song(
+                    buildDownloadedSong(
                         videoId = meta.videoId,
-                        title = meta.title,
-                        artist = meta.artist,
-                        thumbnailUrl = meta.thumbnailUrl,
-                        durationText = meta.durationText,
-                        albumName = meta.albumName,
-                        localUri = meta.uri,
+                        meta = meta,
+                        uriString = meta.uri,
+                        uri = uri,
                         downloadFormat = downloadFormat,
-                        localDateAddedSeconds = dateAddedSeconds,
-                        localDateModifiedSeconds = dateModifiedSeconds,
-                    )
+                        dateAddedSeconds = dateAddedSeconds,
+                        dateModifiedSeconds = dateModifiedSeconds,
+                        indexedByUri = indexedByUri,
+                        indexedByPath = indexedByPath,
+                    ),
                 )
             } else {
                 // Prune only the missing copy; if another copy of this song
@@ -1331,6 +1410,7 @@ object Downloads {
             val metadata = _savedMetadata.value
             val saved = _saved.value
             val displayNames = displayNamesByUri(_savedCopies.value)
+            val (indexedByUri, indexedByPath) = buildIndexedLookup()
             val metadataByUri = metadata.values.associateBy { it.uri }
             val seenUris = HashSet<String>()
 
@@ -1356,17 +1436,16 @@ object Downloads {
                     persistedAddedSeconds = meta.dateAddedSeconds,
                     fileModifiedMillis = fileModifiedMillis,
                 )
-                Song(
+                buildDownloadedSong(
                     videoId = videoId,
-                    title = meta.title,
-                    artist = meta.artist,
-                    thumbnailUrl = meta.thumbnailUrl,
-                    durationText = meta.durationText,
-                    albumName = meta.albumName,
-                    localUri = uriString,
+                    meta = meta,
+                    uriString = uriString,
+                    uri = uri,
                     downloadFormat = meta.downloadFormat ?: legacyYoutubeDownloadBadge(context, uri),
-                    localDateAddedSeconds = dateAddedSeconds,
-                    localDateModifiedSeconds = dateModifiedSeconds,
+                    dateAddedSeconds = dateAddedSeconds,
+                    dateModifiedSeconds = dateModifiedSeconds,
+                    indexedByUri = indexedByUri,
+                    indexedByPath = indexedByPath,
                 )
             }
         }

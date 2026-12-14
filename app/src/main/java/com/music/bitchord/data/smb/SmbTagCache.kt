@@ -30,6 +30,7 @@ object SmbTagCache {
     internal data class CachedEntry(
         val size: Long,
         val lastModifiedMs: Long,
+        val schemaVersion: Int = 0,
         val title: String? = null,
         val artist: String? = null,
         val album: String? = null,
@@ -136,7 +137,9 @@ object SmbTagCache {
         synchronized(lock) {
             ensureLoadedLocked()
             val hit = entries[id] ?: return@synchronized null
-            if (hit.size != size || hit.lastModifiedMs != lastModifiedMs) return@synchronized null
+            if (hit.size != size || hit.lastModifiedMs != lastModifiedMs || hit.schemaVersion != FastAudioTagReader.SCHEMA_VERSION) {
+                return@synchronized null
+            }
             hit.toFastTags()
         }
 
@@ -146,6 +149,7 @@ object SmbTagCache {
             val entry = CachedEntry(
                 size = size,
                 lastModifiedMs = lastModifiedMs,
+                schemaVersion = FastAudioTagReader.SCHEMA_VERSION,
                 title = tags?.title,
                 artist = tags?.artist,
                 album = tags?.album,

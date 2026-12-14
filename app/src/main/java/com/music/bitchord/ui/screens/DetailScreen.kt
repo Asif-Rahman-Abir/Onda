@@ -185,6 +185,7 @@ import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.matchesSearch
 import com.music.bitchord.data.settings.LocalMusicSort
 import com.music.bitchord.data.recentlyAddedTracks
+import com.music.bitchord.data.sortedForDetailPage
 import com.music.bitchord.data.sortedForLibrary
 import com.music.bitchord.data.sortedLocalGroups
 import com.music.bitchord.data.useTrackTags
@@ -2897,124 +2898,7 @@ internal fun songSortForBrowseId(
 internal fun List<Song>.sortedForDetail(
     sort: SongSort,
     alphabet: LocalAlphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false),
-): List<Song> {
-    val byTitle = Comparator<Song> { a, b -> alphabet.compare(a.title, b.title) }
-    val byAlbumTrack = compareBy<Song> { it.albumName.isNullOrBlank() }
-        .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
-        .thenBy { it.localDiscNumber ?: 1 }
-        .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-        .then(byTitle).thenBy { it.videoId }
-    // Keep album -> disc -> track order for local/tagged libraries; preserve pure
-    // alphabetical tie-breaking on online playlists whose tracks carry no track numbers.
-    val secondaryOrder = if (any { it.trackNumber != null || it.localDiscNumber != null }) {
-        byAlbumTrack
-    } else {
-        byTitle.thenBy { it.videoId }
-    }
-    return when (sort) {
-        SongSort.DEFAULT -> this
-        // Group by album (no-op on a single album, prevents interleaving Track 1s on
-        // Album Artist / Artist pages), then disc number, then track number.
-        // Untagged rows go after tagged ones in their original order.
-        SongSort.TRACK_NUMBER -> if (none { it.trackNumber != null }) {
-            this
-        } else {
-            withIndex()
-                .sortedWith(
-                    compareBy<IndexedValue<Song>> { (_, song) -> song.trackNumber == null }
-                        .thenBy { (_, song) -> song.albumName.isNullOrBlank() }
-                        .thenComparator { (_, a), (_, b) -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
-                        .thenBy { (_, song) -> song.localDiscNumber ?: 1 }
-                        .thenBy { (_, song) -> song.trackNumber ?: Int.MAX_VALUE }
-                        .thenBy { (position, _) -> position },
-                )
-                .map { it.value }
-        }
-        SongSort.TITLE_ASC -> sortedWith(byTitle.thenBy { it.videoId })
-        SongSort.TITLE_DESC -> sortedWith(byTitle.reversed().thenBy { it.videoId })
-        SongSort.ARTIST_ASC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(a.artist, b.artist) }
-                .then(secondaryOrder),
-        )
-        SongSort.ARTIST_DESC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(b.artist, a.artist) }
-                .then(secondaryOrder),
-        )
-        SongSort.ALBUM_ASC -> sortedWith(byAlbumTrack)
-        SongSort.ALBUM_DESC -> sortedWith(
-            compareBy<Song> { it.albumName.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(b.albumName.orEmpty(), a.albumName.orEmpty()) }
-                .thenBy { it.localDiscNumber ?: 1 }
-                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.GENRE_ASC -> sortedWith(
-            compareBy<Song> { it.localGenre.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(a.localGenre.orEmpty().trim(), b.localGenre.orEmpty().trim()) }
-                .then(secondaryOrder),
-        )
-        SongSort.GENRE_DESC -> sortedWith(
-            compareBy<Song> { it.localGenre.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(b.localGenre.orEmpty().trim(), a.localGenre.orEmpty().trim()) }
-                .then(secondaryOrder),
-        )
-        SongSort.YEAR_DESC -> sortedWith(
-            compareByDescending<Song> { it.localYear ?: Int.MIN_VALUE }
-                .then(secondaryOrder),
-        )
-        SongSort.YEAR_ASC -> sortedWith(
-            compareBy<Song> { it.localYear ?: Int.MAX_VALUE }
-                .then(secondaryOrder),
-        )
-        SongSort.DATE_ADDED_ASC -> withIndex()
-            .sortedWith(compareBy<IndexedValue<Song>> { (position, song) ->
-                song.playlistAddedOrdinal ?: song.localDateAddedSeconds ?: (size - position).toLong()
-            }.thenByDescending { it.index })
-            .map { it.value }
-        SongSort.DATE_ADDED_DESC -> withIndex()
-            .sortedWith(compareByDescending<IndexedValue<Song>> { (position, song) ->
-                song.playlistAddedOrdinal ?: song.localDateAddedSeconds ?: (size - position).toLong()
-            }.thenBy { it.index })
-            .map { it.value }
-        SongSort.DATE_MODIFIED_ASC -> sortedWith(
-            compareBy<Song> { it.localDateModifiedSeconds ?: Long.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.DATE_MODIFIED_DESC -> sortedWith(
-            compareByDescending<Song> { it.localDateModifiedSeconds ?: Long.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.DURATION_DESC -> sortedWith(
-            compareByDescending<Song> { com.music.bitchord.data.parseDurationSeconds(it.durationText) ?: -1 }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.DURATION_ASC -> sortedWith(
-            compareBy<Song> { com.music.bitchord.data.parseDurationSeconds(it.durationText) ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.FILENAME_ASC -> sortedWith(
-            compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) {
-                it.localPath?.substringAfterLast('/') ?: it.title
-            }.then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.FILENAME_DESC -> sortedWith(
-            compareByDescending<Song, String>(String.CASE_INSENSITIVE_ORDER) {
-                it.localPath?.substringAfterLast('/') ?: it.title
-            }.then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.SAMPLE_RATE_DESC -> sortedWith(
-            compareByDescending<Song> { it.localSampleRateHz ?: 0 }
-                .thenByDescending { it.localBitsPerSample ?: 0 }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        SongSort.SAMPLE_RATE_ASC -> sortedWith(
-            compareBy<Song> { (it.localSampleRateHz ?: 0) <= 0 }
-                .thenBy { it.localSampleRateHz ?: Int.MAX_VALUE }
-                .thenBy { it.localBitsPerSample ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-    }
-}
+): List<Song> = sortedForDetailPage(sort, alphabet)
 
 /**
  * The rows a typed query leaves standing, each still carrying its place in the

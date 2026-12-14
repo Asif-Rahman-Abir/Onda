@@ -796,6 +796,12 @@ object LocalTagWriter {
         putOrRemove("DISCNUMBER", tags.discNumber?.toString())
         putOrRemove("GENRE", tags.genre)
         putOrRemove("DATE", tags.year)
+        // Always remove duplicate YEAR alias; preserve Picard ORIGINALDATE unless the user
+        // explicitly cleared the year (so a cleared year cannot snap back on rescan).
+        existingComments.keys.removeAll { it.equals("YEAR", ignoreCase = true) }
+        if (tags.year.isBlank()) {
+            existingComments.keys.removeAll { it.equals("ORIGINALDATE", ignoreCase = true) }
+        }
 
         val vorbisPayload = encodeVorbisComments(vendor, existingComments)
         // Insert VORBIS_COMMENT right after STREAMINFO (index 1)
@@ -881,6 +887,7 @@ object LocalTagWriter {
     }
 
     private val REPLACED_ID3_FRAMES = setOf("TIT2", "TPE1", "TALB", "TPE2", "TRCK", "TPOS", "TCON", "TYER", "TDRC")
+    private val FALLBACK_YEAR_ID3_FRAMES = setOf("TDOR", "TORY")
 
     internal fun rewriteMp3Stream(input: InputStream, output: OutputStream, tags: EditableTags): Boolean {
         val preservedFrames = ArrayList<Pair<String, ByteArray>>()
@@ -890,6 +897,7 @@ object LocalTagWriter {
 
         if (firstRead == 10 && prefix[0] == 'I'.code.toByte() && prefix[1] == 'D'.code.toByte() && prefix[2] == '3'.code.toByte()) {
             val major = prefix[3].toInt() and 0xFF
+            val flags = prefix[5].toInt() and 0xFF
             val tagSize = ((prefix[6].toInt() and 0x7F) shl 21) or
                 ((prefix[7].toInt() and 0x7F) shl 14) or
                 ((prefix[8].toInt() and 0x7F) shl 7) or
@@ -898,6 +906,21 @@ object LocalTagWriter {
             val tagBody = readExact(input, tagSize) ?: return false
             if (major == 3 || major == 4) {
                 var pos = 0
+                if ((flags and 0x40) != 0 && pos + 4 <= tagBody.size) {
+                    val extSize = if (major == 4) {
+                        ((tagBody[pos].toInt() and 0x7F) shl 21) or
+                            ((tagBody[pos + 1].toInt() and 0x7F) shl 14) or
+                            ((tagBody[pos + 2].toInt() and 0x7F) shl 7) or
+                            (tagBody[pos + 3].toInt() and 0x7F)
+                    } else {
+                        ((tagBody[pos].toInt() and 0xFF) shl 24) or
+                            ((tagBody[pos + 1].toInt() and 0xFF) shl 16) or
+                            ((tagBody[pos + 2].toInt() and 0xFF) shl 8) or
+                            (tagBody[pos + 3].toInt() and 0xFF)
+                    }
+                    val skip = if (major == 4) extSize else extSize + 4
+                    if (skip > 0) pos = minOf(pos + skip, tagBody.size)
+                }
                 while (pos + 10 <= tagBody.size) {
                     if (tagBody[pos] == 0.toByte()) break
                     val id = String(tagBody, pos, 4, Charsets.ISO_8859_1)
@@ -914,7 +937,7 @@ object LocalTagWriter {
                     }
                     pos += 10
                     if (frameSize <= 0 || pos + frameSize > tagBody.size) break
-                    if (id !in REPLACED_ID3_FRAMES) {
+                    if (id !in REPLACED_ID3_FRAMES && !(tags.year.isBlank() && id in FALLBACK_YEAR_ID3_FRAMES)) {
                         preservedFrames.add(id to tagBody.copyOfRange(pos, pos + frameSize))
                     }
                     pos += frameSize

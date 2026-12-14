@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -61,6 +60,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.launch
 import com.music.bitchord.R
 import com.music.bitchord.data.FastAudioTagReader
+import com.music.bitchord.data.LocalAudioMetadata
 import com.music.bitchord.data.model.Song
 import java.io.File
 import java.text.DateFormat
@@ -368,8 +368,8 @@ private fun initialDetails(song: Song): LocalSongDetails {
         albumArtist = song.localAlbumArtist,
         trackNumber = song.trackNumber,
         discNumber = song.localDiscNumber,
-        genre = null,
-        year = null,
+        genre = FastAudioTagReader.cleanId3Genre(song.localGenre, allowBareNumeric = false),
+        year = song.localYear?.takeIf { it in 1000..2999 }?.toString(),
         hasEmbeddedArt = null,
         fileName = file?.name,
         folderPath = file?.parentFile?.name,
@@ -387,49 +387,29 @@ private fun loadLocalSongDetails(context: Context, song: Song): LocalSongDetails
         ?: song.localFormat?.lowercase(Locale.ROOT)
     val fast = file?.let { FastAudioTagReader.readFile(it) }
 
-    var bitrateKbps: Int? = null
-    var genre: String? = null
-    var year: String? = null
     var hasArt: Boolean? = null
     var sr = base.sampleRateHz ?: fast?.sampleRateHz
     var bps = base.bitsPerSample ?: fast?.bitsPerSample
-    var ch = base.channels ?: fast?.channels
+    val ch = base.channels ?: fast?.channels
     var sizeBytes = base.fileSizeBytes ?: file?.length()?.takeIf { it > 0L }
 
     if (file != null && ext in setOf("flac", "mp3")) {
         hasArt = FastAudioTagReader.readEmbeddedPictureFile(file, maxBytes = 1024 * 1024) != null
     }
 
-    runCatching {
-        val retriever = MediaMetadataRetriever()
-        try {
-            val uri = song.localUri
-            if (file != null) {
-                retriever.setDataSource(file.path)
-            } else if (!uri.isNullOrBlank()) {
-                retriever.setDataSource(context, Uri.parse(uri))
-            }
-            bitrateKbps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
-                ?.toLongOrNull()?.takeIf { it > 0L }?.div(1_000L)?.toInt()
-            genre = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-                ?.trim()?.takeIf { it.isNotEmpty() }
-            year = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                ?.trim()?.takeIf { it.isNotEmpty() && it != "0" }
-            if (sr == null) {
-                sr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)
-                    ?.toIntOrNull()?.takeIf { it > 0 }
-            }
-            if (bps == null && android.os.Build.VERSION.SDK_INT >= 31) {
-                bps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE)
-                    ?.toIntOrNull()?.takeIf { it > 0 }
-            }
-            if (hasArt == null) {
-                hasArt = retriever.embeddedPicture != null
-            }
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }
+    val ret = LocalAudioMetadata.extractFromRetriever(
+        context = context,
+        file = file,
+        uriString = song.localUri,
+        includeBitrate = true,
+        includeArtworkCheck = hasArt == null,
+    )
+    val bitrateKbps = ret.bitrateKbps
+    val genre = LocalAudioMetadata.resolveGenre(song, fast, ret)
+    val year = LocalAudioMetadata.resolveYear(song, fast, ret)?.toString()
+    if (sr == null) sr = ret.sampleRateHz
+    if (bps == null) bps = ret.bitsPerSample
+    if (hasArt == null) hasArt = ret.hasEmbeddedArt
 
     if (sizeBytes == null && !song.localUri.isNullOrBlank()) {
         sizeBytes = runCatching {
