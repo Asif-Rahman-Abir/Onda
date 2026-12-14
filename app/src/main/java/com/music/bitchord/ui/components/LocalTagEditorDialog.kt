@@ -1,7 +1,6 @@
 package com.music.bitchord.ui.components
 
 import android.app.Activity
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,6 +66,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.music.bitchord.R
+import com.music.bitchord.data.FastAudioTagReader
+import com.music.bitchord.data.LocalAudioMetadata
 import com.music.bitchord.data.LocalFileOps
 import com.music.bitchord.data.LocalTagWriter
 import com.music.bitchord.data.model.Song
@@ -98,30 +99,25 @@ internal fun LocalTagEditorDialog(
     var albumArtist by remember(song.videoId) { mutableStateOf(song.localAlbumArtist.orEmpty()) }
     var trackText by remember(song.videoId) { mutableStateOf(song.trackNumber?.toString().orEmpty()) }
     var discText by remember(song.videoId) { mutableStateOf(song.localDiscNumber?.toString().orEmpty()) }
-    var genre by remember(song.videoId) { mutableStateOf(song.localGenre.orEmpty()) }
-    var year by remember(song.videoId) { mutableStateOf(song.localYear?.toString().orEmpty()) }
+    var genre by remember(song.videoId) {
+        mutableStateOf(FastAudioTagReader.cleanId3Genre(song.localGenre, allowBareNumeric = false).orEmpty())
+    }
+    var year by remember(song.videoId) {
+        mutableStateOf(song.localYear?.takeIf { it in 1000..2999 }?.toString().orEmpty())
+    }
     var saving by remember { mutableStateOf(false) }
     var showAllFilesPrompt by remember { mutableStateOf(false) }
     var pendingTags by remember { mutableStateOf<LocalTagWriter.EditableTags?>(null) }
 
     LaunchedEffect(song.videoId) {
         val (loadedGenre, loadedYear) = withContext(Dispatchers.IO) {
-            var g = ""
-            var y = ""
-            runCatching {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.canRead() }
-                    if (file != null) retriever.setDataSource(file.path)
-                    else song.localUri?.let { retriever.setDataSource(context, Uri.parse(it)) }
-                    g = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)?.trim().orEmpty()
-                    y = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                        ?.trim()?.takeIf { it != "0" }.orEmpty()
-                } finally {
-                    runCatching { retriever.release() }
-                }
-            }
-            g to y
+            val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.canRead() }
+            val ret = LocalAudioMetadata.extractFromRetriever(
+                context = context,
+                file = file,
+                uriString = song.localUri,
+            )
+            ret.genre.orEmpty() to (ret.year?.toString().orEmpty())
         }
         if (genre.isEmpty()) genre = loadedGenre
         if (year.isEmpty()) year = loadedYear

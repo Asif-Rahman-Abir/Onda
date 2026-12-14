@@ -644,56 +644,40 @@ object LocalMediaRepository {
         var discNumber = fastTags?.discNumber
         var genre = fastTags?.genre
         var year = fastTags?.year
+        var sampleRateHz = fastTags?.sampleRateHz
+        var bitsPerSample = fastTags?.bitsPerSample
         var hasVideo = false
 
-        // Fall back to MediaMetadataRetriever for containers FastAudioTagReader
-        // doesn't parse (M4A/MP4/WV/APE/WebM) or whenever video verification is needed.
+        // Fall back to the shared LocalAudioMetadata retriever contract for containers
+        // FastAudioTagReader doesn't parse (WV/APE/WebM/trailing-moov SAF MP4) or when
+        // video-track verification is required.
         val needsFallback = mustVerifyNoVideo ||
             fastTags == null ||
             (title == null && artist == null && albumName == null && durationMs <= 0L)
 
         val metadataReadable = if (needsFallback) {
-            runCatching {
-                val retriever = MediaMetadataRetriever()
-                try {
-                    if (item.uri.startsWith("file://") && item.path != null) {
-                        retriever.setDataSource(item.path)
-                    } else {
-                        retriever.setDataSource(context, Uri.parse(item.uri))
-                    }
-                    if (mustVerifyNoVideo) {
-                        val videoFlag = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO)
-                        val audioFlag = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)
-                        if (videoFlag != null || audioFlag == null) {
-                            hasVideo = true
-                        }
-                    }
-                    if (!hasVideo) {
-                        title = title ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).cleanTag()
-                        artist = artist ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).cleanTag()
-                        albumName = albumName ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).cleanTag()
-                        albumArtist = albumArtist ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST).cleanTag()
-                        if (durationMs <= 0L) {
-                            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                        }
-                        trackNumber = trackNumber ?: trackNumberFromTag(
-                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER),
-                        )
-                        discNumber = discNumber ?: trackNumberFromTag(
-                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER),
-                        )
-                        genre = genre ?: FastAudioTagReader.cleanId3Genre(
-                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE).cleanTag(),
-                        )
-                        year = year ?: FastAudioTagReader.parseYear(
-                            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE),
-                        )
-                    }
-                } finally {
-                    retriever.release()
-                }
-            }.isSuccess
+            val retrieverFile = if (item.uri.startsWith("file://") && item.path != null) File(item.path) else null
+            val ret = LocalAudioMetadata.extractFromRetriever(
+                context = context,
+                file = retrieverFile,
+                uriString = item.uri,
+                verifyNoVideo = mustVerifyNoVideo,
+            )
+            hasVideo = ret.hasVideo
+            if (!hasVideo) {
+                title = title ?: ret.title
+                artist = artist ?: ret.artist
+                albumName = albumName ?: ret.album
+                albumArtist = albumArtist ?: ret.albumArtist
+                if (durationMs <= 0L) durationMs = ret.durationMs ?: 0L
+                trackNumber = trackNumber ?: ret.trackNumber
+                discNumber = discNumber ?: ret.discNumber
+                genre = genre ?: ret.genre
+                year = year ?: ret.year
+                sampleRateHz = sampleRateHz ?: ret.sampleRateHz
+                bitsPerSample = bitsPerSample ?: ret.bitsPerSample
+            }
+            ret.readable
         } else true
 
         if (hasVideo) {
@@ -718,8 +702,6 @@ object LocalMediaRepository {
             ?: item.displayName
         val modSec = item.lastModifiedMs.takeIf { it > 0L }?.div(1_000L)
 
-        val sampleRateHz = fastTags?.sampleRateHz
-        val bitsPerSample = fastTags?.bitsPerSample
         val channels = fastTags?.channels
         val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
         val hiRes = FastAudioTagReader.isHiResAudio(ext, sampleRateHz, bitsPerSample)
@@ -765,18 +747,35 @@ object LocalMediaRepository {
      * while preserving `localSampleRateHz`, `localBitsPerSample`, `localChannels`,
      * `localFormat`, `localFileSizeBytes`, `sourceHiRes`, and ReplayGain tags.
      */
-    internal fun enrichMediaStoreSpecs(song: Song, sizeBytes: Long): Song {
+    internal fun enrichMediaStoreSpecs(song: Song, sizeBytes: Long, context: Context? = null): Song {
         val ext = song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
         val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
-        // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP4) so embedded tags,
-        // lossless specs, ReplayGain tags, and missing genre/year fields are always indexed.
+        // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP3/MP4) so embedded tags,
+        // lossless specs, ReplayGain tags, and missing genre/year/sample-rate fields are indexed.
         val readHeader = ext in setOf(
             "flac", "wav", "aiff", "aif", "dsf", "alac", "m4a",
             "mp3", "ogg", "oga", "opus", "mp4", "aac",
         )
-        val file = if (readHeader) song.localPath?.let(::File)?.takeIf { it.canRead() } else null
-        val fast = if (file != null) FastAudioTagReader.readFile(file) else null
-        return mergeMediaStoreFastTags(song, fast, formatLabel, sizeBytes)
+        val file = song.localPath?.let(::File)?.takeIf { it.canRead() }
+        val fast = if (readHeader && file != null) FastAudioTagReader.readFile(file) else null
+        val enriched = mergeMediaStoreFastTags(song, fast, formatLabel, sizeBytes)
+        if (fast != null || context == null || ext !in setOf("wv", "ape", "webm", "mka", "wma")) {
+            return enriched
+        }
+        val ret = LocalAudioMetadata.extractFromRetriever(
+            context = context,
+            file = file,
+            uriString = song.localUri,
+        )
+        val sr = enriched.localSampleRateHz ?: ret.sampleRateHz
+        val bps = enriched.localBitsPerSample ?: ret.bitsPerSample
+        return enriched.copy(
+            localGenre = enriched.localGenre ?: ret.genre,
+            localYear = enriched.localYear ?: ret.year,
+            localSampleRateHz = sr,
+            localBitsPerSample = bps,
+            sourceHiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps),
+        )
     }
 
     internal fun mergeMediaStoreFastTags(

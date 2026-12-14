@@ -109,7 +109,7 @@ internal object LocalLibraryIndex {
 
     private const val INDEX_V2_NAME = "local-music-index-v2.json"
     private const val INDEX_V1_NAME = "local-music-index-v1.json"
-    private const val TAG_SCHEMA_VERSION = 2
+    private const val TAG_SCHEMA_VERSION = FastAudioTagReader.SCHEMA_VERSION
     private const val FIRST_EMIT_COUNT = 10
     private const val FIRST_EMIT_MS = 120L
     private const val PROGRESS_BATCH_SIZE = 25
@@ -1246,7 +1246,7 @@ internal object LocalLibraryIndex {
                                 }
                             } else {
                                 val parsed = if (item.isMediaStore && item.mediaStoreSong != null) {
-                                    val enriched = LocalMediaRepository.enrichMediaStoreSpecs(item.mediaStoreSong, sizeBytes)
+                                    val enriched = LocalMediaRepository.enrichMediaStoreSpecs(item.mediaStoreSong, sizeBytes, context)
                                     LocalArtwork.decorateOne(
                                         song = enriched,
                                         sidecars = sidecars,

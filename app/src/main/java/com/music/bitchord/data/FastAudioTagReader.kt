@@ -19,6 +19,14 @@ import java.util.Locale
  */
 object FastAudioTagReader {
 
+    /**
+     * Single parser schema version shared by every persistent tag cache
+     * (`LocalLibraryIndex` and `SmbTagCache`). Bump whenever header parsing
+     * gains new formats, tags, or audio-spec extraction so cached libraries
+     * automatically refresh without wiping user data.
+     */
+    const val SCHEMA_VERSION: Int = 3
+
     data class FastTags(
         val title: String? = null,
         val artist: String? = null,
@@ -61,6 +69,7 @@ object FastAudioTagReader {
         return runCatching {
             when (ext) {
                 "flac" -> readFlacFile(file)
+                "mp3" -> readMp3File(file)
                 "m4a", "mp4", "alac", "aac" -> readMp4File(file)
                 else -> FileInputStream(file).use { fis ->
                     BufferedInputStream(fis, 16 * 1024).use { bis ->
@@ -75,7 +84,7 @@ object FastAudioTagReader {
         val ext = extension.lowercase(Locale.ROOT)
         return when (ext) {
             "flac" -> readFlac(stream)
-            "mp3" -> readId3v2(stream)
+            "mp3" -> readMp3Stream(stream)
             "dsf" -> readDsf(stream, fileSize)
             "wav" -> readWav(stream)
             "aiff", "aif" -> readAiff(stream)
@@ -470,11 +479,19 @@ object FastAudioTagReader {
         val metadataOffset = le64(dsdHeader, 20)
         val fmtChunk = readExact(stream, 52) ?: return null
         var durationMs: Long? = null
+        var sampleRateHz: Int? = null
+        var channels: Int? = null
+        var bitsPerSample: Int? = null
         if (fmtChunk[0] == 'f'.code.toByte() && fmtChunk[1] == 'm'.code.toByte() &&
             fmtChunk[2] == 't'.code.toByte() && fmtChunk[3] == ' '.code.toByte()
         ) {
+            val ch = le32(fmtChunk, 24)
             val sampleFreq = le32(fmtChunk, 28)
+            val bps = le32(fmtChunk, 32)
             val sampleCount = le64(fmtChunk, 36)
+            if (ch in 1..16) channels = ch
+            if (sampleFreq > 0) sampleRateHz = sampleFreq
+            if (bps in 1..64) bitsPerSample = bps
             if (sampleFreq > 0 && sampleCount > 0) {
                 durationMs = (sampleCount * 1_000L) / sampleFreq
             }
@@ -490,11 +507,177 @@ object FastAudioTagReader {
             }
         }
 
-        if (id3 == null && durationMs == null) return null
-        return (id3 ?: FastTags()).copy(durationMs = durationMs ?: id3?.durationMs)
+        if (id3 == null && durationMs == null && sampleRateHz == null) return null
+        return (id3 ?: FastTags()).copy(
+            durationMs = durationMs ?: id3?.durationMs,
+            sampleRateHz = sampleRateHz ?: id3?.sampleRateHz,
+            channels = channels ?: id3?.channels,
+            bitsPerSample = bitsPerSample ?: id3?.bitsPerSample,
+        )
     }
 
-    // ── ID3v2.3 / ID3v2.4 (MP3, DSF trailing tag) ─────────────────────────
+    // ── ID3v2.3 / ID3v2.4 + MPEG Audio Frame Header (MP3, DSF trailing tag) ──
+
+    private val MP3_WANTED_FRAMES = setOf(
+        "TIT2", "TPE1", "TALB", "TPE2", "TRCK", "TPOS", "TCON", "TDRC", "TYER", "TDOR", "TORY", "TXXX",
+    )
+
+    /**
+     * Seek-backed MP3 reader: O(1)-seeks past large `APIC` artwork/padding frames so
+     * `TCON`/`TDRC`/`TYER` placed after multi-MB covers are never truncated, then
+     * inspects the first valid MPEG audio frame header for exact sample rate & channels.
+     */
+    internal fun readMp3File(file: File): FastTags? = RandomAccessFile(file, "r").use { raf ->
+        val fileLen = raf.length()
+        if (fileLen < 4L) return null
+
+        var title: String? = null
+        var artist: String? = null
+        var album: String? = null
+        var albumArtist: String? = null
+        var trackNumber: Int? = null
+        var discNumber: Int? = null
+        var genre: String? = null
+        var primaryYear: Int? = null
+        var fallbackYear: Int? = null
+        var rgTrackDb: Float? = null
+        var rgAlbumDb: Float? = null
+        var rgTrackPeak: Float? = null
+        var rgAlbumPeak: Float? = null
+        var audioOffset = 0L
+
+        if (fileLen >= 10L) {
+            val header = ByteArray(10)
+            raf.readFully(header)
+            if (header[0] == 'I'.code.toByte() && header[1] == 'D'.code.toByte() && header[2] == '3'.code.toByte()) {
+                val majorVersion = header[3].toInt() and 0xFF
+                val flags = header[5].toInt() and 0xFF
+                val tagSize = syncSafe32(header, 6)
+                if (tagSize > 0) {
+                    val tagEnd = minOf(10L + tagSize.toLong(), fileLen)
+                    audioOffset = tagEnd
+                    if (majorVersion in 3..4) {
+                        var pos = 10L
+                        if ((flags and 0x40) != 0 && pos + 4L <= tagEnd) {
+                            val extBuf = ByteArray(4)
+                            raf.seek(pos)
+                            raf.readFully(extBuf)
+                            val extSize = if (majorVersion == 4) syncSafe32(extBuf, 0) else be32(extBuf, 0)
+                            val extSkip = if (majorVersion == 4) extSize.toLong() else extSize.toLong() + 4L
+                            if (extSkip > 0L) pos = minOf(pos + extSkip, tagEnd)
+                        }
+                        val frameHeader = ByteArray(10)
+                        var framesRead = 0
+                        while (pos + 10L <= tagEnd && framesRead < 512) {
+                            framesRead++
+                            raf.seek(pos)
+                            raf.readFully(frameHeader)
+                            if (frameHeader[0] == 0.toByte()) break
+                            val frameId = String(frameHeader, 0, 4, Charsets.ISO_8859_1)
+                            val frameSize = if (majorVersion == 4) syncSafe32(frameHeader, 4) else be32(frameHeader, 4)
+                            val payloadStart = pos + 10L
+                            val nextPos = payloadStart + frameSize.toLong()
+                            if (frameSize <= 0 || nextPos > tagEnd) break
+                            if (frameId in MP3_WANTED_FRAMES && frameSize <= 65_536) {
+                                val payload = ByteArray(frameSize)
+                                raf.readFully(payload)
+                                when (frameId) {
+                                    "TIT2" -> decodeId3Text(payload, 0, frameSize)?.let { title = it }
+                                    "TPE1" -> decodeId3Text(payload, 0, frameSize)?.let { artist = it }
+                                    "TALB" -> decodeId3Text(payload, 0, frameSize)?.let { album = it }
+                                    "TPE2" -> decodeId3Text(payload, 0, frameSize)?.let { albumArtist = it }
+                                    "TRCK" -> parseNumber(decodeId3Text(payload, 0, frameSize))?.let { trackNumber = it }
+                                    "TPOS" -> parseNumber(decodeId3Text(payload, 0, frameSize))?.let { discNumber = it }
+                                    "TCON" -> cleanId3Genre(decodeId3Text(payload, 0, frameSize))?.let { genre = it }
+                                    "TDRC", "TYER" -> parseYear(decodeId3Text(payload, 0, frameSize))?.let { primaryYear = it }
+                                    "TDOR", "TORY" -> parseYear(decodeId3Text(payload, 0, frameSize))?.let { fallbackYear = it }
+                                    "TXXX" -> decodeId3Txxx(payload, 0, frameSize)?.let { (desc, value) ->
+                                        when (desc.uppercase(Locale.ROOT)) {
+                                            "REPLAYGAIN_TRACK_GAIN" -> parseReplayGainDb(value)?.let { rgTrackDb = it }
+                                            "REPLAYGAIN_ALBUM_GAIN" -> parseReplayGainDb(value)?.let { rgAlbumDb = it }
+                                            "REPLAYGAIN_TRACK_PEAK" -> parseReplayGainPeak(value)?.let { rgTrackPeak = it }
+                                            "REPLAYGAIN_ALBUM_PEAK" -> parseReplayGainPeak(value)?.let { rgAlbumPeak = it }
+                                        }
+                                    }
+                                }
+                            }
+                            pos = nextPos
+                        }
+                    }
+                }
+            }
+        }
+
+        var sampleRateHz: Int? = null
+        var channels: Int? = null
+        if (audioOffset < fileLen) {
+            val scanLen = minOf(16L * 1024L, fileLen - audioOffset).toInt()
+            if (scanLen >= 4) {
+                val audioBuf = ByteArray(scanLen)
+                raf.seek(audioOffset)
+                raf.readFully(audioBuf)
+                parseMpegFrameHeader(audioBuf, 0, audioBuf.size)?.let { (sr, ch) ->
+                    sampleRateHz = sr
+                    channels = ch
+                }
+            }
+        }
+
+        val year = primaryYear ?: fallbackYear
+        if (title == null && artist == null && album == null && albumArtist == null &&
+            genre == null && year == null && sampleRateHz == null &&
+            rgTrackDb == null && rgAlbumDb == null
+        ) return null
+        FastTags(
+            title = title,
+            artist = artist,
+            album = album,
+            albumArtist = albumArtist,
+            trackNumber = trackNumber,
+            discNumber = discNumber,
+            sampleRateHz = sampleRateHz,
+            channels = channels,
+            genre = genre,
+            year = year,
+            replayGainTrackDb = rgTrackDb,
+            replayGainAlbumDb = rgAlbumDb,
+            replayGainTrackPeak = rgTrackPeak,
+            replayGainAlbumPeak = rgAlbumPeak,
+        )
+    }
+
+    internal fun readMp3Stream(stream: InputStream): FastTags? {
+        val header = readExact(stream, 10) ?: return null
+        if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
+            val tail = readUpTo(stream, 16 * 1024 - 10)
+            val combined = ByteArray(header.size + tail.size)
+            System.arraycopy(header, 0, combined, 0, header.size)
+            System.arraycopy(tail, 0, combined, header.size, tail.size)
+            val (sr, ch) = parseMpegFrameHeader(combined, 0, combined.size) ?: return null
+            return FastTags(sampleRateHz = sr, channels = ch)
+        }
+        val majorVersion = header[3].toInt() and 0xFF
+        val flags = header[5].toInt() and 0xFF
+        val tagSize = syncSafe32(header, 6)
+        if (tagSize <= 0) return null
+
+        val readLimit = tagSize.coerceAtMost(MAX_HEADER_BYTES)
+        val body = readExact(stream, readLimit) ?: return null
+        val tags = if (majorVersion in 3..4) parseId3v2Body(body, majorVersion, flags) else null
+
+        val remainingTag = (tagSize - readLimit).toLong()
+        var mpegSpec: Pair<Int, Int>? = null
+        if (remainingTag <= 0L || (remainingTag <= 16L * 1024 * 1024 && skipExact(stream, remainingTag))) {
+            val audioBuf = readUpTo(stream, 16 * 1024)
+            mpegSpec = parseMpegFrameHeader(audioBuf, 0, audioBuf.size)
+        }
+
+        if (tags == null && mpegSpec == null) return null
+        return (tags ?: FastTags()).copy(
+            sampleRateHz = mpegSpec?.first ?: tags?.sampleRateHz,
+            channels = mpegSpec?.second ?: tags?.channels,
+        )
+    }
 
     internal fun readId3v2(stream: InputStream): FastTags? {
         val header = readExact(stream, 10) ?: return null
@@ -509,12 +692,17 @@ object FastAudioTagReader {
 
         val readLimit = tagSize.coerceAtMost(MAX_HEADER_BYTES)
         val body = readExact(stream, readLimit) ?: return null
+        return parseId3v2Body(body, majorVersion, flags)
+    }
 
+    private fun parseId3v2Body(body: ByteArray, majorVersion: Int, flags: Int): FastTags? {
         var offset = 0
-        // Skip extended header if present.
+        // Skip extended header if present (guard against negative/corrupt 32-bit sizes).
         if ((flags and 0x40) != 0 && offset + 4 <= body.size) {
             val extSize = if (majorVersion == 4) syncSafe32(body, offset) else be32(body, offset)
-            offset += if (majorVersion == 4) extSize else extSize + 4
+            val extSkip = if (majorVersion == 4) extSize.toLong() else extSize.toLong() + 4L
+            if (extSkip !in 1L..body.size.toLong()) return null
+            offset = extSkip.toInt()
         }
 
         var title: String? = null
@@ -524,7 +712,8 @@ object FastAudioTagReader {
         var trackNumber: Int? = null
         var discNumber: Int? = null
         var genre: String? = null
-        var year: Int? = null
+        var primaryYear: Int? = null
+        var fallbackYear: Int? = null
         var rgTrackDb: Float? = null
         var rgAlbumDb: Float? = null
         var rgTrackPeak: Float? = null
@@ -535,7 +724,7 @@ object FastAudioTagReader {
             val frameId = String(body, offset, 4, Charsets.ISO_8859_1)
             val frameSize = if (majorVersion == 4) syncSafe32(body, offset + 4) else be32(body, offset + 4)
             offset += 10
-            if (frameSize <= 0 || offset + frameSize > body.size) break
+            if (frameSize <= 0 || frameSize > body.size - offset) break
 
             when (frameId) {
                 "TIT2" -> decodeId3Text(body, offset, frameSize)?.let { title = it }
@@ -545,7 +734,8 @@ object FastAudioTagReader {
                 "TRCK" -> parseNumber(decodeId3Text(body, offset, frameSize))?.let { trackNumber = it }
                 "TPOS" -> parseNumber(decodeId3Text(body, offset, frameSize))?.let { discNumber = it }
                 "TCON" -> cleanId3Genre(decodeId3Text(body, offset, frameSize))?.let { genre = it }
-                "TDRC", "TYER" -> parseYear(decodeId3Text(body, offset, frameSize))?.let { year = it }
+                "TDRC", "TYER" -> parseYear(decodeId3Text(body, offset, frameSize))?.let { primaryYear = it }
+                "TDOR", "TORY" -> parseYear(decodeId3Text(body, offset, frameSize))?.let { fallbackYear = it }
                 "TXXX" -> decodeId3Txxx(body, offset, frameSize)?.let { (desc, value) ->
                     when (desc.uppercase(Locale.ROOT)) {
                         "REPLAYGAIN_TRACK_GAIN" -> parseReplayGainDb(value)?.let { rgTrackDb = it }
@@ -558,6 +748,7 @@ object FastAudioTagReader {
             offset += frameSize
         }
 
+        val year = primaryYear ?: fallbackYear
         if (title == null && artist == null && album == null && albumArtist == null &&
             genre == null && year == null && rgTrackDb == null && rgAlbumDb == null
         ) return null
@@ -575,6 +766,75 @@ object FastAudioTagReader {
             replayGainTrackPeak = rgTrackPeak,
             replayGainAlbumPeak = rgAlbumPeak,
         )
+    }
+
+    /**
+     * Extracts `(sampleRateHz, channels)` from the first valid MPEG audio frame header.
+     * Prefers a match confirmed by a second consecutive frame sync at the computed frame length
+     * to avoid false positives inside padding or trailing metadata.
+     */
+    private fun parseMpegFrameHeader(buf: ByteArray, start: Int, end: Int): Pair<Int, Int>? {
+        var firstCandidate: Pair<Int, Int>? = null
+        var i = start
+        while (i + 4 <= end) {
+            if ((buf[i].toInt() and 0xFF) == 0xFF && (buf[i + 1].toInt() and 0xE0) == 0xE0) {
+                val b1 = buf[i + 1].toInt() and 0xFF
+                val b2 = buf[i + 2].toInt() and 0xFF
+                val b3 = buf[i + 3].toInt() and 0xFF
+                val versionBits = (b1 ushr 3) and 0x03
+                val layerBits = (b1 ushr 1) and 0x03
+                val bitrateIdx = (b2 ushr 4) and 0x0F
+                val srIdx = (b2 ushr 2) and 0x03
+                val padding = (b2 ushr 1) and 0x01
+                if (versionBits != 1 && layerBits != 0 && bitrateIdx in 1..14 && srIdx in 0..2) {
+                    val sampleRate = when (versionBits) {
+                        3 -> MPEG1_SAMPLE_RATES[srIdx]
+                        2 -> MPEG2_SAMPLE_RATES[srIdx]
+                        else -> MPEG25_SAMPLE_RATES[srIdx]
+                    }
+                    val channels = if (((b3 ushr 6) and 0x03) == 3) 1 else 2
+                    val bitrateKbps = mpegBitrateKbps(versionBits, layerBits, bitrateIdx)
+                    if (bitrateKbps > 0) {
+                        val frameLen = when (layerBits) {
+                            3 -> ((12 * bitrateKbps * 1000) / sampleRate + padding) * 4 // Layer I
+                            2 -> (144 * bitrateKbps * 1000) / sampleRate + padding // Layer II
+                            else -> ((if (versionBits == 3) 144 else 72) * bitrateKbps * 1000) / sampleRate + padding // Layer III
+                        }
+                        if (frameLen >= 24) {
+                            if (firstCandidate == null) firstCandidate = sampleRate to channels
+                            val next = i + frameLen
+                            if (next + 4 <= end &&
+                                (buf[next].toInt() and 0xFF) == 0xFF &&
+                                (buf[next + 1].toInt() and 0xE0) == 0xE0
+                            ) {
+                                val nb1 = buf[next + 1].toInt() and 0xFF
+                                val nb2 = buf[next + 2].toInt() and 0xFF
+                                val nVersion = (nb1 ushr 3) and 0x03
+                                val nLayer = (nb1 ushr 1) and 0x03
+                                val nBitrate = (nb2 ushr 4) and 0x0F
+                                val nSr = (nb2 ushr 2) and 0x03
+                                if (nVersion == versionBits && nLayer == layerBits && nSr == srIdx && nBitrate in 1..14) {
+                                    return sampleRate to channels
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            i++
+        }
+        return firstCandidate
+    }
+
+    private fun mpegBitrateKbps(versionBits: Int, layerBits: Int, idx: Int): Int {
+        if (idx !in 1..14) return 0
+        return when {
+            versionBits == 3 && layerBits == 3 -> MPEG1_L1_BITRATES[idx]
+            versionBits == 3 && layerBits == 2 -> MPEG1_L2_BITRATES[idx]
+            versionBits == 3 && layerBits == 1 -> MPEG1_L3_BITRATES[idx]
+            layerBits == 3 -> MPEG2_L1_BITRATES[idx]
+            else -> MPEG2_L23_BITRATES[idx]
+        }
     }
 
     private fun decodeId3Text(data: ByteArray, offset: Int, length: Int): String? {
@@ -781,16 +1041,43 @@ object FastAudioTagReader {
             buf[2] != 'g'.code.toByte() || buf[3] != 'S'.code.toByte()
         ) return null
 
+        var sampleRateHz: Int? = null
+        var channels: Int? = null
+        val opusHeadIdx = indexOfBytes(
+            buf,
+            byteArrayOf('O'.code.toByte(), 'p'.code.toByte(), 'u'.code.toByte(), 's'.code.toByte(), 'H'.code.toByte(), 'e'.code.toByte(), 'a'.code.toByte(), 'd'.code.toByte()),
+        )
+        if (opusHeadIdx >= 0 && opusHeadIdx + 16 <= buf.size) {
+            val ch = buf[opusHeadIdx + 9].toInt() and 0xFF
+            if (ch in 1..16) channels = ch
+            // Per RFC 7845, Ogg Opus always decodes at 48 kHz.
+            sampleRateHz = 48_000
+        } else {
+            val vorbisIdIdx = indexOfBytes(
+                buf,
+                byteArrayOf(0x01, 'v'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'b'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte()),
+            )
+            if (vorbisIdIdx >= 0 && vorbisIdIdx + 16 <= buf.size) {
+                val ch = buf[vorbisIdIdx + 11].toInt() and 0xFF
+                val sr = le32(buf, vorbisIdIdx + 12)
+                if (ch in 1..16) channels = ch
+                if (sr in 8_000..768_000) sampleRateHz = sr
+            }
+        }
+
         val opusIdx = indexOfBytes(buf, byteArrayOf('O'.code.toByte(), 'p'.code.toByte(), 'u'.code.toByte(), 's'.code.toByte(), 'T'.code.toByte(), 'a'.code.toByte(), 'g'.code.toByte(), 's'.code.toByte()))
         val vorbisIdx = if (opusIdx < 0) indexOfBytes(buf, byteArrayOf(0x03, 'v'.code.toByte(), 'o'.code.toByte(), 'r'.code.toByte(), 'b'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte())) else -1
         val commentOffset = when {
             opusIdx >= 0 -> opusIdx + 8
             vorbisIdx >= 0 -> vorbisIdx + 7
-            else -> return null
+            else -> -1
         }
-        if (commentOffset + 8 > buf.size) return null
-        val comments = parseVorbisComment(buf.copyOfRange(commentOffset, buf.size))
-        if (comments.isEmpty()) return null
+        val comments = if (commentOffset >= 0 && commentOffset + 8 <= buf.size) {
+            parseVorbisComment(buf.copyOfRange(commentOffset, buf.size))
+        } else {
+            emptyMap()
+        }
+        if (comments.isEmpty() && sampleRateHz == null) return null
 
         val r128Track = comments["R128_TRACK_GAIN"]?.trim()?.toIntOrNull()?.let { it / 256.0f + 5.0f }
         val r128Album = comments["R128_ALBUM_GAIN"]?.trim()?.toIntOrNull()?.let { it / 256.0f + 5.0f }
@@ -801,8 +1088,10 @@ object FastAudioTagReader {
             albumArtist = comments["ALBUMARTIST"] ?: comments["ALBUM ARTIST"],
             trackNumber = parseNumber(comments["TRACKNUMBER"]),
             discNumber = parseNumber(comments["DISCNUMBER"]),
+            sampleRateHz = sampleRateHz,
+            channels = channels,
             genre = comments["GENRE"],
-            year = parseYear(comments["DATE"] ?: comments["YEAR"]),
+            year = parseYear(comments["DATE"] ?: comments["YEAR"] ?: comments["ORIGINALDATE"]),
             replayGainTrackDb = parseReplayGainDb(comments["REPLAYGAIN_TRACK_GAIN"]) ?: r128Track,
             replayGainAlbumDb = parseReplayGainDb(comments["REPLAYGAIN_ALBUM_GAIN"]) ?: r128Album,
             replayGainTrackPeak = parseReplayGainPeak(comments["REPLAYGAIN_TRACK_PEAK"]),
@@ -876,50 +1165,10 @@ object FastAudioTagReader {
             val buf = ByteArray(len)
             raf.seek(payloadStart)
             raf.readFully(buf)
-            val entryCount = be32(buf, 4)
-            if (entryCount <= 0) return
-            var pos = 8
-            var parsed = 0
-            while (parsed < entryCount && pos + 8 <= buf.size) {
-                val entrySize = be32(buf, pos)
-                if (entrySize < 36 || pos + entrySize > buf.size) break
-                val codec = String(buf, pos + 4, 4, Charsets.ISO_8859_1)
-                val entryEnd = pos + entrySize
-                if (codec == "alac" || codec == "mp4a" || codec == "fLaC" || codec == "lpcm" || codec == "Opus") {
-                    // ISO BMFF AudioSampleEntry: 8-byte header + 8-byte reserved/dataRef +
-                    // 8-byte reserved + 2-byte channelCount + 2-byte sampleSize + 4-byte pre/res + 4-byte sampleRate (16.16)
-                    val ch = ((buf[pos + 24].toInt() and 0xFF) shl 8) or (buf[pos + 25].toInt() and 0xFF)
-                    val ss = ((buf[pos + 26].toInt() and 0xFF) shl 8) or (buf[pos + 27].toInt() and 0xFF)
-                    val sr16 = ((buf[pos + 32].toInt() and 0xFF) shl 8) or (buf[pos + 33].toInt() and 0xFF)
-                    if (ch in 1..16) channels = ch
-                    if (ss in 8..64 && codec == "alac") bitsPerSample = ss
-                    if (sr16 in 8_000..768_000) sampleRateHz = sr16
-
-                    // ALAC carries exact bitDepth, channels, and >65535 Hz sampleRate inside its child `alac` cookie atom.
-                    if (codec == "alac") {
-                        var child = pos + 36
-                        while (child + 8 <= entryEnd) {
-                            val cSize = be32(buf, child)
-                            if (cSize < 8 || child + cSize > entryEnd) break
-                            val cType = String(buf, child + 4, 4, Charsets.ISO_8859_1)
-                            if (cType == "alac" && cSize >= 36) {
-                                // 8 header + 4 version/flags + ALACSpecificConfig (24 bytes):
-                                // offset+17 = bitDepth, offset+21 = numChannels, offset+32..35 = sampleRate
-                                val alacBitDepth = buf[child + 17].toInt() and 0xFF
-                                val alacChannels = buf[child + 21].toInt() and 0xFF
-                                val alacSampleRate = be32(buf, child + 32)
-                                if (alacBitDepth in 8..64) bitsPerSample = alacBitDepth
-                                if (alacChannels in 1..16) channels = alacChannels
-                                if (alacSampleRate in 8_000..768_000) sampleRateHz = alacSampleRate
-                                break
-                            }
-                            child += cSize
-                        }
-                    }
-                    break
-                }
-                pos = entryEnd
-                parsed++
+            parseMp4StsdPayload(buf, 0, buf.size)?.let { (sr, bps, ch) ->
+                if (sr != null) sampleRateHz = sr
+                if (bps != null) bitsPerSample = bps
+                if (ch != null) channels = ch
             }
         }
 
@@ -955,7 +1204,8 @@ object FastAudioTagReader {
                         "\u00A9ART" -> readMp4DataText(buf, 0, buf.size)?.let { artist = it }
                         "\u00A9alb" -> readMp4DataText(buf, 0, buf.size)?.let { album = it }
                         "aART" -> readMp4DataText(buf, 0, buf.size)?.let { albumArtist = it }
-                        "\u00A9gen" -> readMp4DataText(buf, 0, buf.size)?.let { genre = it }
+                        "\u00A9gen" -> cleanId3Genre(readMp4DataText(buf, 0, buf.size), allowBareNumeric = false)?.let { genre = it }
+                        "gnre" -> if (genre == null) readMp4StandardGenre(buf, 0, buf.size)?.let { genre = it }
                         "\u00A9day" -> parseYear(readMp4DataText(buf, 0, buf.size))?.let { year = it }
                         "trkn" -> readMp4PairFirst(buf, 0, buf.size)?.let { trackNumber = it }
                         "disk" -> readMp4PairFirst(buf, 0, buf.size)?.let { discNumber = it }
@@ -1070,12 +1320,114 @@ object FastAudioTagReader {
     internal fun readMp4(stream: InputStream): FastTags? {
         val buf = readUpTo(stream, MAX_HEADER_BYTES)
         if (buf.size < 16) return null
+        val stsdSpec = findMp4StsdInBuffer(buf)
         val ilstStart = indexOfBytes(buf, byteArrayOf('i'.code.toByte(), 'l'.code.toByte(), 's'.code.toByte(), 't'.code.toByte()))
-        if (ilstStart < 4) return null
-        val ilstSize = be32(buf, ilstStart - 4)
-        if (ilstSize <= 8) return null
-        val ilstEnd = (ilstStart - 4 + ilstSize).coerceAtMost(buf.size)
-        return parseMp4Ilst(buf, ilstStart + 4, ilstEnd)
+        val ilstTags = if (ilstStart >= 4) {
+            val ilstSize = be32(buf, ilstStart - 4)
+            if (ilstSize > 8) {
+                val ilstEnd = (ilstStart - 4 + ilstSize).coerceAtMost(buf.size)
+                parseMp4Ilst(buf, ilstStart + 4, ilstEnd)
+            } else null
+        } else null
+        if (ilstTags == null && stsdSpec == null) return null
+        return (ilstTags ?: FastTags()).copy(
+            sampleRateHz = stsdSpec?.first ?: ilstTags?.sampleRateHz,
+            bitsPerSample = stsdSpec?.second ?: ilstTags?.bitsPerSample,
+            channels = stsdSpec?.third ?: ilstTags?.channels,
+        )
+    }
+
+    private fun findMp4StsdInBuffer(buf: ByteArray): Triple<Int?, Int?, Int?>? {
+        val stsdTag = byteArrayOf('s'.code.toByte(), 't'.code.toByte(), 's'.code.toByte(), 'd'.code.toByte())
+        var searchFrom = 4
+        while (searchFrom + 16 <= buf.size) {
+            val rel = indexOfBytes(buf, stsdTag, searchFrom)
+            if (rel < 4) return null
+            val boxSize = be32(buf, rel - 4)
+            val payloadStart = rel + 4
+            if (boxSize in 24..(64 * 1024) && rel - 4 + boxSize <= buf.size) {
+                val parsed = parseMp4StsdPayload(buf, payloadStart, rel - 4 + boxSize)
+                if (parsed != null) return parsed
+            }
+            searchFrom = rel + 4
+        }
+        return null
+    }
+
+    /**
+     * Parses an ISO BMFF `stsd` payload (`version/flags + entryCount + AudioSampleEntry[]`)
+     * into `(sampleRateHz, bitsPerSample, channels)`. Shared by seek-backed and stream MP4 readers.
+     */
+    private fun parseMp4StsdPayload(buf: ByteArray, start: Int, end: Int): Triple<Int?, Int?, Int?>? {
+        if (end - start < 16) return null
+        val entryCount = be32(buf, start + 4)
+        if (entryCount !in 1..64) return null
+        var pos = start + 8
+        var parsed = 0
+        var sampleRateHz: Int? = null
+        var bitsPerSample: Int? = null
+        var channels: Int? = null
+        while (parsed < entryCount && pos + 8 <= end) {
+            val entrySize = be32(buf, pos)
+            if (entrySize < 36 || entrySize > end - pos) break
+            val codec = String(buf, pos + 4, 4, Charsets.ISO_8859_1)
+            val entryEnd = pos + entrySize
+            if (codec == "alac" || codec == "mp4a" || codec == "fLaC" || codec == "lpcm" || codec == "Opus") {
+                val ch = ((buf[pos + 24].toInt() and 0xFF) shl 8) or (buf[pos + 25].toInt() and 0xFF)
+                val ss = ((buf[pos + 26].toInt() and 0xFF) shl 8) or (buf[pos + 27].toInt() and 0xFF)
+                val sr16 = ((buf[pos + 32].toInt() and 0xFF) shl 8) or (buf[pos + 33].toInt() and 0xFF)
+                if (ch in 1..16) channels = ch
+                if (ss in 8..64 && (codec == "alac" || codec == "lpcm")) bitsPerSample = ss
+                if (sr16 in 8_000..768_000) sampleRateHz = sr16
+                if (codec == "Opus") sampleRateHz = 48_000
+
+                // Inspect codec-specific child cookie boxes (`alac`, `dfLa`, `dOps`).
+                var child = pos + 36
+                while (child + 8 <= entryEnd) {
+                    val cSize = be32(buf, child)
+                    if (cSize < 8 || cSize > entryEnd - child) break
+                    val cType = String(buf, child + 4, 4, Charsets.ISO_8859_1)
+                    when {
+                        codec == "alac" && cType == "alac" && cSize >= 36 -> {
+                            val alacBitDepth = buf[child + 17].toInt() and 0xFF
+                            val alacChannels = buf[child + 21].toInt() and 0xFF
+                            val alacSampleRate = be32(buf, child + 32)
+                            if (alacBitDepth in 8..64) bitsPerSample = alacBitDepth
+                            if (alacChannels in 1..16) channels = alacChannels
+                            if (alacSampleRate in 8_000..768_000) sampleRateHz = alacSampleRate
+                            break
+                        }
+                        codec == "fLaC" && cType == "dfLa" && cSize >= 50 -> {
+                            // 8 box header + 4 version/flags + 4 FLAC metadata block header + 34 STREAMINFO
+                            val si = child + 16
+                            val sr = ((buf[si + 10].toInt() and 0xFF) shl 12) or
+                                ((buf[si + 11].toInt() and 0xFF) shl 4) or
+                                ((buf[si + 12].toInt() and 0xF0) ushr 4)
+                            val fCh = ((buf[si + 12].toInt() and 0x0E) ushr 1) + 1
+                            val fBps = (((buf[si + 12].toInt() and 0x01) shl 4) or ((buf[si + 13].toInt() and 0xF0) ushr 4)) + 1
+                            if (sr in 8_000..768_000) sampleRateHz = sr
+                            if (fCh in 1..16) channels = fCh
+                            if (fBps in 1..64) bitsPerSample = fBps
+                            break
+                        }
+                        codec == "Opus" && cType == "dOps" && cSize >= 18 -> {
+                            val oCh = buf[child + 9].toInt() and 0xFF
+                            if (oCh in 1..16) channels = oCh
+                            sampleRateHz = 48_000
+                            break
+                        }
+                    }
+                    child += cSize
+                }
+                if (sampleRateHz != null || bitsPerSample != null || channels != null) {
+                    return Triple(sampleRateHz, bitsPerSample, channels)
+                }
+                break
+            }
+            pos = entryEnd
+            parsed++
+        }
+        return null
     }
 
     private fun parseMp4Ilst(buf: ByteArray, start: Int, ilstEnd: Int): FastTags? {
@@ -1095,7 +1447,7 @@ object FastAudioTagReader {
         var pos = start
         while (pos + 8 <= ilstEnd) {
             val atomSize = be32(buf, pos)
-            if (atomSize < 8 || pos + atomSize > ilstEnd) break
+            if (atomSize < 8 || atomSize > ilstEnd - pos) break
             val atomType = String(buf, pos + 4, 4, Charsets.ISO_8859_1)
             val atomEnd = pos + atomSize
             when (atomType) {
@@ -1103,7 +1455,8 @@ object FastAudioTagReader {
                 "\u00A9ART" -> readMp4DataText(buf, pos + 8, atomEnd)?.let { artist = it }
                 "\u00A9alb" -> readMp4DataText(buf, pos + 8, atomEnd)?.let { album = it }
                 "aART" -> readMp4DataText(buf, pos + 8, atomEnd)?.let { albumArtist = it }
-                "\u00A9gen" -> readMp4DataText(buf, pos + 8, atomEnd)?.let { genre = it }
+                "\u00A9gen" -> cleanId3Genre(readMp4DataText(buf, pos + 8, atomEnd), allowBareNumeric = false)?.let { genre = it }
+                "gnre" -> if (genre == null) readMp4StandardGenre(buf, pos + 8, atomEnd)?.let { genre = it }
                 "\u00A9day" -> parseYear(readMp4DataText(buf, pos + 8, atomEnd))?.let { year = it }
                 "trkn" -> readMp4PairFirst(buf, pos + 8, atomEnd)?.let { trackNumber = it }
                 "disk" -> readMp4PairFirst(buf, pos + 8, atomEnd)?.let { discNumber = it }
@@ -1142,7 +1495,7 @@ object FastAudioTagReader {
         var pos = start
         while (pos + 16 <= end) {
             val sz = be32(buf, pos)
-            if (sz < 16 || pos + sz > end) break
+            if (sz < 16 || sz > end - pos) break
             if (String(buf, pos + 4, 4, Charsets.ISO_8859_1) == "data") {
                 return String(buf, pos + 16, sz - 16, Charsets.UTF_8)
                     .trim { it == '\u0000' || it.isWhitespace() }
@@ -1153,11 +1506,25 @@ object FastAudioTagReader {
         return null
     }
 
+    private fun readMp4StandardGenre(buf: ByteArray, start: Int, end: Int): String? {
+        var pos = start
+        while (pos + 18 <= end) {
+            val sz = be32(buf, pos)
+            if (sz < 18 || sz > end - pos) break
+            if (String(buf, pos + 4, 4, Charsets.ISO_8859_1) == "data") {
+                val code1Based = ((buf[pos + 16].toInt() and 0xFF) shl 8) or (buf[pos + 17].toInt() and 0xFF)
+                return id3v1GenreName(code1Based - 1)
+            }
+            pos += sz
+        }
+        return null
+    }
+
     private fun readMp4PairFirst(buf: ByteArray, start: Int, end: Int): Int? {
         var pos = start
         while (pos + 20 <= end) {
             val sz = be32(buf, pos)
-            if (sz < 20 || pos + sz > end) break
+            if (sz < 20 || sz > end - pos) break
             if (String(buf, pos + 4, 4, Charsets.ISO_8859_1) == "data") {
                 val n = ((buf[pos + 18].toInt() and 0xFF) shl 8) or (buf[pos + 19].toInt() and 0xFF)
                 return n.takeIf { it in 1..999 }
@@ -1173,7 +1540,7 @@ object FastAudioTagReader {
         var pos = start
         while (pos + 12 <= end) {
             val sz = be32(buf, pos)
-            if (sz < 12 || pos + sz > end) break
+            if (sz < 12 || sz > end - pos) break
             val type = String(buf, pos + 4, 4, Charsets.ISO_8859_1)
             when (type) {
                 "name" -> name = String(buf, pos + 12, sz - 12, Charsets.UTF_8).trim { it == '\u0000' || it.isWhitespace() }
@@ -1234,11 +1601,37 @@ object FastAudioTagReader {
         return match.value.toIntOrNull()?.takeIf { it in 1000..2999 }
     }
 
-    internal fun cleanId3Genre(raw: String?): String? {
-        val text = raw?.trim()?.takeIf { it.isNotEmpty() && it != "<unknown>" } ?: return null
-        val stripped = text.replace(ID3_GENRE_NUM_PREFIX, "").trim()
-        return stripped.takeIf { it.isNotEmpty() }
+    internal fun cleanId3Genre(raw: String?, allowBareNumeric: Boolean = true): String? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() && !it.equals("<unknown>", ignoreCase = true) } ?: return null
+        // ID3v2.3 escaped literal leading "(" uses "(("
+        if (text.startsWith("((")) {
+            return text.substring(1).trim().takeIf { it.isNotEmpty() }
+        }
+        // ID3v2.4 bare numeric code ("17") or refinement ("RX", "CR")
+        if (allowBareNumeric) {
+            if (text.equals("RX", ignoreCase = true)) return "Remix"
+            if (text.equals("CR", ignoreCase = true)) return "Cover"
+            text.toIntOrNull()?.let { code ->
+                return id3v1GenreName(code) ?: text
+            }
+        }
+        // ID3v2.3 parenthesized code(s), optionally followed by custom refinement text: "(17)", "(17)Alt Rock", "(RX)"
+        val parenMatch = ID3_GENRE_PAREN_PREFIX.find(text)
+        if (parenMatch != null) {
+            val remainder = text.substring(parenMatch.range.last + 1).trim()
+            if (remainder.isNotEmpty()) return remainder
+            val token = parenMatch.groupValues[1]
+            return when {
+                token.equals("RX", ignoreCase = true) -> "Remix"
+                token.equals("CR", ignoreCase = true) -> "Cover"
+                else -> token.toIntOrNull()?.let(::id3v1GenreName)
+            }
+        }
+        return text
     }
+
+    internal fun id3v1GenreName(index: Int): String? =
+        ID3V1_GENRES.getOrNull(index)
 
     internal fun parseReplayGainDb(raw: String?): Float? {
         val text = raw?.trim() ?: return null
@@ -1267,9 +1660,9 @@ object FastAudioTagReader {
         return out.toByteArray()
     }
 
-    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray): Int {
-        if (needle.isEmpty() || haystack.size < needle.size) return -1
-        outer@ for (i in 0..(haystack.size - needle.size)) {
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, startIndex: Int = 0): Int {
+        if (needle.isEmpty() || startIndex < 0 || haystack.size - startIndex < needle.size) return -1
+        outer@ for (i in startIndex..(haystack.size - needle.size)) {
             for (j in needle.indices) {
                 if (haystack[i + j] != needle[j]) continue@outer
             }
@@ -1279,7 +1672,44 @@ object FastAudioTagReader {
     }
 
     private val YEAR_REGEX = Regex("\\b(1\\d{3}|2\\d{3})\\b")
-    private val ID3_GENRE_NUM_PREFIX = Regex("^\\(\\d+\\)\\s*")
+    private val ID3_GENRE_PAREN_PREFIX = Regex("^\\((\\d+|RX|CR)\\)(?:\\((?:\\d+|RX|CR)\\))*\\s*", RegexOption.IGNORE_CASE)
+
+    private val MPEG1_SAMPLE_RATES = intArrayOf(44_100, 48_000, 32_000)
+    private val MPEG2_SAMPLE_RATES = intArrayOf(22_050, 24_000, 16_000)
+    private val MPEG25_SAMPLE_RATES = intArrayOf(11_025, 12_000, 8_000)
+    private val MPEG1_L1_BITRATES = intArrayOf(0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448)
+    private val MPEG1_L2_BITRATES = intArrayOf(0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384)
+    private val MPEG1_L3_BITRATES = intArrayOf(0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+    private val MPEG2_L1_BITRATES = intArrayOf(0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256)
+    private val MPEG2_L23_BITRATES = intArrayOf(0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+
+    /** Standard 192-entry ID3v1 + Winamp genre table (0..191). */
+    private val ID3V1_GENRES = arrayOf(
+        "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop",
+        "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap",
+        "Reggae", "Rock", "Techno", "Industrial", "Alternative", "Ska", "Death Metal", "Pranks",
+        "Soundtrack", "Euro-Techno", "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance",
+        "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise",
+        "AlternRock", "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock",
+        "Ethnic", "Gothic", "Darkwave", "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream",
+        "Southern Rock", "Comedy", "Cult", "Gangsta", "Top 40", "Christian Rap", "Pop/Funk", "Jungle",
+        "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave", "Showtunes", "Trailer", "Lo-Fi",
+        "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock",
+        "Folk", "Folk-Rock", "National Folk", "Swing", "Fast Fusion", "Bebob", "Latin", "Revival",
+        "Celtic", "Bluegrass", "Avantgarde", "Gothic Rock", "Progressive Rock", "Psychedelic Rock", "Symphonic Rock", "Slow Rock",
+        "Big Band", "Chorus", "Easy Listening", "Acoustic", "Humour", "Speech", "Chanson", "Opera",
+        "Chamber Music", "Sonata", "Symphony", "Booty Bass", "Primus", "Porn Groove", "Satire", "Slow Jam",
+        "Club", "Tango", "Samba", "Folklore", "Ballad", "Power Ballad", "Rhythmic Soul", "Freestyle",
+        "Duet", "Punk Rock", "Drum Solo", "A capella", "Euro-House", "Dance Hall", "Goa", "Drum & Bass",
+        "Club-House", "Hardcore", "Terror", "Indie", "BritPop", "Negerpunk", "Polsk Punk", "Beat",
+        "Christian Gangsta Rap", "Heavy Metal", "Black Metal", "Crossover", "Contemporary Christian", "Christian Rock", "Merengue", "Salsa",
+        "Thrash Metal", "Anime", "JPop", "Synthpop", "Abstract", "Art Rock", "Baroque", "Bhangra",
+        "Big Beat", "Breakbeat", "Chillout", "Downtempo", "Dub", "EBM", "Eclectic", "Electro",
+        "Electroclash", "Emo", "Experimental", "Garage", "Global", "IDM", "Illbient", "Industro-Goth",
+        "Jam Band", "Krautrock", "Leftfield", "Lounge", "Math Rock", "New Romantic", "Nu-Breakz", "Post-Punk",
+        "Post-Rock", "Psytrance", "Shoegaze", "Space Rock", "Trop Rock", "World Music", "Neoclassical", "Audiobook",
+        "Audio Theatre", "Neue Deutsche Welle", "Podcast", "Indie Rock", "G-Funk", "Dubstep", "Garage Rock", "Psybient",
+    )
 
     // ── Byte helpers ──────────────────────────────────────────────────────
 

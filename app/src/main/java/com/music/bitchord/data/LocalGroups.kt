@@ -172,7 +172,8 @@ object LocalGroups {
     /** The rows of [folderSongs] the grouping [browseId] names, in the order its page lists them. */
     fun songsOf(browseId: String, folderSongs: List<Song>, useCachedGroup: Boolean = true): List<Song> {
         if (useCachedGroup && folderSongs.isNotEmpty()) {
-            groupByIdCache[browseId]?.let { return it.songs }
+            val prefix = listPrefix(folderSongs)
+            groupByIdCache[browseId]?.takeIf { it.first == prefix }?.let { return it.second.songs }
         }
         val group = parse(browseId) ?: return emptyList()
         return when (group.kind) {
@@ -351,7 +352,10 @@ object LocalGroups {
         volumeLabels: Map<String, String> = emptyMap(),
         externalFallback: String = "External Storage",
     ): LocalGroup? {
-        groupByIdCache[browseId]?.takeIf { it.songs.size == songs.size }?.let { return it }
+        if (songs.isNotEmpty()) {
+            val prefix = listPrefix(songs)
+            groupByIdCache[browseId]?.takeIf { it.first == prefix }?.let { return it.second }
+        }
         val group = parse(browseId) ?: return null
         return when (group.kind) {
             ALBUM -> album(group.folderId, group.name, songs)
@@ -560,16 +564,19 @@ object LocalGroups {
     // wiping each other's cached groupings or sorted lists.
     private val groupTabCache = java.util.concurrent.ConcurrentHashMap<String, List<LocalGroup>>()
     private val sortedGroupTabCache = java.util.concurrent.ConcurrentHashMap<String, List<LocalGroup>>()
-    private val groupByIdCache = java.util.concurrent.ConcurrentHashMap<String, LocalGroup>()
+    private val groupByIdCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, LocalGroup>>()
     private val sortedSongsCache = java.util.concurrent.ConcurrentHashMap<String, List<Song>>()
     private val letterPositionsCache = java.util.concurrent.ConcurrentHashMap<String, Map<String, Int>>()
     private val collageCoversCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
-    private fun listScopedKey(songs: List<Song>, key: String): String {
+    private fun listPrefix(songs: List<Song>): String {
         val firstId = songs.firstOrNull()?.videoId.orEmpty()
         val lastId = songs.lastOrNull()?.videoId.orEmpty()
-        return "${System.identityHashCode(songs)}:${songs.size}:$firstId:$lastId|$key"
+        return "${System.identityHashCode(songs)}:${songs.size}:$firstId:$lastId"
     }
+
+    private fun listScopedKey(songs: List<Song>, key: String): String =
+        "${listPrefix(songs)}|$key"
 
     private const val LARGE_LIBRARY_THRESHOLD = 5_000
 
@@ -593,15 +600,17 @@ object LocalGroups {
     }
 
     /**
-     * Reclaims stale list-scoped entries when [LocalLibraryIndex] publishes a new
-     * list instance while keeping [groupByIdCache] intact so open detail screens
-     * never flicker or miss.
+     * Reclaims stale list-scoped entries (including [groupByIdCache] snapshots) when
+     * [LocalLibraryIndex] publishes a new list instance so reopened detail pages never
+     * serve pre-rescan tags or track numbers.
      */
     internal fun evictStaleListCaches(activeSongs: List<Song>) {
-        val activePrefix = "${System.identityHashCode(activeSongs)}:${activeSongs.size}:"
-        groupTabCache.keys.removeIf { !it.startsWith(activePrefix) }
-        sortedGroupTabCache.keys.removeIf { !it.startsWith(activePrefix) }
-        sortedSongsCache.keys.removeIf { !it.startsWith(activePrefix) }
+        val activePrefix = listPrefix(activeSongs)
+        val activeKeyPrefix = "$activePrefix|"
+        groupTabCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
+        sortedGroupTabCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
+        sortedSongsCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
+        groupByIdCache.entries.removeIf { it.value.first != activePrefix }
     }
 
     internal fun clearCaches() {
@@ -654,10 +663,11 @@ object LocalGroups {
         compute: () -> List<LocalGroup>,
     ): List<LocalGroup> {
         trimCachesIfNeeded(songs.size)
-        return groupTabCache.computeIfAbsent(listScopedKey(songs, key)) {
+        val prefix = listPrefix(songs)
+        return groupTabCache.computeIfAbsent("$prefix|$key") {
             compute().also { groups ->
                 for (g in groups) {
-                    groupByIdCache[g.browseId] = g
+                    groupByIdCache[g.browseId] = prefix to g
                 }
             }
         }
@@ -1029,210 +1039,6 @@ private val COMBINING_MARKS = Regex("\\p{M}+")
 /** [text] without its accents: "Beyoncé" becomes "Beyonce". */
 internal fun foldAccents(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFD).replace(COMBINING_MARKS, "")
-
-/** Group dates reflect the newest dated track in the group. Missing dates sort last. */
-internal fun List<LocalGroup>.sortedLocalGroups(
-    order: LocalMusicSort,
-    alphabet: LocalAlphabet,
-): List<LocalGroup> {
-    val byTitle = Comparator<LocalGroup> { first, second -> alphabet.compare(first.title, second.title) }
-        .thenBy { it.browseId }
-    return when (order) {
-        LocalMusicSort.TITLE_ASC, LocalMusicSort.FILENAME_ASC, LocalMusicSort.ALBUM_ASC,
-        LocalMusicSort.TRACK_NUMBER_ASC -> sortedWith(byTitle)
-        LocalMusicSort.TITLE_DESC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.ALBUM_DESC,
-        LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(byTitle.reversed())
-        LocalMusicSort.ARTIST_ASC -> sortedWith(
-            compareBy<LocalGroup> { it.subtitle.lowercase(Locale.ROOT) }.then(byTitle),
-        )
-        LocalMusicSort.ARTIST_DESC -> sortedWith(
-            compareByDescending<LocalGroup> { it.subtitle.lowercase(Locale.ROOT) }.then(byTitle),
-        )
-        LocalMusicSort.YEAR_DESC -> map { g -> g to (g.songs.mapNotNull { it.localYear }.maxOrNull() ?: Int.MIN_VALUE) }
-            .sortedWith(compareByDescending<Pair<LocalGroup, Int>> { it.second }.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-            .map { it.first }
-        LocalMusicSort.YEAR_ASC -> map { g -> g to (g.songs.mapNotNull { it.localYear }.minOrNull() ?: Int.MAX_VALUE) }
-            .sortedWith(compareBy<Pair<LocalGroup, Int>> { it.second }.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-            .map { it.first }
-        LocalMusicSort.DURATION_DESC -> map { g -> g to g.songs.sumOf { parseDurationSeconds(it.durationText) ?: 0 } }
-            .sortedWith(compareByDescending<Pair<LocalGroup, Int>> { it.second }.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-            .map { it.first }
-        LocalMusicSort.DURATION_ASC -> map { g -> g to g.songs.sumOf { parseDurationSeconds(it.durationText) ?: 0 } }
-            .sortedWith(compareBy<Pair<LocalGroup, Int>> { it.second }.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-            .map { it.first }
-        LocalMusicSort.SAMPLE_RATE_DESC -> map { g -> g to (g.songs.mapNotNull { it.localSampleRateHz }.maxOrNull() ?: 0) }
-            .sortedWith(compareByDescending<Pair<LocalGroup, Int>> { it.second }.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-            .map { it.first }
-        LocalMusicSort.SAMPLE_RATE_ASC -> map { g -> g to (g.songs.mapNotNull { it.localSampleRateHz }.minOrNull() ?: Int.MAX_VALUE) }
-            .sortedWith(compareBy<Pair<LocalGroup, Int>> { it.second }.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-            .map { it.first }
-        LocalMusicSort.TRACK_COUNT_DESC -> sortedWith(
-            compareByDescending<LocalGroup> { it.songs.size }.then(byTitle),
-        )
-        LocalMusicSort.TRACK_COUNT_ASC -> sortedWith(
-            compareBy<LocalGroup> { it.songs.size }.then(byTitle),
-        )
-        LocalMusicSort.GENRE_ASC, LocalMusicSort.GENRE_DESC -> {
-            val byGenre = map { group ->
-                val genre = group.songs.firstNotNullOfOrNull { it.localGenre?.trim()?.takeIf(String::isNotEmpty) }
-                group to genre
-            }
-            val cmp = compareBy<Pair<LocalGroup, String?>> { it.second == null }
-                .thenComparator { a, b ->
-                    val ga = a.second.orEmpty()
-                    val gb = b.second.orEmpty()
-                    if (order == LocalMusicSort.GENRE_ASC) alphabet.compare(ga, gb) else alphabet.compare(gb, ga)
-                }
-                .thenComparator { a, b -> byTitle.compare(a.first, b.first) }
-            byGenre.sortedWith(cmp).map { it.first }
-        }
-        LocalMusicSort.DATE_MODIFIED, LocalMusicSort.DATE_MODIFIED_OLDEST -> {
-            val dated = map { group ->
-                val newest = group.songs.mapNotNull { it.localDateModifiedSeconds }.maxOrNull()
-                group to newest
-            }
-            val datedFirst = if (order == LocalMusicSort.DATE_MODIFIED) {
-                compareByDescending<Pair<LocalGroup, Long?>> { it.second ?: Long.MIN_VALUE }
-            } else {
-                compareBy<Pair<LocalGroup, Long?>> { it.second ?: Long.MAX_VALUE }
-            }
-            dated.sortedWith(datedFirst.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-                .map { it.first }
-        }
-        LocalMusicSort.DATE_ADDED, LocalMusicSort.DATE_ADDED_OLDEST -> {
-            val dated = map { group ->
-                val newest = group.songs.mapNotNull { song ->
-                    song.localDateAddedSeconds
-                }.maxOrNull()
-                group to newest
-            }
-            val datedFirst = if (order == LocalMusicSort.DATE_ADDED) {
-                compareByDescending<Pair<LocalGroup, Long?>> { it.second ?: Long.MIN_VALUE }
-            } else {
-                compareBy<Pair<LocalGroup, Long?>> { it.second ?: Long.MAX_VALUE }
-            }
-            dated.sortedWith(datedFirst.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
-                .map { it.first }
-        }
-    }
-}
-
-/** A device folder's running order, per the sort its top bar menu picked. */
-fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
-    val alphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false)
-    val byTitle = Comparator<Song> { first, second -> alphabet.compare(first.title, second.title) }
-    val byAlbumTrack = compareBy<Song> { it.albumName.isNullOrBlank() }
-        .thenComparator { a, b -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
-        .thenBy { it.localDiscNumber ?: 1 }
-        .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-        .then(byTitle).thenBy { it.videoId }
-    return when (order) {
-        LocalMusicSort.TITLE_ASC -> sortedWith(byTitle.thenBy { it.videoId })
-        LocalMusicSort.TITLE_DESC -> sortedWith(byTitle.reversed().thenBy { it.videoId })
-        LocalMusicSort.DATE_ADDED -> sortedWith(
-            compareByDescending<Song> { it.localDateAddedSeconds ?: Long.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.DATE_ADDED_OLDEST -> sortedWith(
-            compareBy<Song> { it.localDateAddedSeconds ?: Long.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.DATE_MODIFIED -> sortedWith(
-            compareByDescending<Song> { it.localDateModifiedSeconds ?: Long.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.DATE_MODIFIED_OLDEST -> sortedWith(
-            compareBy<Song> { it.localDateModifiedSeconds ?: Long.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.GENRE_ASC -> sortedWith(
-            compareBy<Song> { it.localGenre.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(a.localGenre.orEmpty().trim(), b.localGenre.orEmpty().trim()) }
-                .then(byAlbumTrack),
-        )
-        LocalMusicSort.GENRE_DESC -> sortedWith(
-            compareBy<Song> { it.localGenre.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(b.localGenre.orEmpty().trim(), a.localGenre.orEmpty().trim()) }
-                .then(byAlbumTrack),
-        )
-        LocalMusicSort.ARTIST_ASC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(a.artist, b.artist) }
-                .then(byAlbumTrack),
-        )
-        LocalMusicSort.ARTIST_DESC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(b.artist, a.artist) }
-                .then(byAlbumTrack),
-        )
-        LocalMusicSort.ALBUM_ASC -> sortedWith(byAlbumTrack)
-        LocalMusicSort.ALBUM_DESC -> sortedWith(
-            compareBy<Song> { it.albumName.isNullOrBlank() }
-                .thenComparator { a, b -> alphabet.compare(b.albumName.orEmpty(), a.albumName.orEmpty()) }
-                .thenBy { it.localDiscNumber ?: 1 }
-                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.YEAR_DESC -> sortedWith(
-            compareByDescending<Song> { it.localYear ?: Int.MIN_VALUE }
-                .then(byAlbumTrack),
-        )
-        LocalMusicSort.YEAR_ASC -> sortedWith(
-            compareBy<Song> { it.localYear ?: Int.MAX_VALUE }
-                .then(byAlbumTrack),
-        )
-        LocalMusicSort.DURATION_DESC -> sortedWith(
-            compareByDescending<Song> { parseDurationSeconds(it.durationText) ?: -1 }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.DURATION_ASC -> sortedWith(
-            compareBy<Song> { parseDurationSeconds(it.durationText) ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.FILENAME_ASC -> sortedWith(
-            compareBy<Song, String>(String.CASE_INSENSITIVE_ORDER) {
-                it.localPath?.substringAfterLast('/') ?: it.title
-            }.then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.FILENAME_DESC -> sortedWith(
-            compareByDescending<Song, String>(String.CASE_INSENSITIVE_ORDER) {
-                it.localPath?.substringAfterLast('/') ?: it.title
-            }.then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.SAMPLE_RATE_DESC -> sortedWith(
-            compareByDescending<Song> { it.localSampleRateHz ?: 0 }
-                .thenByDescending { it.localBitsPerSample ?: 0 }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.SAMPLE_RATE_ASC -> sortedWith(
-            compareBy<Song> { (it.localSampleRateHz ?: 0) <= 0 }
-                .thenBy { it.localSampleRateHz ?: Int.MAX_VALUE }
-                .thenBy { it.localBitsPerSample ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.TRACK_NUMBER_ASC -> sortedWith(
-            compareBy<Song> { it.trackNumber == null }
-                .thenBy { it.localDiscNumber ?: 1 }
-                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(
-            compareBy<Song> { it.trackNumber == null }
-                .thenByDescending { it.localDiscNumber ?: 1 }
-                .thenByDescending { it.trackNumber ?: Int.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_ASC -> sortedWith(byTitle.thenBy { it.videoId })
-    }
-}
-
-internal fun parseDurationSeconds(text: String?): Int? {
-    if (text.isNullOrBlank()) return null
-    val parts = text.trim().split(':').mapNotNull { it.toIntOrNull() }
-    return when (parts.size) {
-        2 -> parts[0] * 60 + parts[1]
-        3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-        else -> null
-    }
-}
 
 /** A group's songs by title, in the same alphabet the library's own title sort uses. */
 private fun List<Song>.sortedByTitle(): List<Song> {
