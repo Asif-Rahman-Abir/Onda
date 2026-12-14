@@ -16,6 +16,12 @@ import java.util.Locale
 internal fun Song.normalizedGenre(): String? =
     localGenre?.trim()?.takeIf { it.isNotEmpty() }
 
+internal fun Song.normalizedArtist(): String? =
+    artist.trim().takeIf { it.isNotEmpty() }
+
+internal fun Song.normalizedAlbum(): String? =
+    albumName?.trim()?.takeIf { it.isNotEmpty() }
+
 internal fun Song.normalizedYear(): Int? =
     localYear?.takeIf { it > 0 }
 
@@ -25,37 +31,69 @@ internal fun Song.normalizedSampleRateHz(): Int? =
 internal fun Song.normalizedBitsPerSample(): Int? =
     localBitsPerSample?.takeIf { it > 0 }
 
+internal fun Song.normalizedDateAddedSeconds(): Long? =
+    localDateAddedSeconds?.takeIf { it > 0L }
+
+internal fun Song.normalizedDateModifiedSeconds(): Long? =
+    localDateModifiedSeconds?.takeIf { it > 0L }
+
 internal fun Song.normalizedFilename(): String =
     localPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         ?: localUri?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
         ?: title
 
+private val HUMAN_DURATION_HOURS = Regex("""(?i)\b(\d+)\s*(?:hours?|hrs?|hr|h)\b""")
+private val HUMAN_DURATION_MINUTES = Regex("""(?i)\b(\d+)\s*(?:minutes?|mins?|min|m)\b""")
+private val HUMAN_DURATION_SECONDS = Regex("""(?i)\b(\d+)\s*(?:seconds?|secs?|sec|s)\b""")
+
 internal fun parseDurationSeconds(text: String?): Int? {
     if (text.isNullOrBlank()) return null
-    val parts = text.trim().split(':').mapNotNull { it.toIntOrNull() }
-    return when (parts.size) {
-        2 -> parts[0] * 60 + parts[1]
-        3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-        else -> null
+    val trimmed = text.trim()
+    val parts = trimmed.split(':').mapNotNull { it.toIntOrNull() }
+    when (parts.size) {
+        2 -> return parts[0] * 60 + parts[1]
+        3 -> return parts[0] * 3600 + parts[1] * 60 + parts[2]
     }
+    // Support human-readable podcast runtimes (e.g. "2 hr 43 min", "45 min", "1h 12m") in online playlists.
+    val hours = HUMAN_DURATION_HOURS.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+    val minutes = HUMAN_DURATION_MINUTES.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+    val seconds = HUMAN_DURATION_SECONDS.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+    if (hours == null && minutes == null && seconds == null) return null
+    return (hours ?: 0) * 3600 + (minutes ?: 0) * 60 + (seconds ?: 0)
 }
 
 private fun titleComparator(alphabet: LocalAlphabet): Comparator<Song> =
     Comparator { a, b -> alphabet.compare(a.title, b.title) }
 
+private val TIE_BREAKER: Comparator<Song> =
+    compareBy<Song> { it.videoId }.thenBy { it.setVideoId.orEmpty() }
+
+private fun artistComparator(
+    alphabet: LocalAlphabet,
+    descending: Boolean,
+    secondary: Comparator<Song>,
+): Comparator<Song> = compareBy<Song> { it.normalizedArtist() == null }
+    .thenComparator { a, b ->
+        val aa = a.normalizedArtist().orEmpty()
+        val ab = b.normalizedArtist().orEmpty()
+        if (descending) alphabet.compare(ab, aa) else alphabet.compare(aa, ab)
+    }
+    .then(secondary)
+
 private fun albumTrackComparator(
     alphabet: LocalAlphabet,
     byTitle: Comparator<Song>,
     descendingAlbum: Boolean = false,
-): Comparator<Song> = compareBy<Song> { it.albumName.isNullOrBlank() }
+): Comparator<Song> = compareBy<Song> { it.normalizedAlbum() == null }
     .thenComparator { a, b ->
-        if (descendingAlbum) alphabet.compare(b.albumName.orEmpty(), a.albumName.orEmpty())
-        else alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty())
+        val aa = a.normalizedAlbum().orEmpty()
+        val ab = b.normalizedAlbum().orEmpty()
+        if (descendingAlbum) alphabet.compare(ab, aa) else alphabet.compare(aa, ab)
     }
     .thenBy { it.localDiscNumber ?: 1 }
     .thenBy { it.trackNumber ?: Int.MAX_VALUE }
     .then(byTitle)
-    .thenBy { it.videoId }
+    .then(TIE_BREAKER)
 
 private fun genreComparator(
     alphabet: LocalAlphabet,
@@ -124,13 +162,26 @@ private fun dateModifiedComparator(
     descending: Boolean,
     byTitle: Comparator<Song>,
 ): Comparator<Song> = if (descending) {
-    compareByDescending<Song> { it.localDateModifiedSeconds ?: Long.MIN_VALUE }
+    compareByDescending<Song> { it.normalizedDateModifiedSeconds() ?: Long.MIN_VALUE }
         .then(byTitle)
-        .thenBy { it.videoId }
+        .then(TIE_BREAKER)
 } else {
-    compareBy<Song> { it.localDateModifiedSeconds ?: Long.MAX_VALUE }
+    compareBy<Song> { it.normalizedDateModifiedSeconds() ?: Long.MAX_VALUE }
         .then(byTitle)
-        .thenBy { it.videoId }
+        .then(TIE_BREAKER)
+}
+
+private fun dateAddedSecondsComparator(
+    descending: Boolean,
+    byTitle: Comparator<Song>,
+): Comparator<Song> = if (descending) {
+    compareByDescending<Song> { it.normalizedDateAddedSeconds() ?: Long.MIN_VALUE }
+        .then(byTitle)
+        .then(TIE_BREAKER)
+} else {
+    compareBy<Song> { it.normalizedDateAddedSeconds() ?: Long.MAX_VALUE }
+        .then(byTitle)
+        .then(TIE_BREAKER)
 }
 
 /** Group dates/years/sample rates reflect the strongest tagged track in the group. Missing values sort last. */
@@ -138,6 +189,11 @@ internal fun List<LocalGroup>.sortedLocalGroups(
     order: LocalMusicSort,
     alphabet: LocalAlphabet,
 ): List<LocalGroup> {
+    // Keep the built-in Offline Liked playlist pinned first in the Local Playlists tab.
+    if (any { OfflinePlaylists.isLikedPage(it.browseId) }) {
+        val (pinned, rest) = partition { OfflinePlaylists.isLikedPage(it.browseId) }
+        return pinned + rest.sortedLocalGroups(order, alphabet)
+    }
     val byTitle = Comparator<LocalGroup> { first, second -> alphabet.compare(first.title, second.title) }
         .thenBy { it.browseId }
     return when (order) {
@@ -146,10 +202,14 @@ internal fun List<LocalGroup>.sortedLocalGroups(
         LocalMusicSort.TITLE_DESC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.ALBUM_DESC,
         LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(byTitle.reversed())
         LocalMusicSort.ARTIST_ASC -> sortedWith(
-            compareBy<LocalGroup> { it.subtitle.lowercase(Locale.ROOT) }.then(byTitle),
+            compareBy<LocalGroup> { it.subtitle.isBlank() }
+                .thenBy { it.subtitle.trim().lowercase(Locale.ROOT) }
+                .then(byTitle),
         )
         LocalMusicSort.ARTIST_DESC -> sortedWith(
-            compareByDescending<LocalGroup> { it.subtitle.lowercase(Locale.ROOT) }.then(byTitle),
+            compareBy<LocalGroup> { it.subtitle.isBlank() }
+                .thenByDescending { it.subtitle.trim().lowercase(Locale.ROOT) }
+                .then(byTitle),
         )
         LocalMusicSort.YEAR_DESC -> map { g -> g to (g.songs.mapNotNull { it.normalizedYear() }.maxOrNull() ?: Int.MIN_VALUE) }
             .sortedWith(compareByDescending<Pair<LocalGroup, Int>> { it.second }.thenComparator { a, b -> byTitle.compare(a.first, b.first) })
@@ -190,7 +250,7 @@ internal fun List<LocalGroup>.sortedLocalGroups(
         }
         LocalMusicSort.DATE_MODIFIED, LocalMusicSort.DATE_MODIFIED_OLDEST -> {
             val dated = map { group ->
-                group to group.songs.mapNotNull { it.localDateModifiedSeconds }.maxOrNull()
+                group to group.songs.mapNotNull { it.normalizedDateModifiedSeconds() }.maxOrNull()
             }
             val datedFirst = if (order == LocalMusicSort.DATE_MODIFIED) {
                 compareByDescending<Pair<LocalGroup, Long?>> { it.second ?: Long.MIN_VALUE }
@@ -202,7 +262,7 @@ internal fun List<LocalGroup>.sortedLocalGroups(
         }
         LocalMusicSort.DATE_ADDED, LocalMusicSort.DATE_ADDED_OLDEST -> {
             val dated = map { group ->
-                group to group.songs.mapNotNull { it.localDateAddedSeconds }.maxOrNull()
+                group to group.songs.mapNotNull { it.normalizedDateAddedSeconds() }.maxOrNull()
             }
             val datedFirst = if (order == LocalMusicSort.DATE_ADDED) {
                 compareByDescending<Pair<LocalGroup, Long?>> { it.second ?: Long.MIN_VALUE }
@@ -216,31 +276,26 @@ internal fun List<LocalGroup>.sortedLocalGroups(
 }
 
 /** A device folder's running order, per the sort its top bar menu picked. */
-fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
-    val alphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false)
+fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> =
+    sortedForLibrary(order, LocalAlphabet(Locale.getDefault(), ignoreThe = false))
+
+internal fun List<Song>.sortedForLibrary(
+    order: LocalMusicSort,
+    alphabet: LocalAlphabet,
+): List<Song> {
     val byTitle = titleComparator(alphabet)
     val byAlbumTrack = albumTrackComparator(alphabet, byTitle)
     return when (order) {
-        LocalMusicSort.TITLE_ASC -> sortedWith(byTitle.thenBy { it.videoId })
-        LocalMusicSort.TITLE_DESC -> sortedWith(byTitle.reversed().thenBy { it.videoId })
-        LocalMusicSort.DATE_ADDED -> sortedWith(
-            compareByDescending<Song> { it.localDateAddedSeconds ?: Long.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
-        LocalMusicSort.DATE_ADDED_OLDEST -> sortedWith(
-            compareBy<Song> { it.localDateAddedSeconds ?: Long.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
-        )
+        LocalMusicSort.TITLE_ASC -> sortedWith(byTitle.then(TIE_BREAKER))
+        LocalMusicSort.TITLE_DESC -> sortedWith(byTitle.reversed().then(TIE_BREAKER))
+        LocalMusicSort.DATE_ADDED -> sortedWith(dateAddedSecondsComparator(descending = true, byTitle))
+        LocalMusicSort.DATE_ADDED_OLDEST -> sortedWith(dateAddedSecondsComparator(descending = false, byTitle))
         LocalMusicSort.DATE_MODIFIED -> sortedWith(dateModifiedComparator(descending = true, byTitle))
         LocalMusicSort.DATE_MODIFIED_OLDEST -> sortedWith(dateModifiedComparator(descending = false, byTitle))
         LocalMusicSort.GENRE_ASC -> sortedWith(genreComparator(alphabet, descending = false, byAlbumTrack))
         LocalMusicSort.GENRE_DESC -> sortedWith(genreComparator(alphabet, descending = true, byAlbumTrack))
-        LocalMusicSort.ARTIST_ASC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(a.artist, b.artist) }.then(byAlbumTrack),
-        )
-        LocalMusicSort.ARTIST_DESC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(b.artist, a.artist) }.then(byAlbumTrack),
-        )
+        LocalMusicSort.ARTIST_ASC -> sortedWith(artistComparator(alphabet, descending = false, byAlbumTrack))
+        LocalMusicSort.ARTIST_DESC -> sortedWith(artistComparator(alphabet, descending = true, byAlbumTrack))
         LocalMusicSort.ALBUM_ASC -> sortedWith(byAlbumTrack)
         LocalMusicSort.ALBUM_DESC -> sortedWith(albumTrackComparator(alphabet, byTitle, descendingAlbum = true))
         LocalMusicSort.YEAR_DESC -> sortedWith(yearComparator(descending = true, byAlbumTrack))
@@ -255,15 +310,15 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
             compareBy<Song> { it.trackNumber == null }
                 .thenBy { it.localDiscNumber ?: 1 }
                 .thenBy { it.trackNumber ?: Int.MAX_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byTitle).then(TIE_BREAKER),
         )
         LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(
             compareBy<Song> { it.trackNumber == null }
                 .thenByDescending { it.localDiscNumber ?: 1 }
                 .thenByDescending { it.trackNumber ?: Int.MIN_VALUE }
-                .then(byTitle).thenBy { it.videoId },
+                .then(byTitle).then(TIE_BREAKER),
         )
-        LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_ASC -> sortedWith(byTitle.thenBy { it.videoId })
+        LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_ASC -> sortedWith(byTitle.then(TIE_BREAKER))
     }
 }
 
@@ -271,6 +326,7 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
 internal fun List<Song>.sortedForDetailPage(
     sort: SongSort,
     alphabet: LocalAlphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false),
+    defaultDateOrderNewestFirst: Boolean = true,
 ): List<Song> {
     val byTitle = titleComparator(alphabet)
     val byAlbumTrack = albumTrackComparator(alphabet, byTitle)
@@ -279,7 +335,7 @@ internal fun List<Song>.sortedForDetailPage(
     val secondaryOrder = if (any { it.trackNumber != null || it.localDiscNumber != null }) {
         byAlbumTrack
     } else {
-        byTitle.thenBy { it.videoId }
+        byTitle.then(TIE_BREAKER)
     }
     return when (sort) {
         SongSort.DEFAULT -> this
@@ -292,38 +348,55 @@ internal fun List<Song>.sortedForDetailPage(
             withIndex()
                 .sortedWith(
                     compareBy<IndexedValue<Song>> { (_, song) -> song.trackNumber == null }
-                        .thenBy { (_, song) -> song.albumName.isNullOrBlank() }
-                        .thenComparator { (_, a), (_, b) -> alphabet.compare(a.albumName.orEmpty(), b.albumName.orEmpty()) }
+                        .thenBy { (_, song) -> song.normalizedAlbum() == null }
+                        .thenComparator { (_, a), (_, b) ->
+                            alphabet.compare(a.normalizedAlbum().orEmpty(), b.normalizedAlbum().orEmpty())
+                        }
                         .thenBy { (_, song) -> song.localDiscNumber ?: 1 }
                         .thenBy { (_, song) -> song.trackNumber ?: Int.MAX_VALUE }
                         .thenBy { (position, _) -> position },
                 )
                 .map { it.value }
         }
-        SongSort.TITLE_ASC -> sortedWith(byTitle.thenBy { it.videoId })
-        SongSort.TITLE_DESC -> sortedWith(byTitle.reversed().thenBy { it.videoId })
-        SongSort.ARTIST_ASC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(a.artist, b.artist) }.then(secondaryOrder),
-        )
-        SongSort.ARTIST_DESC -> sortedWith(
-            Comparator<Song> { a, b -> alphabet.compare(b.artist, a.artist) }.then(secondaryOrder),
-        )
+        SongSort.TITLE_ASC -> sortedWith(byTitle.then(TIE_BREAKER))
+        SongSort.TITLE_DESC -> sortedWith(byTitle.reversed().then(TIE_BREAKER))
+        SongSort.ARTIST_ASC -> sortedWith(artistComparator(alphabet, descending = false, secondaryOrder))
+        SongSort.ARTIST_DESC -> sortedWith(artistComparator(alphabet, descending = true, secondaryOrder))
         SongSort.ALBUM_ASC -> sortedWith(byAlbumTrack)
         SongSort.ALBUM_DESC -> sortedWith(albumTrackComparator(alphabet, byTitle, descendingAlbum = true))
         SongSort.GENRE_ASC -> sortedWith(genreComparator(alphabet, descending = false, secondaryOrder))
         SongSort.GENRE_DESC -> sortedWith(genreComparator(alphabet, descending = true, secondaryOrder))
         SongSort.YEAR_DESC -> sortedWith(yearComparator(descending = true, secondaryOrder))
         SongSort.YEAR_ASC -> sortedWith(yearComparator(descending = false, secondaryOrder))
-        SongSort.DATE_ADDED_ASC -> withIndex()
-            .sortedWith(compareBy<IndexedValue<Song>> { (position, song) ->
-                song.playlistAddedOrdinal ?: song.localDateAddedSeconds ?: (size - position).toLong()
-            }.thenByDescending { it.index })
-            .map { it.value }
-        SongSort.DATE_ADDED_DESC -> withIndex()
-            .sortedWith(compareByDescending<IndexedValue<Song>> { (position, song) ->
-                song.playlistAddedOrdinal ?: song.localDateAddedSeconds ?: (size - position).toLong()
-            }.thenBy { it.index })
-            .map { it.value }
+        SongSort.DATE_ADDED_ASC, SongSort.DATE_ADDED_DESC -> {
+            val descending = sort == SongSort.DATE_ADDED_DESC
+            when {
+                any { it.playlistAddedOrdinal != null } -> {
+                    val cmp = if (descending) {
+                        compareByDescending<IndexedValue<Song>> { it.value.playlistAddedOrdinal ?: Long.MIN_VALUE }
+                            .thenBy { it.index }
+                    } else {
+                        compareBy<IndexedValue<Song>> { it.value.playlistAddedOrdinal ?: Long.MAX_VALUE }
+                            .thenByDescending { it.index }
+                    }
+                    withIndex().sortedWith(cmp).map { it.value }
+                }
+                any { it.normalizedDateAddedSeconds() != null } ->
+                    sortedWith(dateAddedSecondsComparator(descending = descending, byTitle))
+                else -> {
+                    val cmp = if (descending) {
+                        compareByDescending<IndexedValue<Song>> { (pos, _) ->
+                            if (defaultDateOrderNewestFirst) (size - pos).toLong() else (pos + 1).toLong()
+                        }.thenBy { it.index }
+                    } else {
+                        compareBy<IndexedValue<Song>> { (pos, _) ->
+                            if (defaultDateOrderNewestFirst) (size - pos).toLong() else (pos + 1).toLong()
+                        }.thenByDescending { it.index }
+                    }
+                    withIndex().sortedWith(cmp).map { it.value }
+                }
+            }
+        }
         SongSort.DATE_MODIFIED_ASC -> sortedWith(dateModifiedComparator(descending = false, byTitle))
         SongSort.DATE_MODIFIED_DESC -> sortedWith(dateModifiedComparator(descending = true, byTitle))
         SongSort.DURATION_DESC -> sortedWith(durationComparator(descending = true, byTitle))

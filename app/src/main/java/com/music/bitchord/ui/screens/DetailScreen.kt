@@ -649,15 +649,12 @@ fun DetailScreen(
         }
     }
     val sortCacheKey = "${page.browseId}|${folderSort?.name}|${songSort.name}|${activeTab?.name}|$hiResActive|${locale.toLanguageTag()}"
+    val newestFirstDateOrder = com.music.bitchord.data.playlist.isNewestFirstPlaylist(page.browseId)
     fun computeSorted(source: List<Song>): List<Song> =
         if (preservePlayedOrder) source
         else LocalGroups.getOrComputeSortedSongs(source, sortCacheKey) {
-            val ascending = folderSort == LocalMusicSort.TITLE_ASC || (folderSort == null && songSort == SongSort.TITLE_ASC)
-            val descending = folderSort == LocalMusicSort.TITLE_DESC || (folderSort == null && songSort == SongSort.TITLE_DESC)
-            if (localPage && (ascending || descending)) source.sortedWith { a, b ->
-                if (ascending) trackAlphabet.compare(a.title, b.title) else trackAlphabet.compare(b.title, a.title)
-            }
-            else if (folderSort != null) source.sortedForLibrary(folderSort) else source.sortedForDetail(songSort, trackAlphabet)
+            if (folderSort != null) source.sortedForLibrary(folderSort, trackAlphabet)
+            else source.sortedForDetail(songSort, trackAlphabet, newestFirstDateOrder)
         }
     val scanProgress = if (folder?.onRefreshIndex != null) {
         val phases = remember {
@@ -2898,7 +2895,8 @@ internal fun songSortForBrowseId(
 internal fun List<Song>.sortedForDetail(
     sort: SongSort,
     alphabet: LocalAlphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false),
-): List<Song> = sortedForDetailPage(sort, alphabet)
+    defaultDateOrderNewestFirst: Boolean = true,
+): List<Song> = sortedForDetailPage(sort, alphabet, defaultDateOrderNewestFirst)
 
 /**
  * The rows a typed query leaves standing, each still carrying its place in the

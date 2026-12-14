@@ -3230,9 +3230,8 @@ private fun BitChordApp(
                                         hiResOnly = preferences.getBoolean("hires:${page.browseId}", false)
                                         groupSorts = LocalFolderTab.entries.mapNotNull { group ->
                                             val saved = preferences.getString("sort:${page.browseId}:${group.name}", null)
-                                            val migrated = if (saved == "DATE_MODIFIED") LocalMusicSort.DATE_ADDED
-                                                else group.sortOptions.firstOrNull { it.name == saved }
-                                            migrated?.let { group to it }
+                                            val restored = group.sortOptions.firstOrNull { it.name == saved }
+                                            restored?.let { group to it }
                                         }.toMap()
                                         viewTypes = LocalFolderTab.entries.mapNotNull { group ->
                                             val saved = preferences.getString("view:${page.browseId}:${group.name}", null)
@@ -6027,6 +6026,7 @@ private fun BitChordApp(
                     .any { it.trackNumber != null },
                 onSelect = { option, dismiss ->
                     detail?.browseId?.let { AppSettings.setDetailSongSort(it, option) }
+                    detailListState.requestScrollToItem(0)
                     if (dismiss) songSortMenuOpen = false
                 },
                 onDismiss = { songSortMenuOpen = false },

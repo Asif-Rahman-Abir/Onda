@@ -1265,7 +1265,8 @@ internal object LocalLibraryIndex {
                                 }
                                 parsed?.let { song ->
                                     val preservedAdded = when {
-                                        prior != null -> prior.song.localDateAddedSeconds
+                                        prior?.song?.localDateAddedSeconds?.let { it > 0L } == true ->
+                                            prior.song.localDateAddedSeconds
                                         // MediaStore supplies Android's actual DATE_ADDED. SAF and raw
                                         // filesystem providers do not, so their stable date-added value is
                                         // the first time ReChord discovers the file, not its old mtime.

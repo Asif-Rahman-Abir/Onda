@@ -18,8 +18,11 @@ import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.LikedOrderStore
 import com.music.bitchord.data.PlaylistSnapshotCache
+import com.music.bitchord.data.playlist.PlaylistInsertPosition
 import com.music.bitchord.data.playlist.dedupeSongsByVideoId
+import com.music.bitchord.data.playlist.isNewestFirstPlaylist
 import com.music.bitchord.data.playlist.playlistEntryKey
+import com.music.bitchord.data.playlist.preservePlaylistAddedOrder
 import com.music.bitchord.playback.SessionTasteFeedback
 import com.music.bitchord.data.TopPicks
 import com.music.bitchord.data.stats.ArtistFacts
@@ -757,47 +760,74 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun likeStatusOf(videoId: String): LikeStatus =
         likeStatuses.value[videoId] ?: LikeStatus.INDIFFERENT
 
+    private val desiredLikeStatuses = java.util.concurrent.ConcurrentHashMap<String, LikeStatus>()
+    private val inFlightLikeJobs = java.util.concurrent.ConcurrentHashMap<String, Job>()
+    private val pendingLikeSongs = java.util.concurrent.ConcurrentHashMap<String, Song>()
+
     /**
      * Sets (or clears) the thumbs rating on [videoId].
      *
-     * Written to the screen first and rolled back if YouTube refuses. A rating
-     * is a one-tap, low-stakes action taken while a song is playing; waiting
-     * on a round trip before the heart fills reads as the tap not having
-     * registered, and people tap again.
+     * Written to the screen first and serialized per [videoId] so rapid Like -> Unlike -> Like
+     * taps never land out of order or roll back over a newer tap.
      */
     fun setLike(videoId: String, status: LikeStatus, song: Song? = null) {
         if (!requireSignIn()) return
         val previous = likeStatusOf(videoId)
-        if (previous == status) return
+        if (previous == status && inFlightLikeJobs[videoId]?.isActive != true) return
+        desiredLikeStatuses[videoId] = status
+        if (song != null) pendingLikeSongs[videoId] = song
         LikeState.set(videoId, status)
-        viewModelScope.launch {
-            YtMusicRepository.rate(videoId, status).fold(
-                onSuccess = {
+        if (inFlightLikeJobs[videoId]?.isActive == true) return
+
+        val identity = listenerKey()
+        val job = viewModelScope.launch {
+            var confirmedStatus = previous
+            while (true) {
+                val target = desiredLikeStatuses[videoId] ?: break
+                if (target == confirmedStatus) {
+                    if (desiredLikeStatuses.remove(videoId, target)) break
+                    continue
+                }
+                val targetSong = pendingLikeSongs[videoId]
+                val result = YtMusicRepository.rate(videoId, target)
+                if (identity != listenerKey()) break
+                if (result.isSuccess) {
+                    val prevConfirmed = confirmedStatus
+                    confirmedStatus = target
                     // Liked Music is now out of date either way.
                     libraryStale = true
                     featuredDirty = true
-                    if (status == LikeStatus.LIKE) {
-                        (song ?: findKnownSong(videoId))?.let {
+                    if (target == LikeStatus.LIKE) {
+                        (targetSong ?: findKnownSong(videoId))?.let {
                             SessionTasteFeedback.recordCompletedOrLiked(it, isLike = true)
                         }
-                        prependToLikedLists(videoId, song)
+                        prependToLikedLists(videoId, targetSong)
                     } else {
-                        if (status == LikeStatus.DISLIKE) {
-                            (song ?: findKnownSong(videoId))?.let(SessionTasteFeedback::recordDislike)
+                        if (target == LikeStatus.DISLIKE) {
+                            (targetSong ?: findKnownSong(videoId))?.let(SessionTasteFeedback::recordDislike)
                         }
                         dropFromLikedLists(videoId)
                     }
                     // Clearing the heart means forgetting the song, not
                     // demoting it — see [forgetFromLibrary].
-                    val unliked = previous == LikeStatus.LIKE &&
-                        status == LikeStatus.INDIFFERENT
+                    val unliked = prevConfirmed == LikeStatus.LIKE &&
+                        target == LikeStatus.INDIFFERENT
                     if (unliked) forgetFromLibrary(videoId)
-                },
-                onFailure = {
-                    LikeState.set(videoId, previous)
-                },
-            )
+                    if (desiredLikeStatuses.remove(videoId, target)) {
+                        pendingLikeSongs.remove(videoId)
+                        break
+                    }
+                } else {
+                    if (desiredLikeStatuses.remove(videoId, target)) {
+                        LikeState.set(videoId, confirmedStatus)
+                        pendingLikeSongs.remove(videoId)
+                        break
+                    }
+                }
+            }
         }
+        inFlightLikeJobs[videoId] = job
+        job.invokeOnCompletion { inFlightLikeJobs.remove(videoId, job) }
     }
 
     /**
@@ -830,16 +860,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             (page.songs as? UiState.Success)?.data?.firstOrNull { it.videoId == videoId }?.let { return it }
             page.suggestedSongs.firstOrNull { it.videoId == videoId }?.let { return it }
         }
-        (_library.value as? UiState.Success)?.data?.likedSongs?.firstOrNull { it.videoId == videoId }?.let { return it }
+        (_library.value as? UiState.Success)?.data?.let { lib ->
+            lib.likedSongs.firstOrNull { it.videoId == videoId }?.let { return it }
+            lib.librarySongs.firstOrNull { it.videoId == videoId }?.let { return it }
+        }
+        (_history.value as? UiState.Success)?.data?.firstOrNull { it.videoId == videoId }?.let { return it }
+        (_results.value as? UiState.Success)?.data?.forEach { hit ->
+            when (hit) {
+                is SearchResult.Track -> if (hit.song.videoId == videoId) return hit.song
+                is SearchResult.TopTrack -> if (hit.song.videoId == videoId) return hit.song
+                else -> Unit
+            }
+        }
+        _typeaheadResults.value.forEach { hit ->
+            when (hit) {
+                is SearchResult.Track -> if (hit.song.videoId == videoId) return hit.song
+                is SearchResult.TopTrack -> if (hit.song.videoId == videoId) return hit.song
+                else -> Unit
+            }
+        }
         return null
     }
 
     /**
      * Prepends a newly liked track immediately into the Library Liked Music shelf,
-     * any open Liked Music detail page, and the durable VLLM snapshot cache.
+     * any open Liked Music detail page, and the durable VLLM snapshot cache + pending ledger.
      */
     private fun prependToLikedLists(videoId: String, song: Song?) {
-        val resolved = song ?: findKnownSong(videoId)
+        val resolved = (song ?: findKnownSong(videoId))?.copy(
+            setVideoId = null,
+            playlistAddedOrdinal = null,
+        )
         val listener = playlistCacheListener()
         if (resolved == null) {
             if (listener != null) {
@@ -869,7 +920,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (listener != null) {
-            PlaylistSnapshotCache.mutate(getApplication(), listener, YtMusicRepository.LIKED_MUSIC) { rows ->
+            PlaylistSnapshotCache.recordLocalEdit(
+                context = getApplication(),
+                listener = listener,
+                browseId = YtMusicRepository.LIKED_MUSIC,
+                mutation = PlaylistSnapshotCache.pendingAdded(resolved, PlaylistInsertPosition.HEAD),
+            ) { rows ->
                 if (rows.any { it.videoId == videoId }) rows
                 else listOf(resolved) + rows
             }
@@ -878,7 +934,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Takes an un-liked or disliked track out of the Library Liked Music shelf,
-     * any open Liked Music page, and the durable VLLM snapshot cache.
+     * any open Liked Music page, and the durable VLLM snapshot cache + pending ledger.
      */
     private fun dropFromLikedLists(videoId: String) {
         val library = (_library.value as? UiState.Success)?.data
@@ -896,7 +952,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         playlistCacheListener()?.let { listener ->
-            PlaylistSnapshotCache.mutate(getApplication(), listener, YtMusicRepository.LIKED_MUSIC) { rows ->
+            PlaylistSnapshotCache.recordLocalEdit(
+                context = getApplication(),
+                listener = listener,
+                browseId = YtMusicRepository.LIKED_MUSIC,
+                mutation = PlaylistSnapshotCache.pendingRemoved(videoId),
+            ) { rows ->
                 rows.filterNot { it.videoId == videoId }
             }
         }
@@ -1509,17 +1570,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 onSuccess = {
                     libraryStale = true
                     playlistCacheListener()?.let { listener ->
-                        val mutation = PlaylistSnapshotCache.mutate(getApplication(), listener, browseId) { rows ->
-                            rows.filterNot { it.setVideoId == setVideoId }
+                        val needsCollageRefresh = java.util.concurrent.atomic.AtomicBoolean(false)
+                        val mutation = PlaylistSnapshotCache.recordLocalEdit(
+                            context = getApplication(),
+                            listener = listener,
+                            browseId = browseId,
+                            mutation = PlaylistSnapshotCache.pendingRemoved(song.videoId, setVideoId),
+                        ) { rows ->
+                            val next = rows.filterNot { it.setVideoId == setVideoId }
+                            needsCollageRefresh.set(next.size <= 4)
+                            next
                         }
-                        // Only after the local cache edit completes: avoid a
-                        // race where the server scan overwrites the removed row.
-                        // Failure keeps the existing art and complete cache.
                         viewModelScope.launch {
                             mutation.join()
-                            PlaylistSnapshotCache.requestSync(
-                                getApplication(), listener, browseId, force = false,
-                            ).join()
+                            if (needsCollageRefresh.get()) {
+                                PlaylistSnapshotCache.requestSync(
+                                    getApplication(), listener, browseId, force = true,
+                                ).join()
+                            }
                         }
                     }
                     _detailStack.value = _detailStack.value.map { page ->
@@ -1595,8 +1663,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun appendToOpenPlaylist(browseId: String, song: Song, setVideoId: String?) {
         val currentRows = (_detailStack.value.firstOrNull { it.browseId == browseId }?.songs as? UiState.Success)?.data
+        val newestFirst = isNewestFirstPlaylist(browseId)
         val newestRank = currentRows?.mapIndexed { i, entry ->
-            entry.playlistAddedOrdinal ?: (currentRows.size - i).toLong()
+            entry.playlistAddedOrdinal ?: if (newestFirst) (currentRows.size - i).toLong() else (i + 1).toLong()
         }?.maxOrNull() ?: 0L
         val added = song.copy(
             setVideoId = setVideoId,
@@ -1625,16 +1694,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // A fresh playlist without a snapshot still uses the open page; it will
         // receive a complete snapshot from its normal background sync.
         playlistCacheListener()?.let { listener ->
-            var needsCollageRefresh = false
-            PlaylistSnapshotCache.mutate(getApplication(), listener, browseId) { rows ->
+            val needsCollageRefresh = java.util.concurrent.atomic.AtomicBoolean(false)
+            PlaylistSnapshotCache.recordLocalEdit(
+                context = getApplication(),
+                listener = listener,
+                browseId = browseId,
+                mutation = PlaylistSnapshotCache.pendingAdded(added, PlaylistInsertPosition.TAIL),
+            ) { rows ->
                 val next = if (rows.any { playlistEntryKey(it) == playlistEntryKey(added) }) rows
                 else rows + added
-                needsCollageRefresh = next.size <= 4
+                needsCollageRefresh.set(next.size <= 4)
                 next
             }.join()
-            if (needsCollageRefresh) {
+            if (needsCollageRefresh.get()) {
                 PlaylistSnapshotCache.requestSync(
-                    getApplication(), listener, browseId, force = false,
+                    getApplication(), listener, browseId, force = true,
                 )
             }
         }
@@ -1710,7 +1784,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
                 val fetched = YtMusicRepository.allSongs(playlist.browseId).map { rows ->
-                    dedupeSongsByVideoId(applyLikedOrderIfNeeded(playlist.browseId, listener, rows))
+                    val reconciled = PlaylistSnapshotCache.reconcileSongs(
+                        listener, playlist.browseId, rows, serverIsComplete = true,
+                    )
+                    dedupeSongsByVideoId(applyLikedOrderIfNeeded(playlist.browseId, listener, reconciled))
                 }
                 onResult(fetched)
                 return@launch
@@ -2803,8 +2880,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // this ViewModel's scope, so it is cancelled with the screen and
                 // a liked track past the first page still reads as liked.
                 page.likedContinuation?.let { token -> syncLikedMusic(identity, token) }
-                if (page.isEmpty) UiState.Error(text(R.string.library_empty))
-                else UiState.Success(page.copy(likedContinuation = null))
+                val listener = playlistCacheListener()
+                val reconciledLiked = PlaylistSnapshotCache.reconcileSongs(
+                    listener = listener,
+                    browseId = YtMusicRepository.LIKED_MUSIC,
+                    serverSongs = page.likedSongs,
+                    serverIsComplete = page.likedContinuation == null,
+                )
+                val presentedLiked = applyLikedOrderIfNeeded(
+                    YtMusicRepository.LIKED_MUSIC,
+                    listener,
+                    reconciledLiked,
+                )
+                val adjusted = page.copy(
+                    likedSongs = presentedLiked,
+                    likedContinuation = null,
+                )
+                if (adjusted.isEmpty) UiState.Error(text(R.string.library_empty))
+                else UiState.Success(adjusted)
             },
             onFailure = { UiState.Error(it.friendly()) },
         )
@@ -3698,7 +3791,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val orderedSongs = applyLikedOrderIfNeeded(browseId, playlistListener, cachedPlaylist.songs)
                 _detailStack.value = _detailStack.value.map { current ->
                     if (current.browseId != browseId) current
-                    else if (current.songs !is UiState.Loading) {
+                    else if (current.songs !is UiState.Loading && (onDevice.isEmpty() || orderedSongs.isEmpty())) {
                         val hydratedLibrary = cachedPlaylist.library ?: current.library
                         if (hydratedLibrary == current.library) current else current.copy(library = hydratedLibrary)
                     } else current.copy(
@@ -3784,7 +3877,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 more = page.continuation
                                 suggested = page.suggested.withArtwork(thumbnailUrl ?: artwork)
                                 library = page.library
-                                val ordered = applyLikedOrderIfNeeded(browseId, playlistListener, page.songs)
+                                val reconciled = if (playlistListener != null) {
+                                    val merged = PlaylistSnapshotCache.reconcileSongs(
+                                        listener = playlistListener,
+                                        browseId = browseId,
+                                        serverSongs = page.songs,
+                                        serverIsComplete = page.continuation == null,
+                                    )
+                                    preservePlaylistAddedOrder(
+                                        null,
+                                        merged,
+                                        newestFirst = isNewestFirstPlaylist(browseId),
+                                    )
+                                } else {
+                                    page.songs
+                                }
+                                val ordered = applyLikedOrderIfNeeded(browseId, playlistListener, reconciled)
                                 UiState.Success(ordered.withArtwork(thumbnailUrl ?: artwork))
                             }
                         },
@@ -4182,9 +4290,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * from under it, and callers turn that into an empty-state message rather than
      * into a blank page.
      */
+    private fun withDownloadedPlaylistChronology(collectionId: String, songs: List<Song>): List<Song> {
+        val collection = Downloads.collections.value[collectionId]
+        if (collection?.playlist != true) return songs
+        val newestFirst = collectionId == YtMusicRepository.LIKED_MUSIC || collectionId == "LM"
+        return preservePlaylistAddedOrder(null, songs, newestFirst = newestFirst)
+    }
+
     private suspend fun downloadedPlaylist(browseId: String): List<Song> {
         val id = Downloads.recordIdOf(browseId) ?: return emptyList()
-        return Downloads.getCollectionSongs(getApplication(), id)
+        return withDownloadedPlaylistChronology(id, Downloads.getCollectionSongs(getApplication(), id))
     }
 
     /**
@@ -4195,7 +4310,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun downloadedCopyOf(browseId: String): List<Song> {
         val bare = browseId.removePrefix("VL")
         val id = Downloads.collections.value.keys.firstOrNull { it.removePrefix("VL") == bare } ?: return emptyList()
-        return Downloads.getCollectionSongs(getApplication(), id)
+        return withDownloadedPlaylistChronology(id, Downloads.getCollectionSongs(getApplication(), id))
     }
 
     /**
@@ -4399,7 +4514,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         PlaylistSnapshotCache.read(getApplication(), listener, browseId)
                     } else null
                     val raw = if (cached != null) Result.success(cached.songs)
-                    else YtMusicRepository.allSongs(browseId)
+                    else YtMusicRepository.allSongs(browseId).map { rows ->
+                        if (listener != null && PlaylistSnapshotCache.isPlaylist(browseId)) {
+                            PlaylistSnapshotCache.reconcileSongs(listener, browseId, rows, serverIsComplete = true)
+                        } else rows
+                    }
                     raw.map { applyLikedOrderIfNeeded(browseId, listener, it) }
                 }
             }
@@ -4792,6 +4911,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _exploreReleases.value = emptyList()
         _account.value = null
         likedSyncJob?.cancel()
+        inFlightLikeJobs.values.forEach { it.cancel() }
+        inFlightLikeJobs.clear()
+        desiredLikeStatuses.clear()
+        pendingLikeSongs.clear()
         LikeState.clear()
         _playlistsLoading.value = false
         _playlists.value = emptyList()
@@ -4865,6 +4988,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Ratings and playlists belong to the account that just left; keeping
         // them would show the next signed-in user someone else's hearts.
         likedSyncJob?.cancel()
+        inFlightLikeJobs.values.forEach { it.cancel() }
+        inFlightLikeJobs.clear()
+        desiredLikeStatuses.clear()
+        pendingLikeSongs.clear()
+        PlaylistSnapshotCache.clearPendingMutations(null)
         LikeState.clear()
         _playlists.value = emptyList()
         _playlistOwned.value = emptyMap()
