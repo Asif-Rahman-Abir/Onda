@@ -2365,6 +2365,7 @@ internal object BitPerfectOutput {
             routeExhausted = false
             leadHeard = null
             forgetMediaVolume()
+            UsbDirectTransport.resetLearnedRingCeiling()
         }
         closeParkedAsync(clearedParked)
         // Outside the lock: DacVolume calls back into this object while holding its own.

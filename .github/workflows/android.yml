@@ -184,11 +184,18 @@ jobs:
             echo "::error::Missing release notes: $notes"
             exit 1
           fi
+          release_notes="$(mktemp)"
+          trap 'rm -f "$release_notes"' EXIT
+          cat "$notes" > "$release_notes"
+          if ! grep -Fq "GNU GPL-3.0" "$release_notes"; then
+            printf '\n---\nLicensed under **GNU GPL-3.0** — built on [BitChord](https://github.com/kushagrasinghx/BitChord). Full Corresponding Source for `%s` is available in this tag ([LICENSE](https://github.com/%s/blob/%s/LICENSE) · [NOTICE](https://github.com/%s/blob/%s/NOTICE)).\n' \
+              "$RECHORD_TAG" "$GITHUB_REPOSITORY" "$RECHORD_TAG" "$GITHUB_REPOSITORY" "$RECHORD_TAG" >> "$release_notes"
+          fi
           if gh release view "$RECHORD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A previously published build is immutable, but its release notes
             # can be clarified without changing the APKs or tag.
             gh release edit "$RECHORD_TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "$RECHORD_RELEASE_TITLE" --notes-file "$notes"
+              --title "$RECHORD_RELEASE_TITLE" --notes-file "$release_notes"
             echo "Updated existing release notes; APK assets unchanged."
             exit 0
           fi
@@ -200,5 +207,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "$RECHORD_RELEASE_TITLE" \
-            --notes-file "$notes" \
+            --notes-file "$release_notes" \
             --latest

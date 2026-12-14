@@ -402,8 +402,9 @@ object LocalGroups {
             val bestBySlot = HashMap<String, Candidate>()
             for (i in songs.indices) {
                 val song = songs[i]
-                val cover = song.localAlbumArtwork?.takeIf(String::isNotBlank)
-                    ?: song.thumbnailUrl?.takeIf(String::isNotBlank)
+                val cover = (song.localAlbumArtwork?.takeIf(String::isNotBlank)
+                    ?: song.thumbnailUrl?.takeIf(String::isNotBlank))
+                    ?.takeUnless(LocalArtwork::isKnownMissing)
                     ?: continue
                 val dateAdded = song.localDateAddedSeconds ?: 0L
                 val albumKey = song.albumName?.trim()?.takeIf(String::isNotEmpty)?.lowercase(Locale.ROOT)
@@ -435,8 +436,9 @@ object LocalGroups {
         val seenAlbums = HashSet<String>(limit * 2)
         val out = ArrayList<String>(limit)
         for (song in ordered) {
-            val cover = song.localAlbumArtwork?.takeIf(String::isNotBlank)
-                ?: song.thumbnailUrl?.takeIf(String::isNotBlank)
+            val cover = (song.localAlbumArtwork?.takeIf(String::isNotBlank)
+                ?: song.thumbnailUrl?.takeIf(String::isNotBlank))
+                ?.takeUnless(LocalArtwork::isKnownMissing)
                 ?: continue
             val albumKey = song.albumName?.trim()?.takeIf(String::isNotEmpty)?.lowercase(Locale.ROOT)
             if (albumKey != null && albumKey in seenAlbums) continue
@@ -450,10 +452,11 @@ object LocalGroups {
 
     /** Resolves the best real cover artwork available across [songs], or null when none exists. */
     fun bestCover(songs: List<Song>): String? =
-        LocalArtwork.albumCover(songs)
+        LocalArtwork.albumCover(songs)?.takeUnless(LocalArtwork::isKnownMissing)
             ?: songs.firstNotNullOfOrNull {
-                it.localAlbumArtwork?.takeIf(String::isNotBlank)
-                    ?: it.thumbnailUrl?.takeIf(String::isNotBlank)
+                (it.localAlbumArtwork?.takeIf(String::isNotBlank)
+                    ?: it.thumbnailUrl?.takeIf(String::isNotBlank))
+                    ?.takeUnless(LocalArtwork::isKnownMissing)
             }
 
     private fun album(folderId: String, name: String, songs: List<Song>) = LocalGroup(
@@ -1032,8 +1035,10 @@ internal fun List<LocalGroup>.sortedLocalGroups(
     val byTitle = Comparator<LocalGroup> { first, second -> alphabet.compare(first.title, second.title) }
         .thenBy { it.browseId }
     return when (order) {
-        LocalMusicSort.TITLE_ASC, LocalMusicSort.FILENAME_ASC, LocalMusicSort.ALBUM_ASC -> sortedWith(byTitle)
-        LocalMusicSort.TITLE_DESC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.ALBUM_DESC -> sortedWith(byTitle.reversed())
+        LocalMusicSort.TITLE_ASC, LocalMusicSort.FILENAME_ASC, LocalMusicSort.ALBUM_ASC,
+        LocalMusicSort.TRACK_NUMBER_ASC -> sortedWith(byTitle)
+        LocalMusicSort.TITLE_DESC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.ALBUM_DESC,
+        LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(byTitle.reversed())
         LocalMusicSort.ARTIST_ASC -> sortedWith(
             compareBy<LocalGroup> { it.subtitle.lowercase(Locale.ROOT) }.then(byTitle),
         )
@@ -1199,6 +1204,18 @@ fun List<Song>.sortedForLibrary(order: LocalMusicSort): List<Song> {
             compareBy<Song> { (it.localSampleRateHz ?: 0) <= 0 }
                 .thenBy { it.localSampleRateHz ?: Int.MAX_VALUE }
                 .thenBy { it.localBitsPerSample ?: Int.MAX_VALUE }
+                .then(byTitle).thenBy { it.videoId },
+        )
+        LocalMusicSort.TRACK_NUMBER_ASC -> sortedWith(
+            compareBy<Song> { it.trackNumber == null }
+                .thenBy { it.localDiscNumber ?: 1 }
+                .thenBy { it.trackNumber ?: Int.MAX_VALUE }
+                .then(byTitle).thenBy { it.videoId },
+        )
+        LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(
+            compareBy<Song> { it.trackNumber == null }
+                .thenByDescending { it.localDiscNumber ?: 1 }
+                .thenByDescending { it.trackNumber ?: Int.MIN_VALUE }
                 .then(byTitle).thenBy { it.videoId },
         )
         LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_ASC -> sortedWith(byTitle.thenBy { it.videoId })

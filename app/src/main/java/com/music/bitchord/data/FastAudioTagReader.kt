@@ -250,7 +250,10 @@ object FastAudioTagReader {
 
             if (blockType == 0 && length >= 34) {
                 // STREAMINFO: bytes 10..17 pack 20-bit sampleRate, 3-bit channels, 5-bit bps, 36-bit totalSamples.
-                val payload = readExact(stream, length) ?: break
+                // Always read only the 34-byte header and skip any excess so malformed 24-bit lengths
+                // cannot trigger a 16 MiB allocation.
+                val payload = readExact(stream, 34) ?: break
+                if (length > 34 && !skipExact(stream, (length - 34).toLong())) break
                 bytesRead += length
                 val sampleRate = ((payload[10].toInt() and 0xFF) shl 12) or
                     ((payload[11].toInt() and 0xFF) shl 4) or

@@ -23,6 +23,7 @@ object SmbClient {
         val path: String,
         val isDirectory: Boolean,
         val size: Long,
+        val lastModifiedMs: Long = 0L,
     )
 
     data class Listing(val audio: List<Entry>, val images: List<Entry>)
@@ -63,9 +64,9 @@ object SmbClient {
                             val name = child.path.substringAfterLast('\\').substringAfterLast('/')
                             when {
                                 SmbConfig.isAudioFile(name) ->
-                                    audio.add(Entry(childPath, false, child.size))
+                                    audio.add(Entry(childPath, false, child.size, child.lastModifiedMs))
                                 SmbConfig.isImageFile(name) ->
-                                    images.add(Entry(childPath, false, child.size))
+                                    images.add(Entry(childPath, false, child.size, child.lastModifiedMs))
                             }
                         }
                     }
@@ -122,6 +123,33 @@ object SmbClient {
         }
     }
 
+    /**
+     * Reads only the leading [maxBytes] header of an SMB audio file so
+     * [com.music.bitchord.data.FastAudioTagReader] can parse embedded metadata
+     * and audio specs without transferring the full track.
+     */
+    fun readHeader(path: String, maxBytes: Int = 128 * 1024): ByteArray {
+        val file = openFile(path)
+        try {
+            val length = runCatching { file.length }.getOrNull() ?: -1L
+            val target = if (length > 0L) minOf(length, maxBytes.toLong()).toInt() else maxBytes
+            if (target <= 0) return ByteArray(0)
+            val out = java.io.ByteArrayOutputStream(target.coerceAtMost(64 * 1024))
+            val chunk = ByteArray(minOf(target, 32 * 1024))
+            var offset = 0L
+            while (offset < target) {
+                val want = minOf(chunk.size, (target - offset).toInt())
+                val read = file.read(chunk, offset, 0, want)
+                if (read <= 0) break
+                out.write(chunk, 0, read)
+                offset += read
+            }
+            return out.toByteArray()
+        } finally {
+            runCatching { file.close() }
+        }
+    }
+
     /** Display path back to the wire form. */
     fun smbPath(displayPath: String): String =
         displayPath.replace('/', '\\').trim('\\').ifBlank { "" }
@@ -131,7 +159,8 @@ object SmbClient {
             val name = info.fileName
             if (name == "." || name == "..") return@mapNotNull null
             val isDir = (info.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value) != 0L
-            Entry(name, isDir, info.endOfFile)
+            val lastModifiedMs = runCatching { info.lastWriteTime.toEpochMillis() }.getOrDefault(0L)
+            Entry(name, isDir, info.endOfFile, lastModifiedMs)
         }
     }
 }

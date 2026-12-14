@@ -23,8 +23,113 @@
 
 namespace usbaudio {
 
-inline constexpr size_t kTargetTransferSlots = 48;
+inline constexpr size_t kMinTransferSlots = 6;
+inline constexpr size_t kInitialTransferSlots = 16;
+inline constexpr size_t kTargetTransferSlots = 32;
 inline constexpr size_t kMaxPacketsPerTransfer = 32;
+
+// Adaptive xHCI isochronous ring-depth controller.
+// Starts at a conservative baseline (16 slots = 64 ms), promotes gently up to
+// 32 slots (128 ms) after sustained clean playback, and steps down with a
+// locked ceiling on any transfer fault or submit cap so constrained host
+// controllers never loop into repeated recoveries.
+class TransferRingController {
+    static constexpr size_t kTiers[] = {kMinTransferSlots, 8, 12, kInitialTransferSlots, 24, kTargetTransferSlots};
+
+    size_t allocated_;
+    size_t ceiling_;
+    size_t active_;
+    size_t previousActive_;
+    uint64_t epoch_ = 1;
+    uint64_t rejectedProbeEpoch_ = 0;
+    bool probing_ = false;
+
+public:
+    explicit TransferRingController(size_t allocatedSlots, size_t learnedCeiling = 0)
+        : allocated_(std::max(allocatedSlots, kMinTransferSlots)),
+          ceiling_(learnedCeiling > 0
+                       ? std::clamp(learnedCeiling, kMinTransferSlots, allocated_)
+                       : allocated_),
+          active_(std::min(kInitialTransferSlots, ceiling_)),
+          previousActive_(active_) {}
+
+    size_t active() const { return active_; }
+    size_t ceiling() const { return ceiling_; }
+    uint64_t epoch() const { return epoch_; }
+    bool probing() const { return probing_; }
+
+    void confirmProbe() { probing_ = false; }
+
+    // Steps active up one tier toward ceiling after sustained clean playback.
+    bool maybePromote() {
+        if (active_ >= ceiling_) {
+            probing_ = false;
+            return false;
+        }
+        size_t next = active_;
+        for (size_t tier : kTiers) {
+            if (tier > active_) {
+                next = std::min(tier, ceiling_);
+                break;
+            }
+        }
+        if (next <= active_) {
+            probing_ = false;
+            return false;
+        }
+        previousActive_ = active_;
+        active_ = next;
+        rejectedProbeEpoch_ = 0;
+        ++epoch_;
+        probing_ = true;
+        return true;
+    }
+
+    // Steps active down and locks ceiling on any transfer or submit fault.
+    // [faultEpoch] is the ring epoch when the failing URB was submitted (0 = current).
+    // Returns true ONLY if this fault came from an URB submitted at a promoted tier
+    // (including remaining in-flight URBs from an already-rolled-back promotion probe).
+    bool onFault(uint64_t faultEpoch = 0) {
+        if (faultEpoch != 0 && faultEpoch == rejectedProbeEpoch_) {
+            return true;
+        }
+        const bool fromCurrentEpoch = (faultEpoch == 0 || faultEpoch == epoch_);
+        if (probing_ && fromCurrentEpoch) {
+            rejectedProbeEpoch_ = epoch_;
+            active_ = std::clamp(previousActive_, kMinTransferSlots, active_);
+            ceiling_ = active_;
+            probing_ = false;
+            ++epoch_;
+            return true;
+        }
+        if (!probing_ && faultEpoch != 0 && faultEpoch < epoch_) {
+            return false;
+        }
+        const size_t failedTier = probing_ ? previousActive_ : active_;
+        size_t next = kMinTransferSlots;
+        for (size_t tier : kTiers) {
+            if (tier < failedTier) next = tier;
+        }
+        active_ = next;
+        previousActive_ = active_;
+        ceiling_ = active_;
+        probing_ = false;
+        rejectedProbeEpoch_ = 0;
+        ++epoch_;
+        return false;
+    }
+
+    // Locks both active and ceiling when libusb_submit_transfer hits the host's ring cap.
+    void onSubmitCap(size_t inFlight) {
+        const size_t capped = std::clamp(inFlight, kMinTransferSlots, active_);
+        active_ = capped;
+        previousActive_ = std::min(previousActive_, capped);
+        ceiling_ = std::min(ceiling_, capped);
+        probing_ = false;
+        rejectedProbeEpoch_ = 0;
+        ++epoch_;
+    }
+};
 
 enum class Encoding : int { Pcm = 0, Dop = 1, DsdBe = 2, DsdLe = 3 };
 

@@ -86,6 +86,10 @@ constexpr auto kPoll = std::chrono::milliseconds(20);
 constexpr auto kRateReadback = std::chrono::milliseconds(200);
 // How long the clock may take to report itself ready; past this, the stream starts anyway.
 constexpr auto kClockLock = std::chrono::milliseconds(500);
+// Shorter cap when rate was unchanged across set-alt0 -> set-alt: already-locked DACs return in <1 ms,
+// DACs whose PLL relocks on SET_INTERFACE (e.g. ~240 ms) settle cleanly, and broken CLOCK_VALID=0
+// firmware stays bounded.
+constexpr auto kUnchangedClockLock = std::chrono::milliseconds(350);
 // Startup/retune budget across control transfers and clock-family switches (e.g. XMOS 44.1 <-> 48k),
 // matching the 2.5 s silence cap while fitting a SET_CUR retry now that 1-pin selectors are skipped.
 constexpr auto kConfigDeadline = std::chrono::milliseconds(2500);
@@ -173,9 +177,11 @@ struct State {
     // error, 2 submit failed, 3 queue empty, 4 feedback transfer failed, 5 clock looked off, 6 clock
     // rate changed), recovery ms, clock reported ready, rate check (0 none, 1 matched, 2 unreadable,
     // 3 wrong), layout shift, clock reprogrammed, underruns, ring caps, feedback reads far from the
-    // rate set (count), last such read as a thousandths ratio of nominal frames per packet, and
-    // transfers held silent while the clock looked suspect.
-    static constexpr int kStats = 12;
+    // rate set (count), last such read as a thousandths ratio of nominal frames per packet,
+    // transfers held silent while the clock looked suspect, last fault detail (1..9 URB status,
+    // 100+s iso packet status, 200 short OUT, <0 libusb submit error), active ring slots,
+    // learned ring ceiling, and soft-absorbed iso packet glitches.
+    static constexpr int kStats = 16;
     std::atomic<int> stats[kStats] = {};
     /** Peak active worker pump duration (ns) since the last JNI read, for ADPF hints. */
     std::atomic<int64_t> workPeakNs{0};
@@ -188,6 +194,7 @@ struct Slot {
     std::vector<uint8_t> bytes;
     bool pending = false;
     bool submitted = false;
+    uint64_t ringEpoch = 0;
     std::array<MusicPacket, 32> music{};
 
     Slot(int packets, size_t maxBytes) : bytes(static_cast<size_t>(packets) * maxBytes) {
@@ -283,8 +290,10 @@ public:
     uint32_t interval = 0;
     std::vector<std::unique_ptr<Slot>> slots;
     std::unique_ptr<Slot> feedbackSlot;
+    size_t learnedCeiling = 0;
 
-    Session(int fd, const std::vector<Candidate> &candidates) {
+    Session(int fd, const std::vector<Candidate> &candidates, size_t initialMaxSlots = 0)
+        : learnedCeiling(initialMaxSlots) {
         try {
             // NO_DEVICE_DISCOVERY is required on Android: the USB permission grant
             // is the file descriptor, not a scan of /dev.
@@ -349,13 +358,14 @@ public:
             }
             chosenIndex = static_cast<int>(i);
             const int packets = packetsPerTransfer();
-            // 48 x 4 ms = 192 ms kernel isochronous cushion to absorb background app-switch
-            // preemptions on Android 14-17; smaller xHCI rings auto-cap via activeSlots.
+            // Allocate up to kTargetTransferSlots (32 x 4 ms = 128 ms); TransferRingController
+            // starts conservatively at 16 slots and adapts within the host xHCI ring limit.
             for (size_t s = 0; s < kTargetTransferSlots; ++s) {
                 slots.push_back(std::make_unique<Slot>(packets, chosen.data.maxPacket));
             }
             if (chosen.hasFeedback) feedbackSlot = std::make_unique<Slot>(1, chosen.feedback.maxPacket);
-            controlBuffer.reserve(LIBUSB_CONTROL_SETUP_SIZE + 1024);
+            controlBuffer = std::make_unique<std::vector<uint8_t>>();
+            controlBuffer->reserve(LIBUSB_CONTROL_SETUP_SIZE + 1024);
             checkConfigurationDeadline();
             configurationDeadline = Clock::time_point::max();
             return;
@@ -398,7 +408,10 @@ public:
                 if (slot && slot->pending) slot.release();
             }
             if (feedbackSlot && feedbackSlot->pending) feedbackSlot.release();
-            if (activeControl) controlTransfer.release();
+            if (activeControl) {
+                controlTransfer.release();
+                controlBuffer.release();
+            }
             slots.clear();
             feedbackSlot.reset();
             return;
@@ -406,6 +419,7 @@ public:
         slots.clear();
         feedbackSlot.reset();
         controlTransfer.reset();
+        controlBuffer.reset();
         closeDevice();
     }
 
@@ -507,9 +521,9 @@ public:
     // Waits until the clock reports itself valid, which ends the wait at once on
     // a DAC that locks quickly. True only when it said so; a DAC that cannot
     // say, or is still not ready at the limit, is streamed to anyway.
-    bool awaitClock(const Candidate &c, const Cancelled &cancelled) {
+    bool awaitClock(const Candidate &c, const Cancelled &cancelled, std::chrono::milliseconds timeout = kClockLock) {
         const uint16_t index = static_cast<uint16_t>((c.clock << 8) | c.control);
-        const auto limit = std::min(Clock::now() + kClockLock,
+        const auto limit = std::min(Clock::now() + timeout,
                                     configurationDeadline - std::chrono::milliseconds(kPollTimeoutMs));
         for (;;) {
             uint8_t valid = 0;
@@ -599,10 +613,11 @@ public:
                     }
                 }
             }
-            // The alternate is live by now: wait on CLOCK_VALID only when the clock was changed or forced,
-            // so DACs with broken CLOCK_VALID=0 firmware do not pay 500 ms per unchanged candidate.
+            // The alternate is live after set-alt0 -> set-alt: always poll CLOCK_VALID so DACs whose
+            // PLL relocks on SET_INTERFACE settle before ISO URBs start (returns in <1 ms if already
+            // valid or unsupported; uses a shorter cap when rate was unchanged).
             stage = "clock-valid";
-            return (changed || force) && awaitClock(c, cancelled);
+            return awaitClock(c, cancelled, (changed || force) ? kClockLock : kUnchangedClockLock);
         }
         checkConfigurationDeadline();
         stage = "set-alt";
@@ -703,7 +718,7 @@ public:
     }
 
     std::unique_ptr<ControlRequest> activeControl;
-    std::vector<uint8_t> controlBuffer;
+    std::unique_ptr<std::vector<uint8_t>> controlBuffer;
     std::unique_ptr<libusb_transfer, decltype(&libusb_free_transfer)> controlTransfer{nullptr, libusb_free_transfer};
 
     static void LIBUSB_CALL controlComplete(libusb_transfer *transfer) {
@@ -728,15 +743,16 @@ public:
             const unsigned int timeoutMs = static_cast<unsigned int>(std::min<int64_t>(remainingMs, 500));
             if (!controlTransfer) controlTransfer.reset(libusb_alloc_transfer(0));
             require(controlTransfer != nullptr, "USB control allocation failed");
-            controlBuffer.resize(LIBUSB_CONTROL_SETUP_SIZE + request->data.size());
+            if (!controlBuffer) controlBuffer = std::make_unique<std::vector<uint8_t>>();
+            controlBuffer->resize(LIBUSB_CONTROL_SETUP_SIZE + request->data.size());
             const uint8_t reqType = static_cast<uint8_t>((request->input ? 0x80 : 0) | 0x20 |
                                                          (request->endpoint ? 2 : 1));
-            libusb_fill_control_setup(controlBuffer.data(),
+            libusb_fill_control_setup(controlBuffer->data(),
                 reqType, request->request, request->value, request->index,
                 static_cast<uint16_t>(request->data.size()));
             if (!request->input) std::copy(request->data.begin(), request->data.end(),
-                controlBuffer.begin() + LIBUSB_CONTROL_SETUP_SIZE);
-            libusb_fill_control_transfer(controlTransfer.get(), handle, controlBuffer.data(), controlComplete, this,
+                controlBuffer->begin() + LIBUSB_CONTROL_SETUP_SIZE);
+            libusb_fill_control_transfer(controlTransfer.get(), handle, controlBuffer->data(), controlComplete, this,
                                          timeoutMs);
             check(libusb_submit_transfer(controlTransfer.get()));
             activeControl = std::move(request);
@@ -770,19 +786,114 @@ public:
         uint64_t reserved = 0;
         MusicCompletions completions;
         completions.restart(generation, 0);
-        auto reconcile = [&] {
-            auto error = LIBUSB_TRANSFER_COMPLETED;
+        constexpr int kMaxConsecutiveBadUrbs = 3;
+        constexpr int kMaxSoftFaultsInWindow = 6;
+        int consecutiveBadUrbs = 0;
+        int softFaultsInWindow = 0;
+        auto softFaultWindowStart = std::chrono::steady_clock::now();
+        struct ReconcileResult {
+            libusb_transfer_status status = LIBUSB_TRANSFER_COMPLETED;
+            int faultDetail = 0;
+            int softFaultUrbs = 0;
+            int absorbedPackets = 0;
+            uint64_t faultEpoch = 0;
+            bool hadCleanCompletion = false;
+        };
+        auto reconcile = [&](bool allowSoftAbsorb) -> ReconcileResult {
+            bool hasNoDevice = false;
+            bool hasHardFault = false;
+            libusb_transfer_status hardStatus = LIBUSB_TRANSFER_COMPLETED;
+            int hardDetail = 0;
+            uint64_t hardEpoch = 0;
+            int partialBadUrbs = 0;
+            int partialBadPackets = 0;
+            int partialDetail = 0;
+            uint64_t partialEpoch = 0;
+            bool hadClean = false;
+
             for (auto &slot : slots) {
                 if (slot->pending || !slot->submitted) continue;
+                const auto urbStatus = slot->transfer->status;
+                if (urbStatus == LIBUSB_TRANSFER_NO_DEVICE) {
+                    hasNoDevice = true;
+                    continue;
+                }
+                if (urbStatus != LIBUSB_TRANSFER_COMPLETED) {
+                    if (!hasHardFault) {
+                        hasHardFault = true;
+                        hardStatus = urbStatus;
+                        hardDetail = static_cast<int>(urbStatus);
+                        hardEpoch = slot->ringEpoch;
+                    }
+                    continue;
+                }
+                int okPackets = 0;
+                int badPackets = 0;
+                int slotDetail = 0;
+                const bool isOut = (slot->transfer->endpoint & 0x80) == 0;
                 for (int i = 0; i < slot->transfer->num_iso_packets; ++i) {
                     const auto &packet = slot->transfer->iso_packet_desc[i];
-                    const size_t actual = packet.status == LIBUSB_TRANSFER_COMPLETED
-                        ? std::min(packet.actual_length, packet.length) / frame : 0;
-                    require(completions.complete(slot->music[i], actual), "USB completion window exceeded");
+                    if (packet.status != LIBUSB_TRANSFER_COMPLETED) {
+                        ++badPackets;
+                        if (slotDetail == 0) slotDetail = 100 + static_cast<int>(packet.status);
+                    } else if (isOut && packet.actual_length != packet.length) {
+                        ++badPackets;
+                        if (slotDetail == 0) slotDetail = 200;
+                    } else {
+                        ++okPackets;
+                    }
                 }
-                if (!slot->success() && error != LIBUSB_TRANSFER_NO_DEVICE) {
-                    error = slot->transfer->status == LIBUSB_TRANSFER_COMPLETED
-                        ? LIBUSB_TRANSFER_ERROR : slot->transfer->status;
+                if (badPackets == 0) {
+                    if (okPackets > 0) hadClean = true;
+                } else if (okPackets == 0) {
+                    if (!hasHardFault) {
+                        hasHardFault = true;
+                        hardStatus = LIBUSB_TRANSFER_ERROR;
+                        hardDetail = slotDetail;
+                        hardEpoch = slot->ringEpoch;
+                    }
+                } else {
+                    ++partialBadUrbs;
+                    partialBadPackets += badPackets;
+                    if (partialDetail == 0) {
+                        partialDetail = slotDetail;
+                        partialEpoch = slot->ringEpoch;
+                    }
+                }
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            const int projectedWindow = (now - softFaultWindowStart > std::chrono::seconds(5))
+                ? partialBadUrbs : (softFaultsInWindow + partialBadUrbs);
+            const bool absorbPartial = allowSoftAbsorb && !hasNoDevice && !hasHardFault &&
+                partialBadUrbs > 0 &&
+                (consecutiveBadUrbs + partialBadUrbs < kMaxConsecutiveBadUrbs) &&
+                (projectedWindow <= kMaxSoftFaultsInWindow);
+            if (!absorbPartial && partialBadUrbs > 0 && !hasHardFault) {
+                hasHardFault = true;
+                hardStatus = LIBUSB_TRANSFER_ERROR;
+                hardDetail = partialDetail;
+                hardEpoch = partialEpoch;
+            }
+
+            for (auto &slot : slots) {
+                if (slot->pending || !slot->submitted) continue;
+                const bool isOut = (slot->transfer->endpoint & 0x80) == 0;
+                const bool absorbSlot = absorbPartial && slot->transfer->status == LIBUSB_TRANSFER_COMPLETED;
+                for (int i = 0; i < slot->transfer->num_iso_packets; ++i) {
+                    const auto &packet = slot->transfer->iso_packet_desc[i];
+                    const bool packetOk = packet.status == LIBUSB_TRANSFER_COMPLETED &&
+                        (!isOut || packet.actual_length == packet.length);
+                    size_t actual;
+                    if (packetOk) {
+                        actual = std::min(packet.actual_length, packet.length) / frame;
+                    } else if (absorbSlot) {
+                        actual = slot->music[i].musicFrames;
+                    } else {
+                        actual = packet.status == LIBUSB_TRANSFER_COMPLETED
+                            ? std::min(packet.actual_length, packet.length) / frame : 0;
+                    }
+                    require(completions.complete(slot->music[i], actual), "USB completion window exceeded");
                 }
                 slot->submitted = false;
             }
@@ -790,7 +901,10 @@ public:
             state.bytes.consume((confirmed - state.frames) * frame);
             state.frames = confirmed;
             state.confirmed.store(confirmed, std::memory_order_release);
-            return error;
+            if (hasNoDevice) return {LIBUSB_TRANSFER_NO_DEVICE, static_cast<int>(LIBUSB_TRANSFER_NO_DEVICE), 0, 0, 0, false};
+            if (hasHardFault) return {hardStatus, hardDetail, 0, 0, hardEpoch, false};
+            if (absorbPartial) return {LIBUSB_TRANSFER_COMPLETED, partialDetail, partialBadUrbs, partialBadPackets, partialEpoch, hadClean};
+            return {LIBUSB_TRANSFER_COMPLETED, 0, 0, 0, 0, hadClean};
         };
         auto rewind = [&] {
             reserved = state.frames;
@@ -811,8 +925,15 @@ public:
             state.bytes.capacity() / 2,
             std::max<size_t>(static_cast<size_t>(chosen.format.sampleRate) * frame / 4, 16384)
         ) / frame * frame;
-        constexpr size_t kMinSlots = 6;
-        size_t activeSlots = slots.size();
+        TransferRingController ringController(slots.size(), learnedCeiling);
+        auto publishRingStats = [&] {
+            learnedCeiling = ringController.ceiling();
+            state.stats[13].store(static_cast<int>(ringController.active()), std::memory_order_relaxed);
+            state.stats[14].store(static_cast<int>(ringController.ceiling()), std::memory_order_relaxed);
+        };
+        publishRingStats();
+        auto lastCleanSince = std::chrono::steady_clock::now();
+        auto lastPromotedAt = lastCleanSince;
         bool pollFdsDirty = true;
         // Faults that need a recovery. At most 3 in 5 s, and 6 in one stream
         // until it has played 30 s without one: a DAC that keeps failing ends
@@ -825,7 +946,8 @@ public:
         auto lastFault = std::chrono::steady_clock::now();
         auto countFault = [&](const char *message, bool windowed) {
             const std::string what = message;
-            const int reason = what == "USB audio stream kept stopping" ? 3
+            const int reason = what == "USB transfer submit failed" ? 2
+                             : what == "USB audio stream kept stopping" ? 3
                              : what == "USB feedback transfer failed" ? 4
                              : what == "USB clock did not change" ? 5
                              : what == "USB clock rate changed" ? 6 : 1;
@@ -872,9 +994,9 @@ public:
             lock.unlock();
             const bool drained = settle();
             lock.lock();
-            const auto error = reconcile();
+            const auto settled = reconcile(false);
             require(drained, "USB transfer cancellation timed out");
-            if (error == LIBUSB_TRANSFER_NO_DEVICE) throw DeviceGone();
+            if (settled.status == LIBUSB_TRANSFER_NO_DEVICE) throw DeviceGone();
             rewind();
             lock.unlock();
             // A DAC that reports its clock ready goes on at once; one that
@@ -927,6 +1049,12 @@ public:
             clockWrongFamily = false;
             rateChecked = false;
             rateCheck = {};
+            consecutiveBadUrbs = 0;
+            softFaultsInWindow = 0;
+            softFaultWindowStart = primingSince;
+            lastCleanSince = primingSince;
+            lastPromotedAt = primingSince;
+            publishRingStats();
         };
         libusb_set_pollfd_notifiers(context, onPollFdChanged, onPollFdRemoved, &pollFdsDirty);
         struct PollFdGuard {
@@ -944,7 +1072,7 @@ public:
                     lock.unlock();
                     const bool drained = settle();
                     lock.lock();
-                    reconcile();
+                    reconcile(false);
                     require(drained, "USB transfer cancellation timed out");
                     break;
                 }
@@ -972,30 +1100,86 @@ public:
                     started = false;
                     hadInFlight = false;
                     softRefills = 0;
+                    consecutiveBadUrbs = 0;
+                    softFaultsInWindow = 0;
                     priming = true;
                     primingSince = std::chrono::steady_clock::now();
+                    softFaultWindowStart = primingSince;
+                    lastCleanSince = primingSince;
+                    lastPromotedAt = primingSince;
                     state.changed.notify_all();
                 }
                 // Account for transfers that completed, playing or not, so a pause
                 // does not hold back the frame count by what was in flight.
-                const auto error = reconcile();
-                if (error == LIBUSB_TRANSFER_NO_DEVICE) throw DeviceGone();
-                if (error != LIBUSB_TRANSFER_COMPLETED && state.playing) {
-                    if (error == LIBUSB_TRANSFER_TIMED_OUT && activeSlots > kMinSlots) {
-                        activeSlots = (activeSlots > 12) ? 12 : (activeSlots > 8) ? 8 : kMinSlots;
-                    }
-                    countFault("USB audio transfer failed", true);
+                const auto rec = reconcile(state.playing);
+                if (rec.status == LIBUSB_TRANSFER_NO_DEVICE) throw DeviceGone();
+                if (rec.status != LIBUSB_TRANSFER_COMPLETED && state.playing) {
+                    consecutiveBadUrbs = 0;
+                    softFaultsInWindow = 0;
+                    const bool wasProbe = ringController.onFault(rec.faultEpoch);
+                    state.stats[12].store(rec.faultDetail, std::memory_order_relaxed);
+                    publishRingStats();
+                    lastCleanSince = std::chrono::steady_clock::now();
+                    __android_log_print(
+                        ANDROID_LOG_WARN,
+                        "ReChordUsb",
+                        "hard USB iso fault (status=%d, detail=%d, probe=%d) — stepping ring to %zu/%zu",
+                        static_cast<int>(rec.status),
+                        rec.faultDetail,
+                        wasProbe ? 1 : 0,
+                        ringController.active(),
+                        ringController.ceiling());
+                    countFault("USB audio transfer failed", !wasProbe);
                     recover(lock);
                     continue;
+                }
+                if (rec.softFaultUrbs > 0 && state.playing) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now - softFaultWindowStart > std::chrono::seconds(5)) {
+                        softFaultWindowStart = now;
+                        softFaultsInWindow = 0;
+                    }
+                    softFaultsInWindow += rec.softFaultUrbs;
+                    consecutiveBadUrbs += rec.softFaultUrbs;
+                    ringController.onFault(rec.faultEpoch);
+                    state.stats[12].store(rec.faultDetail, std::memory_order_relaxed);
+                    state.stats[15].fetch_add(rec.absorbedPackets, std::memory_order_relaxed);
+                    publishRingStats();
+                    lastCleanSince = now;
+                    __android_log_print(
+                        ANDROID_LOG_WARN,
+                        "ReChordUsb",
+                        "soft USB iso glitch (detail=%d, streak=%d/%d, win=%d/%d, pkts=%d) — ring %zu/%zu without teardown",
+                        rec.faultDetail,
+                        consecutiveBadUrbs,
+                        kMaxConsecutiveBadUrbs,
+                        softFaultsInWindow,
+                        kMaxSoftFaultsInWindow,
+                        rec.absorbedPackets,
+                        ringController.active(),
+                        ringController.ceiling());
+                } else if (rec.hadCleanCompletion && state.playing) {
+                    consecutiveBadUrbs = 0;
+                    const auto now = std::chrono::steady_clock::now();
+                    if (ringController.probing() && !priming && now - lastPromotedAt >= std::chrono::milliseconds(1500)) {
+                        ringController.confirmProbe();
+                    } else if (!ringController.probing() && !priming && !clockSuspect &&
+                               now - lastCleanSince >= std::chrono::seconds(3)) {
+                        if (ringController.maybePromote()) {
+                            lastPromotedAt = now;
+                            lastCleanSince = now;
+                            publishRingStats();
+                        }
+                    }
                 }
                 if (!state.playing) {
                     if (hadInFlight) {
                         lock.unlock();
                         const bool drained = settle();
                         lock.lock();
-                        const auto settledError = reconcile();
+                        const auto settled = reconcile(false);
                         require(drained, "USB transfer cancellation timed out");
-                        require(settledError != LIBUSB_TRANSFER_NO_DEVICE, "USB device disconnected");
+                        require(settled.status != LIBUSB_TRANSFER_NO_DEVICE, "USB device disconnected");
                         rewind();
                         if (feedbackSlot) feedbackSlot->submitted = false;
                         clock = PacketClock(chosen.format.sampleRate, interval);
@@ -1009,8 +1193,13 @@ public:
                     currentGain = state.softwareGain.load(std::memory_order_acquire);
                     hadInFlight = false;
                     softRefills = 0;
+                    consecutiveBadUrbs = 0;
+                    softFaultsInWindow = 0;
                     priming = true;
                     primingSince = std::chrono::steady_clock::now();
+                    softFaultWindowStart = primingSince;
+                    lastCleanSince = primingSince;
+                    lastPromotedAt = primingSince;
                     if (state.playing) continue;
                     state.fenced = true;
                 }
@@ -1206,10 +1395,10 @@ public:
                             continue;
                         }
                     }
-                    bool submitFailed = false;
-                    for (size_t s = 0; s < activeSlots; ++s) {
+                    int submitError = 0;
+                    for (auto &slot : slots) {
+                        if (inFlight >= ringController.active()) break;
                         if (state.stopRequested.load(std::memory_order_acquire)) break;
-                        auto &slot = slots[s];
                         if (slot->pending || slot->submitted) continue;
                         size_t lengths[32];
                         size_t total = 0;
@@ -1255,16 +1444,22 @@ public:
                         const int submitted = slot->submit(handle, chosen.data.address, lengths, packets);
                         if (submitted != 0) {
                             if (submitted == LIBUSB_ERROR_NO_DEVICE) throw DeviceGone();
-                            if (inFlight >= kMinSlots) {
-                                activeSlots = inFlight;
+                            const bool isRingCapError = submitted == LIBUSB_ERROR_NO_MEM ||
+                                submitted == LIBUSB_ERROR_BUSY ||
+                                submitted == LIBUSB_ERROR_OTHER;
+                            if (isRingCapError && inFlight >= kMinTransferSlots) {
+                                ringController.onSubmitCap(inFlight);
+                                publishRingStats();
                                 state.stats[8].fetch_add(1, std::memory_order_relaxed);
                                 __android_log_print(ANDROID_LOG_WARN, "ReChordUsb",
-                                                    "xHCI ring capped at %zu slots (~%zums)", activeSlots, activeSlots * 4);
+                                                    "xHCI ring capped at %zu slots (~%zums, rc=%d)",
+                                                    ringController.active(), ringController.active() * 4, submitted);
                                 break;
                             }
-                            submitFailed = true;
+                            submitError = submitted;
                             break;
                         }
+                        slot->ringEpoch = ringController.epoch();
                         currentGain = nextGain;
                         marker = nextMarker;
                         clock = nextClock;
@@ -1272,8 +1467,21 @@ public:
                         ++inFlight;
                         hadInFlight = true;
                     }
-                    if (submitFailed) {
-                        countFault("USB audio transfer failed", true);
+                    if (submitError != 0) {
+                        consecutiveBadUrbs = 0;
+                        const bool wasProbe = ringController.onFault();
+                        state.stats[12].store(submitError, std::memory_order_relaxed);
+                        publishRingStats();
+                        lastCleanSince = std::chrono::steady_clock::now();
+                        __android_log_print(
+                            ANDROID_LOG_WARN,
+                            "ReChordUsb",
+                            "USB iso submit failed (rc=%d, inFlight=%zu) — ring %zu/%zu",
+                            submitError,
+                            inFlight,
+                            ringController.active(),
+                            ringController.ceiling());
+                        countFault("USB transfer submit failed", !wasProbe);
                         recover(lock);
                         continue;
                     }
@@ -1329,7 +1537,7 @@ public:
             // the worker exits due to a poll, interface or submission fault.
             settle();
             std::lock_guard<std::mutex> lock(state.mutex);
-            reconcile();
+            reconcile(false);
             throw;
         }
     }
@@ -1377,11 +1585,11 @@ public:
     Format format;
     int chosen = -1;
 
-    Output(int fd, std::vector<Candidate> candidates) {
+    Output(int fd, std::vector<Candidate> candidates, size_t initialMaxSlots = 0) {
         require(fd >= 0 && !candidates.empty() && candidates.size() <= 32, "Invalid USB device/configuration");
         std::promise<std::pair<int, Format>> opened;
         auto result = opened.get_future();
-        worker = std::thread([this, fd, candidates = std::move(candidates), opened = std::move(opened)]() mutable {
+        worker = std::thread([this, fd, initialMaxSlots, candidates = std::move(candidates), opened = std::move(opened)]() mutable {
             pthread_setname_np(pthread_self(), "ReChordUsbOut");
             workerTid.store(static_cast<int>(gettid()), std::memory_order_release);
             if (setpriority(PRIO_PROCESS, 0, -19) != 0 && setpriority(PRIO_PROCESS, 0, -16) != 0) {
@@ -1391,7 +1599,7 @@ public:
             try {
                 // Android owns the descriptor and keeps it open until this
                 // worker has joined.
-                session = std::make_unique<Session>(fd, candidates);
+                session = std::make_unique<Session>(fd, candidates, initialMaxSlots);
                 const auto &fmt = session->chosen.format;
                 {
                     std::lock_guard<std::mutex> lock(state.mutex);
@@ -1648,12 +1856,13 @@ std::vector<Candidate> decode(const jint *v, jsize length) {
 #define JNI_USB(name) Java_com_music_bitchord_playback_audio_bitperfect_usb_UsbDirectNative_##name
 
 extern "C" {
-JNIEXPORT jlong JNICALL JNI_USB(open)(JNIEnv *env, jobject, jint fd, jintArray candidates) {
+JNIEXPORT jlong JNICALL JNI_USB(open)(JNIEnv *env, jobject, jint fd, jintArray candidates, jint maxSlots) {
     try {
         const jsize length = env->GetArrayLength(candidates);
         std::vector<jint> values(static_cast<size_t>(length));
         env->GetIntArrayRegion(candidates, 0, length, values.data());
-        auto output = std::make_shared<Output>(fd, decode(values.data(), length));
+        const size_t initialMaxSlots = maxSlots > 0 ? static_cast<size_t>(maxSlots) : 0;
+        auto output = std::make_shared<Output>(fd, decode(values.data(), length), initialMaxSlots);
         std::lock_guard<std::mutex> lock(handlesMutex);
         const jlong id = nextHandle++;
         handles.emplace(id, std::move(output));

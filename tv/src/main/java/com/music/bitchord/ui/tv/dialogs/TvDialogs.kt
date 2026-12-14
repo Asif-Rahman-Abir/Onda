@@ -33,8 +33,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
@@ -1203,20 +1205,30 @@ fun TvScrobbleDialog(onDismiss: () -> Unit) {
 @Composable
 fun TvAboutDialog(onDismiss: () -> Unit) {
     TvDialog(title = "ReChord", message = "Version ${BuildConfig.VERSION_NAME}", onDismissRequest = onDismiss) {
-        TvAppMark(size = 77.dp, modifier = Modifier.padding(bottom = 21.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            TvListRow(title = "Kushagra Singh", value = "Creator", enabled = false, onClick = {})
-            TvListRow(title = "Nithyanantha", value = "TV App", enabled = false, onClick = {})
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                TvAppMark(size = 56.dp, modifier = Modifier.padding(bottom = 14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    TvListRow(title = "BitChord", value = "Kushagra Singh", enabled = false, onClick = {})
+                    TvListRow(title = "TV App", value = "Nithyanantha", enabled = false, onClick = {})
+                    TvListRow(title = "ReChord", value = "@dabestakoh", enabled = false, onClick = {})
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Free software under GNU GPL-3.0 (no warranty). Credits: Mochy Music, Auris. Not affiliated with YouTube or Google.",
+                    style = TvType.Caption,
+                    color = TvGlass.TextTertiary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            TvDialogButton(text = "OK", onClick = onDismiss, initialFocus = true)
         }
-        Spacer(modifier = Modifier.height(14.dp))
-        Text(
-            text = "Free software under the GNU GPL v3. Not affiliated with YouTube or Google.",
-            style = TvType.Caption,
-            color = TvGlass.TextTertiary,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(18.dp))
-        TvDialogButton(text = "OK", onClick = onDismiss, initialFocus = true)
     }
 }
 

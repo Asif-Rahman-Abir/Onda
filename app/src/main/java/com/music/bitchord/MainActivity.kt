@@ -203,6 +203,11 @@ import com.music.bitchord.ui.screens.EqualizerPresetPage
 import com.music.bitchord.ui.screens.SettingsChoicePage
 import com.music.bitchord.ui.components.SpotifyImportAlert
 import com.music.bitchord.ui.screens.WearOsScreen
+import com.music.bitchord.ui.screens.DriveBackupAlerts
+import com.music.bitchord.ui.screens.DriveBackupAlertsHost
+import com.music.bitchord.ui.screens.DriveBackupScreen
+import com.music.bitchord.ui.screens.DriveDevicesScreen
+import com.music.bitchord.ui.screens.MixesScreen
 import com.music.bitchord.ui.screens.AccountAndScrobblingScreen
 import com.music.bitchord.ui.screens.DiscordDialog
 import com.music.bitchord.ui.screens.DiscordDialogHost
@@ -755,19 +760,6 @@ private fun BitChordApp(
     // the share sheet is up for. Apart from the ordinary Replay's, because the
     // year story is drawn from a calendar year rather than the page's period.
     var yearStoryOpen by rememberSaveable { mutableStateOf(false) }
-    var showSpotifyCanvasAuth by remember { mutableStateOf(false) }
-
-    // Hosted here rather than inside SourcesScreen so its frosted card has
-    // something to blur: that screen is drawn inside the `hazeSource` subtree,
-    // and a haze effect sampling the layer it is itself part of renders with no
-    // background at all. Hosting it here also puts the scrim over the tab bar
-    // and the mini player, like every other alert in the app.
-    var editingSource by remember { mutableStateOf<SourceConfig?>(null) }
-            var importingSources by remember { mutableStateOf(false) }
-    var choosingSourceQuality by remember { mutableStateOf<SourceConfig?>(null) }
-    var confirmJioSaavn by remember { mutableStateOf(false) }
-    var confirmBitPerfect by remember { mutableStateOf<BitPerfectMode?>(null) }
-    var confirmFixedVolume by remember { mutableStateOf(false) }
     val pendingFixedVolumeApproval by BitPerfectOutput.fixedVolumeApprovalRequest.collectAsStateWithLifecycle()
     val chromeModals = remember { AppChromeModals() }
     with(chromeModals) {
@@ -1028,7 +1020,7 @@ private fun BitChordApp(
         }
     }
     LaunchedEffect(localOnly, route) {
-        if (localOnly && route == AppRoute.Explore) {
+        if (localOnly && (route == AppRoute.Explore || route == AppRoute.Radio)) {
             navigator.pop()
         }
     }
@@ -1353,6 +1345,7 @@ private fun BitChordApp(
     val currentListState = when {
         route == AppRoute.Explore && detail == null ->
             if (selectedMoodGenre == null) exploreListState else moodGenreListState
+        route == AppRoute.Radio && detail == null -> radioListState
         selectedTab == TAB_HOME -> homeListState
         selectedTab == TAB_LIBRARY -> libraryListState
         selectedTab == TAB_LOCAL -> localTabListState
@@ -1367,6 +1360,7 @@ private fun BitChordApp(
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val currentFeed = when {
         route == AppRoute.Explore && detail == null && selectedMoodGenre == null -> MainViewModel.Feed.EXPLORE
+        route == AppRoute.Radio && detail == null -> MainViewModel.Feed.MIXES
         route != null || detail != null -> null
         selectedTab == TAB_HOME -> MainViewModel.Feed.HOME
         selectedTab == TAB_LIBRARY -> MainViewModel.Feed.LIBRARY
@@ -1385,6 +1379,7 @@ private fun BitChordApp(
         MainViewModel.Feed.HOME -> homePull
         MainViewModel.Feed.EXPLORE -> explorePull
         MainViewModel.Feed.LIBRARY -> libraryPull
+        MainViewModel.Feed.MIXES -> explorePull
         null -> null
     }
     val detailTitleDrop = with(LocalDensity.current) { DETAIL_TITLE_DROP.toPx() }
@@ -3145,6 +3140,17 @@ private fun BitChordApp(
                                 pullState = explorePull,
                                 contentPadding = listPadding,
                             )
+                        } else if (pageRoute == AppRoute.Radio) {
+                            RadioRoutePage(
+                                viewModel = viewModel,
+                                signedIn = signedIn,
+                                account = account,
+                                listState = radioListState,
+                                refreshing = MainViewModel.Feed.MIXES in refreshing,
+                                onItemLongPress = onShelfLongPress,
+                                onSignIn = { webSession = WebSessionMode.SIGN_IN },
+                                contentPadding = listPadding,
+                            )
                         } else if (pageRoute == AppRoute.Replay) {
                             ReplayScreen(
                                 state = replay,
@@ -3173,72 +3179,20 @@ private fun BitChordApp(
                                 listState = replayListState,
                                 landingPage = replayLandingPage,
                             )
-                        } else if (pageRoute == AppRoute.Spotify) {
-                            SpotifyLibraryScreen(
-                                onOpenPlaylist = { playlist ->
-                                    viewModel.openDetail(
-                                        browseId = SPOTIFY_PAGE_PREFIX + playlist.id,
-                                        title = playlist.name,
-                                        subtitle = playlist.owner ?: context.getString(R.string.spotify),
-                                        thumbnailUrl = playlist.imageUrl,
-                                        type = BrowseType.PLAYLIST,
-                                    )
-                                },
-                                onOpenLogin = { showSpotifyLogin = true },
-                                onOpenTokenSetup = { showSpotifyCanvasAuth = true },
-                                contentPadding = listPadding,
-                            )
-                        } else if (pageRoute == AppRoute.Discord) {
-                            DiscordScreen(
-                                song = player.song,
-                                positionMs = player.position.positionMs,
-                                durationMs = player.durationMs,
-                                onOpenLogin = { showDiscordLogin = true },
-                                onOpenDialog = { discordDialog = it },
-                                contentPadding = listPadding,
-                            )
-                        } else if (pageRoute == AppRoute.AccountScrobbling) {
-                            AccountAndScrobblingScreen(
+                        } else if (isSettingsOrIntegrationRoute(pageRoute)) {
+                            SettingsAndIntegrationRoute(
+                                pageRoute = pageRoute!!,
+                                viewModel = viewModel,
+                                chromeModals = chromeModals,
+                                player = player,
+                                windowWidth = windowWidth,
+                                windowHeight = windowHeight,
                                 signedIn = signedIn,
                                 account = account,
-                                channelName = selectedChannelName,
-                                onSignIn = {
-                                    navigator.clear()
-                                    webSession = WebSessionMode.SIGN_IN
-                                },
-                                onSwitchChannel = {
-                                    viewModel.loadChannels()
-                                    showAccountSelector = true
-                                },
-                                onSignOut = { viewModel.signOut() },
-                                onOpenListenBrainzLogin = { showListenBrainzLogin = true },
-                                onOpenDiscord = { navigator.push(AppRoute.Discord) },
-                                onOpenSpotify = { navigator.push(AppRoute.Spotify) },
-                                contentPadding = listPadding,
-                            )
-                        } else if (pageRoute == AppRoute.Sources) {
-                            SourcesScreen(
-                                contentPadding = listPadding,
-                                onEditSource = { editingSource = it },
-                                onImportSources = { importingSources = true },
-                                onChooseSourceQuality = { choosingSourceQuality = it },
-                                onEditWebDav = { showWebDavEditor = true },
-                                onEditSmb = { showSmbEditor = true },
-                                onConfirmJioSaavn = { confirmJioSaavn = true },
-                            )
-                        } else if (pageRoute == AppRoute.Downloads) {
-                            DownloadManagerPage(
-                                onCleared = { navigator.pop() },
-                                contentPadding = listPadding,
-                            )
-                        } else if (pageRoute == AppRoute.WearOs) {
-                            WearOsScreen(contentPadding = listPadding)
-                        } else if (pageRoute == AppRoute.ListenTogether) {
-                            ListenTogetherScreen(
-                                signedIn = signedIn,
-                                inviteCode = activeJamInviteCode,
-                                inviteServer = activeJamInviteServer,
-                                onInviteHandled = {
+                                selectedChannelName = selectedChannelName,
+                                activeJamInviteCode = activeJamInviteCode,
+                                activeJamInviteServer = activeJamInviteServer,
+                                onClearJamInvite = {
                                     activeJamInviteCode = null
                                     activeJamInviteServer = null
                                 },
@@ -3246,62 +3200,10 @@ private fun BitChordApp(
                                     navigator.clear()
                                     webSession = WebSessionMode.SIGN_IN
                                 },
-                                contentPadding = listPadding,
-                                onEditServer = { editingPartyServer = true },
-                            )
-                        } else if (pageRoute == AppRoute.Equalizer) {
-                            EqualizerScreen(
-                                contentPadding = listPadding,
-                                onOpenPresets = { navigator.push(AppRoute.EqualizerPresets) },
-                            )
-                        } else if (pageRoute == AppRoute.EqualizerPresets) {
-                            EqualizerPresetPage(
-                                onChosen = { navigator.pop() },
-                                contentPadding = listPadding,
-                            )
-                        } else if (pageRoute is AppRoute.SettingsChoice) {
-                            SettingsChoicePage(
-                                choice = pageRoute.choice,
-                                windowWidth = windowWidth,
-                                windowHeight = windowHeight,
-                                onChosen = { navigator.pop() },
-                                onConfirmBitPerfect = { confirmBitPerfect = it },
-                                contentPadding = listPadding,
-                                currentArtwork = com.music.bitchord.ui.components.rememberRemoteArtworkUrl(player.song),
-                                onOpenChoice = { navigator.push(AppRoute.SettingsChoice(it)) },
-                                onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
-                            )
-                        } else if (pageRoute == AppRoute.Settings || pageRoute is AppRoute.SettingsSection) {
-                            // The main page and every category's page are the
-                            // one screen, each showing its own share of the rows.
-                            SettingsScreen(
-                                section = (pageRoute as? AppRoute.SettingsSection)?.category,
-                                onOpenSection = { navigator.push(AppRoute.SettingsSection(it)) },
-                                onOpenChoice = { navigator.push(AppRoute.SettingsChoice(it)) },
-                                windowWidth = windowWidth,
-                                signedIn = signedIn,
-                                account = account,
-                                onSignIn = {
-                                    navigator.clear()
-                                    webSession = WebSessionMode.SIGN_IN
-                                },
-                                onSignOut = { viewModel.signOut() },
-                                onAccountScrobbling = { navigator.push(AppRoute.AccountScrobbling) },
-                                onEqualizer = { navigator.push(AppRoute.Equalizer) },
                                 onOpenReplay = {
                                     replayLandingPage = ReplayStoryPage.INTRO
                                     navigator.push(AppRoute.Replay)
                                 },
-                                onLyricsSources = { showLyricsSources = true },
-                                onTranslationLanguage = { showTranslationLanguage = true },
-                                onSources = { navigator.push(AppRoute.Sources) },
-                                onListenTogether = { navigator.push(AppRoute.ListenTogether) },
-                                onWearOs = { navigator.push(AppRoute.WearOs) },
-                                onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
-                                onAppLanguage = { showAppLanguage = true },
-                                onEditSignatureApi = { editingSignatureApi = true },
-                                onConfirmBitPerfect = { confirmBitPerfect = it },
-                                onConfirmFixedVolume = { confirmFixedVolume = true },
                                 contentPadding = listPadding,
                             )
                         } else if (page != null) {
@@ -3719,6 +3621,11 @@ private fun BitChordApp(
                                     navigator.push(AppRoute.Explore)
                                     viewModel.onExploreShown()
                                 },
+                                radioTitle = stringResource(R.string.radio),
+                                onRadioClick = {
+                                    navigator.push(AppRoute.Radio)
+                                    viewModel.onMixesShown()
+                                },
                                 // Nothing on Home is seen while the greeting covers it.
                                 artworkMotion = artworkMotion,
                                 replayYear = replayYearBadge,
@@ -4047,6 +3954,7 @@ private fun BitChordApp(
                         AppRoute.Spotify -> stringResource(R.string.spotify)
                         AppRoute.Downloads -> stringResource(R.string.downloads)
                         AppRoute.Explore -> selectedMoodGenre?.title ?: exploreLabel
+                        AppRoute.Radio -> stringResource(R.string.radio)
                         AppRoute.Discord -> "Discord"
                         AppRoute.History -> stringResource(R.string.history)
                         is AppRoute.LibraryShowAll -> route.shelf.title
@@ -4056,6 +3964,8 @@ private fun BitChordApp(
                         AppRoute.Sources -> stringResource(R.string.sources)
                         AppRoute.ListenTogether -> stringResource(R.string.listen_together)
                         AppRoute.WearOs -> stringResource(R.string.wear_os_page_title)
+                        AppRoute.DriveBackup -> stringResource(R.string.drive_backup_title)
+                        AppRoute.DriveDevices -> stringResource(R.string.drive_devices_title)
                         AppRoute.Equalizer -> stringResource(R.string.equalizer)
                         AppRoute.Settings -> stringResource(R.string.settings)
                         is AppRoute.SettingsSection -> stringResource(route.category.title)
@@ -4085,6 +3995,7 @@ private fun BitChordApp(
                             // stays out of the way until that has been scrolled off.
                             route == AppRoute.Replay -> replayScrolled
                             route == AppRoute.Explore -> selectedMoodGenre != null || scrolled
+                            route == AppRoute.Radio -> scrolled
                             route != null -> true
                             detail != null && detailActiveShelf != null -> true
                             detail != null -> detailScrolled
@@ -6517,6 +6428,13 @@ private fun BitChordApp(
             )
         }
 
+        DriveBackupAlertsHost(
+            alerts = driveAlerts,
+            hazeState = hazeState,
+            // Back to the backup page, where the bar shows the restore running.
+            onRestoreStarted = { if (navigator.visibleRoute() == AppRoute.DriveDevices) navigator.pop() },
+        )
+
         if (confirmFixedVolume || pendingFixedVolumeApproval != null) {
             ConfirmationAlert(
                 hazeState = hazeState,
@@ -6589,6 +6507,219 @@ private class AppChromeModals {
     var discordDialog by mutableStateOf<DiscordDialog?>(null)
     var songActions by mutableStateOf<Song?>(null)
     var showLyricsOffset by mutableStateOf(false)
+    var showSpotifyCanvasAuth by mutableStateOf(false)
+    var editingSource by mutableStateOf<SourceConfig?>(null)
+    var importingSources by mutableStateOf(false)
+    var choosingSourceQuality by mutableStateOf<SourceConfig?>(null)
+    var confirmJioSaavn by mutableStateOf(false)
+    var confirmBitPerfect by mutableStateOf<BitPerfectMode?>(null)
+    var confirmFixedVolume by mutableStateOf(false)
+    val driveAlerts = DriveBackupAlerts()
+    val radioListState = androidx.compose.foundation.lazy.LazyListState()
+}
+
+private fun isSettingsOrIntegrationRoute(route: AppRoute?): Boolean = when (route) {
+    AppRoute.Spotify,
+    AppRoute.Discord,
+    AppRoute.AccountScrobbling,
+    AppRoute.Sources,
+    AppRoute.Downloads,
+    AppRoute.WearOs,
+    AppRoute.DriveBackup,
+    AppRoute.DriveDevices,
+    AppRoute.ListenTogether,
+    AppRoute.Equalizer,
+    AppRoute.EqualizerPresets,
+    AppRoute.Settings,
+    is AppRoute.SettingsChoice,
+    is AppRoute.SettingsSection,
+    -> true
+    else -> false
+}
+
+@Composable
+private fun SettingsAndIntegrationRoute(
+    pageRoute: AppRoute,
+    viewModel: MainViewModel,
+    chromeModals: AppChromeModals,
+    player: com.music.bitchord.playback.PlayerReads,
+    windowWidth: Dp,
+    windowHeight: Dp,
+    signedIn: Boolean,
+    account: com.music.bitchord.data.model.Account?,
+    selectedChannelName: String?,
+    activeJamInviteCode: String?,
+    activeJamInviteServer: String?,
+    onClearJamInvite: () -> Unit,
+    onSignIn: () -> Unit,
+    onOpenReplay: () -> Unit,
+    contentPadding: PaddingValues,
+) {
+    val context = LocalContext.current
+    val navigator = viewModel.navigator
+    with(chromeModals) {
+        when (pageRoute) {
+            AppRoute.Spotify -> SpotifyLibraryScreen(
+                onOpenPlaylist = { playlist ->
+                    viewModel.openDetail(
+                        browseId = SPOTIFY_PAGE_PREFIX + playlist.id,
+                        title = playlist.name,
+                        subtitle = playlist.owner ?: context.getString(R.string.spotify),
+                        thumbnailUrl = playlist.imageUrl,
+                        type = BrowseType.PLAYLIST,
+                    )
+                },
+                onOpenLogin = { showSpotifyLogin = true },
+                onOpenTokenSetup = { showSpotifyCanvasAuth = true },
+                contentPadding = contentPadding,
+            )
+            AppRoute.Discord -> DiscordScreen(
+                song = player.song,
+                positionMs = player.position.positionMs,
+                durationMs = player.durationMs,
+                onOpenLogin = { showDiscordLogin = true },
+                onOpenDialog = { discordDialog = it },
+                contentPadding = contentPadding,
+            )
+            AppRoute.AccountScrobbling -> AccountAndScrobblingScreen(
+                signedIn = signedIn,
+                account = account,
+                channelName = selectedChannelName,
+                onSignIn = onSignIn,
+                onSwitchChannel = {
+                    viewModel.loadChannels()
+                    showAccountSelector = true
+                },
+                onSignOut = { viewModel.signOut() },
+                onOpenListenBrainzLogin = { showListenBrainzLogin = true },
+                onOpenDiscord = { navigator.push(AppRoute.Discord) },
+                onOpenSpotify = { navigator.push(AppRoute.Spotify) },
+                contentPadding = contentPadding,
+            )
+            AppRoute.Sources -> SourcesScreen(
+                contentPadding = contentPadding,
+                onEditSource = { editingSource = it },
+                onImportSources = { importingSources = true },
+                onChooseSourceQuality = { choosingSourceQuality = it },
+                onEditWebDav = { showWebDavEditor = true },
+                onEditSmb = { showSmbEditor = true },
+                onConfirmJioSaavn = { confirmJioSaavn = true },
+            )
+            AppRoute.Downloads -> DownloadManagerPage(
+                onCleared = { navigator.pop() },
+                contentPadding = contentPadding,
+            )
+            AppRoute.WearOs -> WearOsScreen(contentPadding = contentPadding)
+            AppRoute.DriveBackup -> DriveBackupScreen(
+                contentPadding = contentPadding,
+                onOpenDevices = { navigator.push(AppRoute.DriveDevices) },
+                onConfirmDisconnect = { driveAlerts.disconnect = true },
+                onConfirmRemove = { driveAlerts.remove = it },
+                onRename = { driveAlerts.renaming = it },
+            )
+            AppRoute.DriveDevices -> DriveDevicesScreen(
+                contentPadding = contentPadding,
+                onConfirmRestore = { driveAlerts.restore = it },
+                onDone = { navigator.pop() },
+            )
+            AppRoute.ListenTogether -> ListenTogetherScreen(
+                signedIn = signedIn,
+                inviteCode = activeJamInviteCode,
+                inviteServer = activeJamInviteServer,
+                onInviteHandled = onClearJamInvite,
+                onSignIn = onSignIn,
+                contentPadding = contentPadding,
+                onEditServer = { editingPartyServer = true },
+            )
+            AppRoute.Equalizer -> EqualizerScreen(
+                contentPadding = contentPadding,
+                onOpenPresets = { navigator.push(AppRoute.EqualizerPresets) },
+            )
+            AppRoute.EqualizerPresets -> EqualizerPresetPage(
+                onChosen = { navigator.pop() },
+                contentPadding = contentPadding,
+            )
+            is AppRoute.SettingsChoice -> SettingsChoicePage(
+                choice = pageRoute.choice,
+                windowWidth = windowWidth,
+                windowHeight = windowHeight,
+                onChosen = { navigator.pop() },
+                onConfirmBitPerfect = { confirmBitPerfect = it },
+                contentPadding = contentPadding,
+                currentArtwork = com.music.bitchord.ui.components.rememberRemoteArtworkUrl(player.song),
+                onOpenChoice = { navigator.push(AppRoute.SettingsChoice(it)) },
+                onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
+            )
+            AppRoute.Settings, is AppRoute.SettingsSection -> SettingsScreen(
+                section = (pageRoute as? AppRoute.SettingsSection)?.category,
+                onOpenSection = { navigator.push(AppRoute.SettingsSection(it)) },
+                onOpenChoice = { navigator.push(AppRoute.SettingsChoice(it)) },
+                windowWidth = windowWidth,
+                signedIn = signedIn,
+                account = account,
+                onSignIn = onSignIn,
+                onSignOut = { viewModel.signOut() },
+                onAccountScrobbling = { navigator.push(AppRoute.AccountScrobbling) },
+                onEqualizer = { navigator.push(AppRoute.Equalizer) },
+                onOpenReplay = onOpenReplay,
+                onDriveBackup = { navigator.push(AppRoute.DriveBackup) },
+                onLyricsSources = { showLyricsSources = true },
+                onTranslationLanguage = { showTranslationLanguage = true },
+                onSources = { navigator.push(AppRoute.Sources) },
+                onListenTogether = { navigator.push(AppRoute.ListenTogether) },
+                onWearOs = { navigator.push(AppRoute.WearOs) },
+                onSpotifyCanvasAuth = { showSpotifyCanvasAuth = true },
+                onAppLanguage = { showAppLanguage = true },
+                onEditSignatureApi = { editingSignatureApi = true },
+                onConfirmBitPerfect = { confirmBitPerfect = it },
+                onConfirmFixedVolume = { confirmFixedVolume = true },
+                contentPadding = contentPadding,
+            )
+            else -> Unit
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RadioRoutePage(
+    viewModel: MainViewModel,
+    signedIn: Boolean,
+    account: com.music.bitchord.data.model.Account?,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    refreshing: Boolean,
+    onItemLongPress: (ShelfItem) -> Unit,
+    onSignIn: () -> Unit,
+    contentPadding: PaddingValues,
+) {
+    val pullState = rememberPullToRefreshState()
+    val mixesState by viewModel.mixes.collectAsStateWithLifecycle()
+    LaunchedEffect(signedIn, account) {
+        viewModel.onMixesShown()
+    }
+    MixesScreen(
+        title = stringResource(R.string.radio),
+        state = mixesState,
+        signedIn = signedIn,
+        listState = listState,
+        onItemClick = { item ->
+            item.browseId?.let { browseId ->
+                viewModel.openDetail(
+                    browseId = browseId,
+                    title = item.title,
+                    subtitle = item.subtitle,
+                    thumbnailUrl = item.thumbnailUrl,
+                )
+            }
+        },
+        onItemLongPress = onItemLongPress,
+        onRetry = viewModel::loadMixes,
+        onSignIn = onSignIn,
+        refreshing = refreshing,
+        onRefresh = { viewModel.refresh(MainViewModel.Feed.MIXES) },
+        pullState = pullState,
+        contentPadding = contentPadding,
+    )
 }
 
 /**
@@ -7098,6 +7229,7 @@ private val LOCAL_SORT_SPECS = listOf(
     CompactLocalSortSpec(R.string.sort_duration, LocalMusicSort.DURATION_ASC, LocalMusicSort.DURATION_DESC, LocalMusicSort.DURATION_DESC),
     CompactLocalSortSpec(R.string.sort_filename, LocalMusicSort.FILENAME_ASC, LocalMusicSort.FILENAME_DESC, LocalMusicSort.FILENAME_ASC),
     CompactLocalSortSpec(R.string.sort_sample_rate_label, LocalMusicSort.SAMPLE_RATE_ASC, LocalMusicSort.SAMPLE_RATE_DESC, LocalMusicSort.SAMPLE_RATE_DESC),
+    CompactLocalSortSpec(R.string.sort_track_number, LocalMusicSort.TRACK_NUMBER_ASC, LocalMusicSort.TRACK_NUMBER_DESC, LocalMusicSort.TRACK_NUMBER_ASC),
     CompactLocalSortSpec(R.string.sort_track_count, LocalMusicSort.TRACK_COUNT_ASC, LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_DESC),
 )
 

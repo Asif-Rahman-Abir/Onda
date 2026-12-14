@@ -32,8 +32,9 @@ sealed class RpcImage {
             val asset = ArtworkCache.getOrFetch(image) { resolveExternalImage(image) }
             return when {
                 asset != null -> if (asset.startsWith("http") || asset.startsWith("mp:")) asset else "mp:$asset"
-                image.startsWith("http") -> image // Raw URL
-                else -> fallbackDiscordAsset?.let { if (it.startsWith("http")) it else "mp:$it" }
+                // Discord clients do not render raw https:// URLs in assets.large_image;
+                // fall back to a Discord asset key or null (app icon) rather than a broken box.
+                else -> fallbackDiscordAsset?.let { if (it.startsWith("http") || it.startsWith("mp:")) it else "mp:$it" }
             }
         }
     }

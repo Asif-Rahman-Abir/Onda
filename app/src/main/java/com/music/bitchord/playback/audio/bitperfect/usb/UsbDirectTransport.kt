@@ -46,7 +46,7 @@ internal object UsbDirectNative {
     }
 
     /** [candidates] holds [CANDIDATE_INTS] values per candidate, in preference order. */
-    external fun open(fd: Int, candidates: IntArray): Long
+    external fun open(fd: Int, candidates: IntArray, maxSlots: Int = 0): Long
     /** Moves a stopped stream to another format with the DAC still claimed. */
     external fun retune(handle: Long, candidates: IntArray)
     external fun chosen(handle: Long): Int
@@ -72,7 +72,8 @@ internal object UsbDirectNative {
     external fun close(handle: Long): Long
 
     const val CANDIDATE_INTS = 22
-    const val STATS_INTS = 12
+    const val STATS_INTS = 16
+    const val TARGET_SLOTS = 32
 
     fun encode(plans: List<UsbDescriptors.Plan>): IntArray = plans.flatMap { plan ->
         val a = plan.alternate
@@ -123,6 +124,8 @@ internal class UsbDirectTransport private constructor(
     private val volumeFeature: UsbVolume.Feature?,
     /** Vendor and product ids in hex, `VVVV:PPPP`: names the DAC without a name or serial. */
     val usbIds: String,
+    /** Ring-reset epoch captured at open/retune so a reset is never overwritten by a live handle. */
+    private val ceilingEpoch: Int = ringResetEpoch.get(),
 ) : BitPerfectTransport {
 
     /** The setup the DAC is streaming on, in fixed tokens, for diagnostics. */
@@ -274,7 +277,7 @@ internal class UsbDirectTransport private constructor(
     }
 
     private val openedAtMs = android.os.SystemClock.elapsedRealtime()
-    private var seenHealth: IntArray? = null
+    @Volatile private var seenHealth: IntArray? = null
     private var reportedUnderruns = false
     private var reportedRingCaps = false
     private var reportedFeedback = false
@@ -312,16 +315,32 @@ internal class UsbDirectTransport private constructor(
         }
     }
 
+    private val healthLock = Any()
     /** Writes a line only when a counter moved: a clean stream never gets here with anything to say. */
-    private fun recordHealth(active: Long) {
+    private fun recordHealth(active: Long, fromClose: Boolean = false) = synchronized(healthLock) {
         val now = runCatching { UsbDirectNative.stats(active) }.getOrNull() ?: return
         val before = seenHealth
         if (before != null && before.contentEquals(now)) return
         seenHealth = now
-        speedWindow.reset()
         val health = UsbHealth.of(now)
-        val healed = now.copyOfRange(0, UsbHealth.HEAL_INTS)
-        if (health.needsLine && (before == null || !healed.contentEquals(before.copyOfRange(0, UsbHealth.HEAL_INTS)))) {
+        val prev = before?.let(UsbHealth::of)
+        val onlyCleanSlotChange = prev != null &&
+            now.copyOfRange(0, 12).contentEquals(before.copyOfRange(0, 12)) &&
+            prev.lastFaultDetail == health.lastFaultDetail &&
+            prev.softGlitches == health.softGlitches
+        if (!fromClose && !onlyCleanSlotChange) {
+            speedWindow.reset()
+        }
+        if (!detached && health.ringCeiling in 1 until UsbDirectNative.TARGET_SLOTS) {
+            recordLearnedRingCeiling(usbDeviceId, health.ringCeiling, ceilingEpoch)
+        }
+        val healedChanged = prev == null ||
+            !now.copyOfRange(0, UsbHealth.HEAL_INTS).contentEquals(before.copyOfRange(0, UsbHealth.HEAL_INTS)) ||
+            prev.lastFaultDetail != health.lastFaultDetail ||
+            prev.activeSlots != health.activeSlots ||
+            prev.ringCeiling != health.ringCeiling ||
+            prev.softGlitches != health.softGlitches
+        if (health.needsLine && healedChanged) {
             com.music.bitchord.data.AppDiagnostics.recordUsb(health.line())
         }
         if (!reportedUnderruns && health.underruns >= UsbHealth.UNDERRUN_REPORT) {
@@ -486,6 +505,7 @@ internal class UsbDirectTransport private constructor(
             keepAliveSpeaker = keepAliveSpeaker,
             volumeFeature = volumeFeature,
             usbIds = usbIds,
+            ceilingEpoch = ceilingEpoch,
         )
         next.releaseLevel = releaseLevel
         handle = 0
@@ -495,7 +515,8 @@ internal class UsbDirectTransport private constructor(
     override fun close() {
         val closing = handle
         if (closing == 0L) return
-        SilentKeepAlive.pause()
+        recordHealth(closing, fromClose = true)
+        SilentKeepAlive.release()
         UsbHintSession.stop(closing)
         handle = 0
         runCatching { UsbDirectNative.requestFence(closing) }
@@ -619,10 +640,36 @@ internal class UsbDirectTransport private constructor(
             }
         }
 
+        /**
+         * Per-attachment xHCI safe ring-slot ceiling learned from transfer/submit faults
+         * (keyed by Android UsbDevice.deviceId; cleared on physical unplug or DAC reset).
+         * [ringResetEpoch] prevents a closing transport from writing back a pre-reset cap.
+         */
+        private val learnedRingCeilings = ConcurrentHashMap<Int, Int>()
+        private val ringResetEpoch = java.util.concurrent.atomic.AtomicInteger(0)
+
+        internal fun learnedRingCeiling(deviceId: Int): Int = learnedRingCeilings[deviceId] ?: 0
+
+        internal fun recordLearnedRingCeiling(deviceId: Int, ceiling: Int, epoch: Int = ringResetEpoch.get()) {
+            if (ceiling <= 0 || ceiling >= UsbDirectNative.TARGET_SLOTS) return
+            if (epoch != ringResetEpoch.get()) return
+            learnedRingCeilings.compute(deviceId) { _, current ->
+                if (epoch != ringResetEpoch.get()) current
+                else if (current != null && current in 1..ceiling) current
+                else ceiling
+            }
+        }
+
+        internal fun resetLearnedRingCeiling() {
+            ringResetEpoch.incrementAndGet()
+            learnedRingCeilings.clear()
+        }
+
         internal fun clearDeviceSession(deviceId: Int) {
             hardwareVolumeRejected.remove(deviceId)
             hardwareVolumeFailures.remove(deviceId)
             openRetrySince.remove(deviceId)
+            learnedRingCeilings.remove(deviceId)
         }
 
         private fun isPermanentVolumeRejection(error: Exception): Boolean {
@@ -767,7 +814,11 @@ internal class UsbDirectTransport private constructor(
                 // A native open that fails may already have detached Android's driver.
                 claimed = true
                 handle = try {
-                    UsbDirectNative.open(connection.fileDescriptor, UsbDirectNative.encode(plans))
+                    UsbDirectNative.open(
+                        connection.fileDescriptor,
+                        UsbDirectNative.encode(plans),
+                        learnedRingCeiling(device.deviceId),
+                    )
                 } catch (error: IllegalStateException) {
                     // The native message is `<reason>` or `<reason> | <attempts>`; the reason decides.
                     when (OutputDiagnostics.splitNative(error.message).first) {
@@ -968,13 +1019,24 @@ internal class UsbProgressWatchdog(
  * (e.g., Vivo OriginOS) aware that media playback is active during app switches or
  * screen-off transitions.
  */
-private object SilentKeepAlive {
+internal object SilentKeepAlive {
     private val executor = java.util.concurrent.Executors.newSingleThreadExecutor {
         Thread(it, "ReChord-keepalive").apply { isDaemon = true }
     }
     @Volatile private var unsupported = false
     @Volatile private var stallDetected = false
     private var track: AudioTrack? = null
+
+    /**
+     * Android 14+ (API 34+) App Freezer / background cgroup throttling can stall
+     * Direct USB workers when AudioFlinger sees no active AudioTrack during
+     * background or screen-off transitions; start proactively on API 34+ and on
+     * vivo/iQOO devices instead of waiting for the first multi-second stall.
+     */
+    internal fun shouldStartProactively(sdkInt: Int, manufacturer: String): Boolean =
+        sdkInt >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            manufacturer.equals("vivo", ignoreCase = true) ||
+            manufacturer.equals("iqoo", ignoreCase = true)
 
     fun enableOnSchedulerStall(speaker: AudioDeviceInfo?) {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
@@ -984,10 +1046,11 @@ private object SilentKeepAlive {
     }
 
     fun start(speaker: AudioDeviceInfo?) {
-        val isVivo = android.os.Build.MANUFACTURER.equals("vivo", ignoreCase = true) ||
-            android.os.Build.MANUFACTURER.equals("iqoo", ignoreCase = true)
-        if (!isVivo && !stallDetected) return
+        if (!shouldStartProactively(android.os.Build.VERSION.SDK_INT, android.os.Build.MANUFACTURER) &&
+            !stallDetected
+        ) return
         if (unsupported) return
+        if (speaker == null) return
         executor.execute {
             runCatching {
                 if (unsupported) return@execute
@@ -1027,8 +1090,19 @@ private object SilentKeepAlive {
         }
     }
 
-    private fun createTrack(speaker: AudioDeviceInfo?): AudioTrack? {
-        val targetSpeaker = speaker ?: return null
+    /** Releases the native AudioTrack when Direct USB closes so no AudioFlinger slot stays pinned. */
+    fun release() {
+        executor.execute {
+            val active = track ?: return@execute
+            track = null
+            runCatching {
+                if (active.playState == AudioTrack.PLAYSTATE_PLAYING) active.pause()
+            }
+            runCatching { active.release() }
+        }
+    }
+
+    private fun createTrack(speaker: AudioDeviceInfo): AudioTrack? {
         val sampleRate = 48_000
         val minBytes = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -1055,29 +1129,36 @@ private object SilentKeepAlive {
             .setBufferSizeInBytes(bytes)
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
-        if (t.state == AudioTrack.STATE_UNINITIALIZED) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive track uninitialized (bytes=$bytes)")
-            t.release()
-            return null
+        return try {
+            if (t.state == AudioTrack.STATE_UNINITIALIZED) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive track uninitialized (bytes=$bytes)")
+                t.release()
+                return null
+            }
+            val written = t.write(ByteArray(bytes), 0, bytes)
+            if (written != bytes || t.state != AudioTrack.STATE_INITIALIZED) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive track failed after write (written=$written/$bytes, state=${t.state})")
+                t.release()
+                return null
+            }
+            if (!t.setPreferredDevice(speaker)) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive failed to pin built-in speaker; skipping")
+                t.release()
+                return null
+            }
+            val loopStatus = t.setLoopPoints(0, frames, -1)
+            if (loopStatus != AudioTrack.SUCCESS) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive setLoopPoints failed: $loopStatus")
+                t.release()
+                return null
+            }
+            t.setVolume(0f)
+            Log.i("UsbDirectTransport", "SilentKeepAlive pinned to built-in speaker (frames=$frames, bytes=$bytes)")
+            t
+        } catch (e: Throwable) {
+            runCatching { t.release() }
+            throw e
         }
-        t.write(ByteArray(bytes), 0, bytes)
-        if (t.state != AudioTrack.STATE_INITIALIZED) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive track failed after write (state=${t.state}, bytes=$bytes)")
-            t.release()
-            return null
-        }
-        if (!t.setPreferredDevice(targetSpeaker)) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive failed to pin built-in speaker; skipping")
-            t.release()
-            return null
-        }
-        val loopStatus = t.setLoopPoints(0, frames, -1)
-        if (loopStatus != AudioTrack.SUCCESS) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive setLoopPoints failed: $loopStatus")
-        }
-        t.setVolume(0f)
-        Log.i("UsbDirectTransport", "SilentKeepAlive pinned to built-in speaker (frames=$frames, bytes=$bytes)")
-        return t
     }
 }
 
@@ -1168,13 +1249,30 @@ internal data class UsbHealth(
     val feedbackRatioMilli: Int = 0,
     /** Transfers held silent while the clock looked suspect. */
     val clockHolds: Int = 0,
+    /** Last native USB fault detail (URB status, 100+packet status, 200 short OUT, <0 libusb submit error). */
+    val lastFaultDetail: Int = 0,
+    /** Active xHCI transfer ring slot budget. */
+    val activeSlots: Int = 0,
+    /** Locked xHCI transfer ring slot ceiling. */
+    val ringCeiling: Int = 0,
+    /** Isochronous packets absorbed on soft single-packet glitches without alt-0 teardown. */
+    val softGlitches: Int = 0,
 ) {
-    /** A recovery ran, or the clock or feedback needed more than the plain path. */
-    val needsLine: Boolean get() = recoveries > 0 || rateCheck >= 2 || layoutShift > 0 || reprogrammed > 0
+    /** A recovery ran, a soft iso fault stepped down the ring, or the clock/feedback needed more than the plain path. */
+    val needsLine: Boolean
+        get() = recoveries > 0 || lastFaultDetail != 0 || softGlitches > 0 || rateCheck >= 2 || layoutShift > 0 || reprogrammed > 0
 
-    fun line(): String = "USB self-heal: recoveries=$recoveries, reason=${reasonName(lastReason)}, " +
-        "took=${lastRecoveryMs}ms, clockReady=${when (lastReady) { 1 -> "yes"; else -> "no" }}, " +
-        "rateCheck=${rateCheckName(rateCheck)}, layoutShift=$layoutShift, reprogrammed=$reprogrammed"
+    fun line(): String {
+        val base = "USB self-heal: recoveries=$recoveries, reason=${reasonName(lastReason)}, " +
+            "took=${lastRecoveryMs}ms, clockReady=${when (lastReady) { 1 -> "yes"; else -> "no" }}, " +
+            "rateCheck=${rateCheckName(rateCheck)}, layoutShift=$layoutShift, reprogrammed=$reprogrammed"
+        val extras = buildString {
+            if (lastFaultDetail != 0) append(", detail=${faultDetailName(lastFaultDetail)}")
+            if (activeSlots > 0 || ringCeiling > 0) append(", slots=$activeSlots/$ringCeiling")
+            if (softGlitches > 0) append(", glitches=$softGlitches")
+        }
+        return base + extras
+    }
 
     companion object {
         const val UNDERRUN_REPORT = 3
@@ -1204,7 +1302,45 @@ internal data class UsbHealth(
 
         fun of(values: IntArray): UsbHealth {
             fun at(i: Int) = values.getOrElse(i) { 0 }
-            return UsbHealth(at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8), at(9), at(10), at(11))
+            return UsbHealth(
+                at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7), at(8), at(9), at(10), at(11),
+                at(12), at(13), at(14), at(15),
+            )
+        }
+
+        fun faultDetailName(code: Int): String = when {
+            code == 200 -> "short_out"
+            code in 101..109 -> "pkt_${transferStatusName(code - 100)}"
+            code in 1..9 -> "urb_${transferStatusName(code)}"
+            code < 0 -> "submit_${libusbErrorName(code)}"
+            else -> "none"
+        }
+
+        private fun transferStatusName(status: Int): String = when (status) {
+            1 -> "ERROR"
+            2 -> "TIMED_OUT"
+            3 -> "CANCELLED"
+            4 -> "STALL"
+            5 -> "NO_DEVICE"
+            6 -> "OVERFLOW"
+            else -> status.toString()
+        }
+
+        private fun libusbErrorName(error: Int): String = when (error) {
+            -1 -> "IO"
+            -2 -> "INVALID_PARAM"
+            -3 -> "ACCESS"
+            -4 -> "NO_DEVICE"
+            -5 -> "NOT_FOUND"
+            -6 -> "BUSY"
+            -7 -> "TIMEOUT"
+            -8 -> "OVERFLOW"
+            -9 -> "PIPE"
+            -10 -> "INTERRUPTED"
+            -11 -> "NO_MEM"
+            -12 -> "NOT_SUPPORTED"
+            -99 -> "OTHER"
+            else -> error.toString()
         }
 
         fun reasonName(code: Int) = when (code) {

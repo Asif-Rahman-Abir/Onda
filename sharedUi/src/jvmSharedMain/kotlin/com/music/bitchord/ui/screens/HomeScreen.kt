@@ -179,6 +179,9 @@ fun HomeScreen(
     /** Compact Explore shortcut row below Recents (null hides it). */
     exploreTitle: String = "",
     onExploreClick: (() -> Unit)? = null,
+    /** Compact Radio shortcut row directly below Explore (null hides it). */
+    radioTitle: String = "",
+    onRadioClick: (() -> Unit)? = null,
     /** Whether the Top Picks and mood artwork may animate — see [LocalArtworkMotion]. */
     artworkMotion: Boolean = true,
     homeSections: Map<String, Boolean> = emptyMap(),
@@ -382,6 +385,8 @@ fun HomeScreen(
                         onMoodsShowAll = onMoodsShowAll,
                         exploreTitle = exploreTitle,
                         onExploreClick = onExploreClick?.takeIf { HomeSections.visible(HomeSections.EXPLORE, homeSections) },
+                        radioTitle = radioTitle,
+                        onRadioClick = onRadioClick?.takeIf { HomeSections.visible(HomeSections.RADIO, homeSections) },
                         onItemClick = onItemClick,
                         onItemLongPress = onItemLongPress,
                         currentSong = currentSong,
@@ -431,6 +436,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     onMoodsShowAll: () -> Unit = {},
     exploreTitle: String = "",
     onExploreClick: (() -> Unit)? = null,
+    radioTitle: String = "",
+    onRadioClick: (() -> Unit)? = null,
 ) {
     val explorePosition = shelves.indexOfFirst {
         HomeSections.key(it) != HomeSections.RECENTS && !it.title.equals(RECENTS_TITLE, ignoreCase = true)
@@ -438,10 +445,18 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     val moodPosition = shelves.indexOfFirst {
         HomeSections.key(it) !in listOf(HomeSections.RECENTS, HomeSections.QUICK_PICKS)
     }.takeIf { it >= 0 } ?: shelves.size
+    val showExplore = onExploreClick != null && exploreTitle.isNotBlank()
+    val showRadio = onRadioClick != null && radioTitle.isNotBlank()
+    val showShortcuts = showExplore || showRadio
     shelves.forEachIndexed { index, shelf ->
-        if (index == explorePosition && onExploreClick != null && exploreTitle.isNotBlank()) {
-            item(key = "home-explore-shortcut") {
-                HomeExploreShortcutRow(title = exploreTitle, onClick = onExploreClick)
+        if (index == explorePosition && showShortcuts) {
+            item(key = "home-shortcuts") {
+                HomeShortcutsBlock(
+                    exploreTitle = exploreTitle.takeIf { showExplore },
+                    onExploreClick = onExploreClick.takeIf { showExplore },
+                    radioTitle = radioTitle.takeIf { showRadio },
+                    onRadioClick = onRadioClick.takeIf { showRadio },
+                )
             }
         }
         if (index == moodPosition && onMoodClick != null) {
@@ -473,9 +488,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
             }
         }
     }
-    if (explorePosition == shelves.size && onExploreClick != null && exploreTitle.isNotBlank()) {
-        item(key = "home-explore-shortcut") {
-            HomeExploreShortcutRow(title = exploreTitle, onClick = onExploreClick)
+    if (explorePosition == shelves.size && showShortcuts) {
+        item(key = "home-shortcuts") {
+            HomeShortcutsBlock(
+                exploreTitle = exploreTitle.takeIf { showExplore },
+                onExploreClick = onExploreClick.takeIf { showExplore },
+                radioTitle = radioTitle.takeIf { showRadio },
+                onRadioClick = onRadioClick.takeIf { showRadio },
+            )
         }
     }
     if (moodPosition == shelves.size && onMoodClick != null) {
@@ -483,49 +503,86 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     }
 }
 
-/** Compact shortcut row matching Library's folder links, placed below Recents on Home. */
+/** Compact shortcut rows matching Library's folder links, placed below Recents on Home. */
 @Composable
-private fun HomeExploreShortcutRow(title: String, onClick: () -> Unit) {
+private fun HomeShortcutsBlock(
+    exploreTitle: String?,
+    onExploreClick: (() -> Unit)?,
+    radioTitle: String?,
+    onRadioClick: (() -> Unit)?,
+) {
+    val hasExplore = exploreTitle != null && onExploreClick != null
+    val hasRadio = radioTitle != null && onRadioClick != null
+    if (!hasExplore && !hasRadio) return
     Column(Modifier.padding(top = 4.dp, bottom = 18.dp)) {
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = PAGE_GUTTER),
             thickness = 0.5.dp,
             color = MaterialTheme.colorScheme.outline,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 54.dp)
-                .clickable(onClick = onClick)
-                .padding(horizontal = PAGE_GUTTER),
-        ) {
-            Icon(
-                imageVector = BitChordIcons.TabExplore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
+        if (hasExplore) {
+            HomeShortcutRow(
+                icon = BitChordIcons.TabExplore,
+                title = exploreTitle,
+                onClick = onExploreClick,
             )
-            Spacer(Modifier.width(16.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+        }
+        if (hasExplore && hasRadio) {
+            HorizontalDivider(
+                modifier = Modifier.padding(start = PAGE_GUTTER + 24.dp + 16.dp, end = PAGE_GUTTER),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline,
             )
-            Icon(
-                imageVector = BitChordIcons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp),
+        }
+        if (hasRadio) {
+            HomeShortcutRow(
+                icon = BitChordIcons.TabRadio,
+                title = radioTitle,
+                onClick = onRadioClick,
             )
         }
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = PAGE_GUTTER),
             thickness = 0.5.dp,
             color = MaterialTheme.colorScheme.outline,
+        )
+    }
+}
+
+@Composable
+private fun HomeShortcutRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 54.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = PAGE_GUTTER),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            imageVector = BitChordIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+            modifier = Modifier.size(20.dp),
         )
     }
 }

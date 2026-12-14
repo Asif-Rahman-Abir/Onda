@@ -146,6 +146,8 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             // all — it is the fix for canvas clips re-fetching the same few
             // seconds of video from the network on every loop.
             CanvasCache.init(this)
+            com.music.bitchord.data.smb.SmbTagCache.init(this)
+            com.music.bitchord.data.LocalArtwork.warmAbsentCovers(this)
         }
         // Migration-safe: an old single cookie becomes the first encrypted
         // session, while newer installs restore the profile the listener chose.
@@ -197,13 +199,17 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // queues never see half-open state.
         recordInit.join()
         PlaylistSync.init(this)
+        // Bind listening and peer directories synchronously (lightweight; month warm-up
+        // runs on ListeningStats' background writer) before DriveBackup registers its
+        // foreground catch-up worker so a cold-start sync never sees an uninitialized store.
+        ListeningStats.init(this)
+        com.music.bitchord.data.backup.DriveBackup.init(this)
         cacheInit.join()
         backgroundInit.join()
         // Non-critical stats, search history, version-bump image cache clear,
         // and orphan cleanup run completely off the startup critical path.
         CoroutineScope(Dispatchers.IO).launch {
             SearchHistory.init(this@BitChordApplication)
-            ListeningStats.init(this@BitChordApplication)
             com.music.bitchord.data.stats.TimeOfDayTasteStore.init(this@BitChordApplication)
             com.music.bitchord.data.stats.PersistentTasteStore.init(this@BitChordApplication)
             ArtistFacts.init(this@BitChordApplication)
@@ -292,9 +298,14 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             com.music.bitchord.ui.player.trimSharedUiPlayerCaches()
             com.music.bitchord.widget.MediaWidget.trimMemory()
             com.music.bitchord.widget.MediaWidgetPill.trimMemory()
+            com.music.bitchord.data.LocalArtwork.trimMemory()
+            com.music.bitchord.data.backup.DriveBackup.trimMemory()
         }
         com.music.bitchord.data.LocalGroups.clearCaches()
         com.music.bitchord.data.LocalLibraryIndex.trimMemory()
+        com.music.bitchord.data.smb.SmbTagCache.trimMemory()
+        com.music.bitchord.data.discord.DiscordArtworkLookup.trimMemory()
+        com.my.kizzy.rpc.KizzyRPC.trimArtworkCache()
         com.music.bitchord.data.PlaylistSnapshotCache.trimMemory()
         com.music.bitchord.data.spotify.SpotifySnapshotCache.trimMemory()
         com.music.bitchord.data.YtMusicRepository.trimMemory()

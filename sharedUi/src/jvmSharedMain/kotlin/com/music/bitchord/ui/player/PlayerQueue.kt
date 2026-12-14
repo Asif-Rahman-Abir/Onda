@@ -102,6 +102,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
 import coil3.compose.AsyncImage
+import com.music.bitchord.data.model.ROW_ART_PX
+import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.icons.BitChordIcons
 import androidx.compose.material3.darkColorScheme
@@ -1318,7 +1321,10 @@ private fun InlineQueueRow(
             handle()
         }
         AsyncImage(
-            model = rememberRemoteArtworkUrl(song),
+            model = rememberCompactArtworkRequest(
+                rememberRemoteArtworkUrl(song)?.artworkAt(ROW_ART_PX),
+                ROW_ART_PX,
+            ),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier

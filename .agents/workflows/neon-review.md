@@ -25,10 +25,12 @@ Run `/neon-review` in any active Git worktree before committing:
    - Headless `agy` needs `read_file` and `mcp` allow rules under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`. Never pass `--dangerously-skip-permissions` to either CLI.
    - **If the reviewer CLI (`agy` or `claude`) is missing, fails or is rate-limited:** do not fail. Run `git diff` and execute this strict self-audit checklist directly:
      - Coroutine cancellation, dispatcher hygiene & race conditions
+     - Low-RAM / DAP OOM & GC-churn safety (no copy-on-write `toSet()`/`toMap()` in mutation loops, no unbounded `map { async }` fan-out, streaming disk JSON/lines instead of giant `readText()`/`encodeToString()` strings, explicit `.size(px)` + `rememberCompactArtworkRequest` on list thumbnails, and `trimMemory()` hooks in `BitChordApplication.trimUiCaches()`)
      - `StateFlow` immutability & Compose recomposition stability
      - Nullability & edge-case handling
      - USB DAC bit-perfect and volume rules (saved per-DAC level, else 40% start via `DacMemory`; see [BITPERFECT-ROUTING](../../docs/BITPERFECT-ROUTING.md))
      - `MainActivity.BitChordApp` 64 KB limit, safe-area insets (`ModalBottomSheet`/`Dialog`/`Popup`), and `reduceAnimation`/`reduceDynamicBlur`/Light-Dark theme parity.
 4. **Fix confirmed edge cases** and re-run affected targeted tests via `gradle-ci-scout` before committing.
+5. **Optional 2nd-Pass Neon Review (Approval-Gated):** After fixing primary review findings, present a 1-line recommendation stating whether the primary review is enough (`Sonnet medium is enough`) or whether to spawn an extra Neon pass (`Recommend Neon low` or `Recommend Neon medium` per the risk rubric in `AGENTS.md`), and **wait for user approval** before spawning it. If approved, run read-only `agy --model gemini-4-neon-<low|medium> --effort <low|medium> --mode plan` on the updated diff, fix valid findings, and re-run targeted tests.
 
 > Part of the ReChord docs: see the [Documentation Map](../../AGENTS.md#documentation-map).

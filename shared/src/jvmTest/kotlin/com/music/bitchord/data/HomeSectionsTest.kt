@@ -67,4 +67,13 @@ class HomeSectionsTest {
         assertFalse(HomeSections.retainLegacyLabel("feed:avril lavigne", "Avril Lavigne"))
         assertEquals(true, HomeSections.retainLegacyLabel("feed:featured playlist", "Featured Playlist"))
     }
+
+    @Test
+    fun radioShortcutSitsBelowExploreAndHonorsVisibilityOverrides() {
+        val exploreIdx = HomeSections.shelves.indexOf(HomeSections.EXPLORE)
+        val radioIdx = HomeSections.shelves.indexOf(HomeSections.RADIO)
+        assertEquals(exploreIdx + 1, radioIdx)
+        assertEquals(true, HomeSections.visible(HomeSections.RADIO, emptyMap()))
+        assertFalse(HomeSections.visible(HomeSections.RADIO, mapOf(HomeSections.RADIO to false)))
+    }
 }

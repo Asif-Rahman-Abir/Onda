@@ -273,4 +273,6 @@
     <string name="featured_rediscover">Temukan lagi</string>
     <string name="autoplay_mode_familiar">Akrab</string>
     <string name="autoplay_mode_discovery">Temukan</string>
+    <string name="mixes_yours">Mix Anda</string>
+    <string name="mixes_none">Belum ada mix. Terus dengarkan dan YouTube Music akan membuatkannya untuk Anda.</string>
 </resources>

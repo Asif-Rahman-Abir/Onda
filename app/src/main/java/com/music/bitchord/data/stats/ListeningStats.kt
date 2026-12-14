@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -108,6 +109,7 @@ object ListeningStats {
     val changes: StateFlow<Long> = _changes.asStateFlow()
 
     /** The last summary handed out, and what it was computed from. */
+    @Volatile
     private var cached: Cached? = null
 
     private class Cached(
@@ -120,6 +122,8 @@ object ListeningStats {
 
     fun init(context: Context) {
         directory = File(context.filesDir, DIRECTORY)
+        // Other devices' months, added in by [summary] and [year]; see PeerListening.
+        PeerListening.init(context)
         // Opening a month means reading and parsing it, and the first thing to
         // ask for one is the playback sampler — on the main thread, a few
         // seconds into the first track. Done here instead, it has happened long
@@ -396,7 +400,7 @@ object ListeningStats {
         // entries fold into one row (a local file, say), the id that survives
         // is one this phone can open.
         fun monthBuckets(month: YearMonth): List<StoredBucket> =
-            listOfNotNull(read(month.toString()))
+            listOfNotNull(read(month.toString())) + PeerListening.buckets(month.toString())
         when {
             period.needsDayFilter() -> {
                 // Week may span two months: read both, filter by day.
@@ -472,7 +476,7 @@ object ListeningStats {
     }
 
     private fun bucketsOf(month: YearMonth): List<StoredBucket> =
-        listOfNotNull(read(month.toString()))
+        listOfNotNull(read(month.toString())) + PeerListening.buckets(month.toString())
 
     /** Every month with a file, oldest first. */
     fun months(): List<YearMonth> {
@@ -484,17 +488,23 @@ object ListeningStats {
         }.sorted()
     }
 
-    /** Every month with listening on this device, oldest first. */
-    fun allMonths(): List<YearMonth> = months()
+    /**
+     * Every month with listening on this device or any other synced to it,
+     * oldest first: what the Replay reads, where [months] is what this device
+     * owns and uploads.
+     */
+    fun allMonths(): List<YearMonth> = (months() + PeerListening.months()).distinct().sorted()
 
     /**
      * Another device's months have been downloaded or dropped: the summary
      * held is no longer the answer. See [PeerListening].
      */
     fun peersChanged() {
-        version++
-        cached = null
-        _peerRevision.value++
+        synchronized(lock) {
+            version++
+            cached = null
+        }
+        _peerRevision.update { it + 1 }
     }
 
     private val _peerRevision = MutableStateFlow(0)
@@ -567,6 +577,42 @@ object ListeningStats {
     }
 
     // ── Backup ──────────────────────────────────────────────────────────────
+
+    /** Flushes pending in-memory plays so single-month streaming sync sees current files. */
+    internal suspend fun flushForSync() {
+        if (!ready) return
+        flushAndAwait()
+    }
+
+    /** Reads one own month bucket without loading all months into heap simultaneously. */
+    internal fun readOwnMonth(month: String): StoredBucket? {
+        if (!ready) return null
+        return read(month)
+    }
+
+    /** Replaces all stored months from pre-written canonical JSON files in [sourceDir]. */
+    internal fun importFromDirectory(sourceDir: File) {
+        if (!ready) return
+        synchronized(lock) {
+            open = null
+            dirty = false
+            directory.listFiles()?.forEach { it.delete() }
+            directory.mkdirs()
+            clearGeneration++
+            version++
+            cached = null
+            sourceDir.listFiles()?.forEach { file ->
+                if (!file.isFile || !file.name.endsWith(".json")) return@forEach
+                val key = runCatching { YearMonth.parse(file.name.removeSuffix(".json")).toString() }
+                    .getOrNull() ?: return@forEach
+                val dest = File(directory, "$key.json")
+                runCatching {
+                    if (!file.renameTo(dest)) file.copyTo(dest, overwrite = true)
+                }.onFailure { Log.w(TAG, "Could not import staged bucket $key", it) }
+            }
+            _changes.update { it + 1 }
+        }
+    }
 
     /** Every bucket, for [Backup]. */
     suspend fun exportAll(): List<StoredBucket> {

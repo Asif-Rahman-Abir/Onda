@@ -97,8 +97,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
-import com.music.bitchord.ui.graphics.forCompactThumbnail
-import java.util.concurrent.ConcurrentHashMap
+import com.music.bitchord.data.LocalArtwork
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.conflate
@@ -261,6 +261,8 @@ enum class LocalFolderTab {
                 LocalMusicSort.FILENAME_DESC,
                 LocalMusicSort.SAMPLE_RATE_DESC,
                 LocalMusicSort.SAMPLE_RATE_ASC,
+                LocalMusicSort.TRACK_NUMBER_ASC,
+                LocalMusicSort.TRACK_NUMBER_DESC,
             )
             ALBUMS -> listOf(
                 LocalMusicSort.TITLE_ASC,
@@ -461,7 +463,6 @@ fun rememberLocalFolderGroups(
         initialValue = LocalStorageVolumes.peekExternalDisplayLabels(),
         key1 = context,
         key2 = locale,
-        key3 = songs.size,
     ) {
         value = withContext(Dispatchers.IO) { LocalStorageVolumes.externalDisplayLabels(context) }
         LocalStorageVolumes.volumeChanges(context).collect {
@@ -1736,12 +1737,10 @@ private fun LocalGroup.usesFourTileCollage(): Boolean =
 
 @Composable
 private fun rememberLocalThumbModel(url: String?, px: Int): Any? {
-    if (url == null) return null
-    if (!url.startsWith("localcover:")) return url.artworkAt(px)
-    val ctx = LocalPlatformContext.current
-    return remember(url, px) {
-        ImageRequest.Builder(ctx).data(url).size(px).forCompactThumbnail().build()
-    }
+    if (url == null || LocalArtwork.isKnownMissing(url)) return null
+    val isLocalCover = url.startsWith("localcover:")
+    val resolved = if (isLocalCover) url else url.artworkAt(px)
+    return rememberCompactArtworkRequest(resolved, px, opaque = isLocalCover)
 }
 
 private fun LocalGroup.placeholderIcon(): ImageVector = when {
@@ -2308,5 +2307,6 @@ internal fun LocalMusicSort.localizedLabel(): String = when (this) {
     LocalMusicSort.DURATION_ASC -> stringResource(R.string.sort_duration_shortest)
     LocalMusicSort.FILENAME_ASC, LocalMusicSort.FILENAME_DESC -> stringResource(R.string.sort_filename)
     LocalMusicSort.SAMPLE_RATE_DESC, LocalMusicSort.SAMPLE_RATE_ASC -> stringResource(R.string.sort_sample_rate_label)
+    LocalMusicSort.TRACK_NUMBER_ASC, LocalMusicSort.TRACK_NUMBER_DESC -> stringResource(R.string.sort_track_number)
     LocalMusicSort.TRACK_COUNT_DESC, LocalMusicSort.TRACK_COUNT_ASC -> stringResource(R.string.sort_track_count)
 }

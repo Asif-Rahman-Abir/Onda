@@ -333,13 +333,37 @@ object DownloadStore {
     }.onFailure { Log.w(TAG, "media store lookup failed for $name: ${it.message}") }.getOrNull()
 
     /**
+     * Returns the current MediaStore [MediaStore.MediaColumns.DISPLAY_NAME] for a
+     * `content://media/` URI, or null for non-MediaStore URIs or unreadable rows.
+     */
+    fun displayNameOf(context: Context, uri: Uri): String? {
+        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) return null
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf(String::isNotBlank) else null
+            }
+        }.getOrNull()
+    }
+
+    internal fun matchesMediaStoreDisplayName(actual: String?, expected: String?): Boolean {
+        if (expected.isNullOrBlank() || actual.isNullOrBlank()) return true
+        return actual.equals(expected, ignoreCase = true)
+    }
+
+    /**
      * Whether [uri] still names a file that is there.
      *
      * A [SecurityException] or an unmounted/unavailable SAF tree means the
      * storage is temporarily inaccessible — return true so records are never
      * permanently wiped when an SD card is removed or permission is paused.
      */
-    fun exists(context: Context, uri: Uri): Boolean = try {
+    fun exists(context: Context, uri: Uri, expectedDisplayName: String? = null): Boolean = try {
         when {
             uri.scheme == "file" -> uri.path?.let { File(it).exists() } == true
             DocumentsContract.isDocumentUri(context, uri) -> {
@@ -355,7 +379,16 @@ object DownloadStore {
                     !rootReachable
                 }
             }
-            else -> context.contentResolver.openFileDescriptor(uri, "r")?.use { true } == true
+            else -> {
+                val openable = context.contentResolver.openFileDescriptor(uri, "r")?.use { true } == true
+                if (!openable) {
+                    false
+                } else if (uri.authority == MediaStore.AUTHORITY && !expectedDisplayName.isNullOrBlank()) {
+                    matchesMediaStoreDisplayName(displayNameOf(context, uri), expectedDisplayName)
+                } else {
+                    true
+                }
+            }
         }
     } catch (_: SecurityException) {
         true

@@ -257,7 +257,7 @@ object AudioCache {
                 }
                 if (format != CACHE_FORMAT) state.edit().putInt(KEY_CACHE_FORMAT, CACHE_FORMAT).apply()
                 if (state.getInt(KEY_MATCHING_SCHEMA, 0) < MATCHING_SCHEMA) {
-                    val stale = cache.keys.filter { it.endsWith(ALT_SUFFIX) }
+                    val stale = cache.keys.filter { it.contains(ALT_SUFFIX) || it.contains(HIFI_SUFFIX) }
                     stale.forEach { runCatching { cache.removeResource(it) } }
                     state.edit().putInt(KEY_MATCHING_SCHEMA, MATCHING_SCHEMA).apply()
                     TrackLog.d(TAG, "invalidated ${stale.size} source cache entries after matcher upgrade")
@@ -293,6 +293,13 @@ object AudioCache {
         }
         runCatching { SimpleCache.delete(legacy, databaseProvider) }
             .onFailure { legacy.deleteRecursively() }
+    }
+
+    /** True when the on-disk audio cache currently holds any cached bytes. */
+    fun hasCachedData(): Boolean {
+        awaitReady()
+        if (!::cache.isInitialized) return false
+        return runCatching { cache.cacheSpace > 0L }.getOrDefault(false)
     }
 
     /** Drops everything on disk. The listener asked; no grace period. */
@@ -550,7 +557,7 @@ object AudioCache {
      */
     private fun isKeptOrigin(key: String): Boolean = runCatching {
         val origin = cache.getContentMetadata(key).get(META_ORIGIN, null as String?)
-        origin == Origin.YOUTUBE.name || origin == Origin.JIOSAAVN.name
+        origin == Origin.YOUTUBE.name
     }.getOrDefault(false)
 
     /**
@@ -1274,8 +1281,9 @@ object AudioCache {
      */
     private const val CACHE_FORMAT = 1
     private const val KEY_MATCHING_SCHEMA = "matching_schema"
-    private const val MATCHING_SCHEMA = 2
+    private const val MATCHING_SCHEMA = 3
     private const val ALT_SUFFIX = "#alt"
+    private const val HIFI_SUFFIX = "#hifi"
 
     /**
      * Wraps [upstream] so everything played is written to disk on the way

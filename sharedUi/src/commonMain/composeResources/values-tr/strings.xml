@@ -273,4 +273,6 @@
     <string name="featured_rediscover">Yeniden keşfet</string>
     <string name="autoplay_mode_familiar">Tanıdık</string>
     <string name="autoplay_mode_discovery">Keşif</string>
+    <string name="mixes_yours">Mikslerin</string>
+    <string name="mixes_none">Henüz miks yok. Dinlemeye devam et, YouTube Music senin için miksler oluşturacak.</string>
 </resources>
