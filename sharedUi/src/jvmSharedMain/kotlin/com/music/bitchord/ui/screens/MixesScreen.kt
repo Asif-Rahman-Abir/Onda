@@ -39,7 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.music.bitchord.data.model.HEADER_ART_PX
+import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.KeyedMix
 import com.music.bitchord.data.model.ShelfItem
@@ -127,7 +127,12 @@ fun MixesScreen(
             // Every mix here is made from an account's listening; signed out
             // there is nothing to show but the way in.
             if (!signedIn) {
-                item(key = "sign-in") { SignInBanner(onSignIn = onSignIn) }
+                item(key = "sign-in") {
+                    SignInBanner(
+                        onSignIn = onSignIn,
+                        motion = LocalArtworkMotion.current && !listState.isScrollInProgress,
+                    )
+                }
                 return@LazyColumn
             }
             when (state) {
@@ -340,7 +345,7 @@ private fun FeatureCard(
     onLongPress: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val palette = rememberArtworkPalette(item.thumbnailUrl, artPx = HEADER_ART_PX)
+    val palette = rememberArtworkPalette(item.thumbnailUrl, artPx = CARD_ART_PX)
     val shape = RoundedCornerShape(FEATURE_CORNER)
     Column(
         modifier = modifier
@@ -351,7 +356,11 @@ private fun FeatureCard(
             .contextClick(onLongPress),
     ) {
         AsyncImage(
-            model = rememberBrowseArtworkRequest(item.thumbnailUrl.artworkAt(HEADER_ART_PX), HEADER_ART_PX),
+            model = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                url = item.thumbnailUrl.artworkAt(CARD_ART_PX),
+                sizePx = CARD_ART_PX,
+                opaque = true,
+            ),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -430,7 +439,7 @@ internal fun groupMixes(mixes: List<KeyedMix>): MixSections {
             rank >= 0 -> stations += rank to mix.item
             supermix != null -> addMood(supermix.groupValues[1], 0, mix.item)
             numbered != null && !numbered.groupValues[1].equals("My", ignoreCase = true) ->
-                addMood(numbered.groupValues[1], numbered.groupValues[2].toInt(), mix.item)
+                addMood(numbered.groupValues[1], numbered.groupValues[2].toIntOrNull() ?: Int.MAX_VALUE, mix.item)
             else -> yours += mix.item
         }
     }

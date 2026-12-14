@@ -53,6 +53,7 @@ object DiscordArtworkLookup {
     private const val SOURCE_TIMEOUT_MS = 4_000L
     private const val TRANSIENT_BACKOFF_MS = 45_000L
     private const val ART_SIZE_PX = 500
+    private const val MAX_RESPONSE_BYTES = 256L * 1024L
     private const val MAX_CACHE_ENTRIES = 128
     private const val MAX_BACKOFF_ENTRIES = 64
     private const val MISS_SENTINEL = ""
@@ -328,7 +329,11 @@ object DiscordArtworkLookup {
             override fun onResponse(call: Call, response: Response) {
                 val text = runCatching {
                     response.use { res ->
-                        if (!res.isSuccessful) null else res.body?.string()
+                        if (!res.isSuccessful) return@use null
+                        val body = res.body ?: return@use null
+                        if (body.contentLength() > MAX_RESPONSE_BYTES) return@use null
+                        val source = body.source()
+                        if (source.request(MAX_RESPONSE_BYTES + 1L)) null else source.readUtf8()
                     }
                 }.getOrNull()
                 if (cont.isActive) cont.resume(text)

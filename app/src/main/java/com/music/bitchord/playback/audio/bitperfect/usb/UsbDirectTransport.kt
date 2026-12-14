@@ -516,7 +516,7 @@ internal class UsbDirectTransport private constructor(
         val closing = handle
         if (closing == 0L) return
         recordHealth(closing, fromClose = true)
-        SilentKeepAlive.pause()
+        SilentKeepAlive.release()
         UsbHintSession.stop(closing)
         handle = 0
         runCatching { UsbDirectNative.requestFence(closing) }
@@ -1050,6 +1050,7 @@ internal object SilentKeepAlive {
             !stallDetected
         ) return
         if (unsupported) return
+        if (speaker == null) return
         executor.execute {
             runCatching {
                 if (unsupported) return@execute
@@ -1089,8 +1090,19 @@ internal object SilentKeepAlive {
         }
     }
 
-    private fun createTrack(speaker: AudioDeviceInfo?): AudioTrack? {
-        val targetSpeaker = speaker ?: return null
+    /** Releases the native AudioTrack when Direct USB closes so no AudioFlinger slot stays pinned. */
+    fun release() {
+        executor.execute {
+            val active = track ?: return@execute
+            track = null
+            runCatching {
+                if (active.playState == AudioTrack.PLAYSTATE_PLAYING) active.pause()
+            }
+            runCatching { active.release() }
+        }
+    }
+
+    private fun createTrack(speaker: AudioDeviceInfo): AudioTrack? {
         val sampleRate = 48_000
         val minBytes = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -1117,29 +1129,36 @@ internal object SilentKeepAlive {
             .setBufferSizeInBytes(bytes)
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
-        if (t.state == AudioTrack.STATE_UNINITIALIZED) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive track uninitialized (bytes=$bytes)")
-            t.release()
-            return null
+        return try {
+            if (t.state == AudioTrack.STATE_UNINITIALIZED) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive track uninitialized (bytes=$bytes)")
+                t.release()
+                return null
+            }
+            val written = t.write(ByteArray(bytes), 0, bytes)
+            if (written != bytes || t.state != AudioTrack.STATE_INITIALIZED) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive track failed after write (written=$written/$bytes, state=${t.state})")
+                t.release()
+                return null
+            }
+            if (!t.setPreferredDevice(speaker)) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive failed to pin built-in speaker; skipping")
+                t.release()
+                return null
+            }
+            val loopStatus = t.setLoopPoints(0, frames, -1)
+            if (loopStatus != AudioTrack.SUCCESS) {
+                Log.w("UsbDirectTransport", "SilentKeepAlive setLoopPoints failed: $loopStatus")
+                t.release()
+                return null
+            }
+            t.setVolume(0f)
+            Log.i("UsbDirectTransport", "SilentKeepAlive pinned to built-in speaker (frames=$frames, bytes=$bytes)")
+            t
+        } catch (e: Throwable) {
+            runCatching { t.release() }
+            throw e
         }
-        t.write(ByteArray(bytes), 0, bytes)
-        if (t.state != AudioTrack.STATE_INITIALIZED) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive track failed after write (state=${t.state}, bytes=$bytes)")
-            t.release()
-            return null
-        }
-        if (!t.setPreferredDevice(targetSpeaker)) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive failed to pin built-in speaker; skipping")
-            t.release()
-            return null
-        }
-        val loopStatus = t.setLoopPoints(0, frames, -1)
-        if (loopStatus != AudioTrack.SUCCESS) {
-            Log.w("UsbDirectTransport", "SilentKeepAlive setLoopPoints failed: $loopStatus")
-        }
-        t.setVolume(0f)
-        Log.i("UsbDirectTransport", "SilentKeepAlive pinned to built-in speaker (frames=$frames, bytes=$bytes)")
-        return t
     }
 }
 

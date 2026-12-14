@@ -298,6 +298,8 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             com.music.bitchord.ui.player.trimSharedUiPlayerCaches()
             com.music.bitchord.widget.MediaWidget.trimMemory()
             com.music.bitchord.widget.MediaWidgetPill.trimMemory()
+            com.music.bitchord.data.LocalArtwork.trimMemory()
+            com.music.bitchord.data.backup.DriveBackup.trimMemory()
         }
         com.music.bitchord.data.LocalGroups.clearCaches()
         com.music.bitchord.data.LocalLibraryIndex.trimMemory()

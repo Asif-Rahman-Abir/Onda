@@ -2338,36 +2338,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val identity = listenerKey()
         _refreshing.value = _refreshing.value + feed
         viewModelScope.launch {
-            when (feed) {
-                Feed.HOME -> refreshHome(identity)
-                Feed.EXPLORE -> fetchExplore()
-                Feed.LIBRARY -> fetchLibrary(identity)
-                Feed.MIXES -> fetchMixes(identity)
+            try {
+                when (feed) {
+                    Feed.HOME -> refreshHome(identity)
+                    Feed.EXPLORE -> fetchExplore()
+                    Feed.LIBRARY -> fetchLibrary(identity)
+                    Feed.MIXES -> fetchMixes(identity)
+                }
+            } finally {
+                _refreshing.value = _refreshing.value - feed
             }
-            _refreshing.value = _refreshing.value - feed
         }
     }
 
     /** Whose mixes are on screen, so an account switch loads the new listener's. */
     private var mixesRequestedFor: String? = null
     private var mixesRequested = false
+    private var mixesJob: kotlinx.coroutines.Job? = null
 
     fun loadMixes() {
         mixesRequested = true
         val identity = listenerKey()
         mixesRequestedFor = identity
         _mixes.value = UiState.Loading
-        viewModelScope.launch { fetchMixes(identity) }
+        mixesJob?.cancel()
+        mixesJob = viewModelScope.launch { fetchMixes(identity) }
     }
 
     /**
      * Call when the mixes page becomes visible, and again whenever the account
-     * may have changed; loads only the first time, or for a different listener.
+     * may have changed; loads only the first time, on error recovery, or for a different listener.
      */
     fun onMixesShown() {
         if (AppSettings.appMode.value == com.music.bitchord.data.settings.AppMode.LOCAL_ONLY) return
         if (!_signedIn.value) return
-        if (!mixesRequested || mixesRequestedFor != listenerKey()) loadMixes()
+        if (!mixesRequested || mixesRequestedFor != listenerKey() || _mixes.value is UiState.Error) {
+            loadMixes()
+        }
     }
 
     private suspend fun fetchMixes(identity: String?) {

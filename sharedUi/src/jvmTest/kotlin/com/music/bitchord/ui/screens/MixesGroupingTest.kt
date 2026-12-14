@@ -51,4 +51,16 @@ class MixesGroupingTest {
         assertTrue(grouped.yours.isEmpty())
         assertEquals("Mix Détente", grouped.moods.single().name)
     }
+
+    @Test
+    fun groupMixes_handlesOverflowNumbersWithoutThrowing() {
+        val grouped = groupMixes(
+            listOf(
+                mix("m1", "Chill Mix 999999999999999"),
+                mix("m2", "Chill Mix 1"),
+            ),
+        )
+        val chill = grouped.moods.single()
+        assertEquals(listOf("Chill Mix 1", "Chill Mix 999999999999999"), chill.items.map { it.title })
+    }
 }

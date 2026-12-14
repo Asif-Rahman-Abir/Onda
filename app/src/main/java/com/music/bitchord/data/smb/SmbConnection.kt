@@ -36,11 +36,19 @@ object SmbConnection {
         client = null
     }
 
+    @Synchronized
+    private fun invalidateIfSame(failed: DiskShare) {
+        if (share === failed) invalidate()
+    }
+
     fun <T> withShare(block: (DiskShare) -> T): T {
+        var current: DiskShare? = null
         return try {
-            block(open())
+            current = open()
+            block(current)
         } catch (e: IOException) {
-            invalidate()
+            val failed = current
+            if (failed != null) invalidateIfSame(failed) else invalidate()
             block(open())
         }
     }

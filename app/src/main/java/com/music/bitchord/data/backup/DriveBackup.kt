@@ -35,8 +35,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.EOFException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipException
 
 /** How often this phone syncs on its own. */
 enum class BackupFrequency(val days: Long) {
@@ -132,6 +134,7 @@ object DriveBackup {
     private val CATCH_UP_MILLIS = TimeUnit.HOURS.toMillis(12)
 
     private lateinit var prefs: SharedPreferences
+    private val prefsLock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val running = Mutex()
     private val devicesMutex = Mutex()
@@ -160,16 +163,18 @@ object DriveBackup {
         if (_settings.value.identity.installId.isEmpty()) {
             save { it.copy(identity = it.identity.copy(installId = UUID.randomUUID().toString())) }
         }
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             var firstLook = true
             settings
                 .map { Triple(it.account != null && !it.needsDevice, it.frequency, it.overCellular) }
                 .distinctUntilChanged()
                 .collect { (ready, frequency, cellular) ->
-                    if (ready && frequency != BackupFrequency.OFF) {
-                        schedule(app, frequency, cellular, replace = !firstLook)
-                    } else if (!firstLook) {
-                        WorkManager.getInstance(app).cancelUniqueWork(PERIODIC_WORK)
+                    runCatching {
+                        if (ready && frequency != BackupFrequency.OFF) {
+                            schedule(app, frequency, cellular, replace = !firstLook)
+                        } else if (!firstLook) {
+                            WorkManager.getInstance(app).cancelUniqueWork(PERIODIC_WORK)
+                        }
                     }
                     firstLook = false
                 }
@@ -178,14 +183,26 @@ object DriveBackup {
             override fun onStart(owner: LifecycleOwner) {
                 val s = _settings.value
                 if (s.account == null || s.needsDevice || s.needsSignIn) return
-                if (System.currentTimeMillis() - prefs.getLong(KEY_LAST_PULL, 0L) < CATCH_UP_MILLIS) return
-                val request = OneTimeWorkRequestBuilder<DriveBackupWorker>()
-                    .setConstraints(constraints(s.overCellular))
-                    .setInputData(workDataOf(KEY_PUSH to false))
-                    .build()
-                WorkManager.getInstance(app).enqueueUniqueWork(CATCH_UP_WORK, ExistingWorkPolicy.KEEP, request)
+                scope.launch(Dispatchers.IO) {
+                    if (System.currentTimeMillis() - prefs.getLong(KEY_LAST_PULL, 0L) < CATCH_UP_MILLIS) return@launch
+                    runCatching {
+                        val request = OneTimeWorkRequestBuilder<DriveBackupWorker>()
+                            .setConstraints(constraints(s.overCellular))
+                            .setInputData(workDataOf(KEY_PUSH to false))
+                            .build()
+                        WorkManager.getInstance(app).enqueueUniqueWork(CATCH_UP_WORK, ExistingWorkPolicy.KEEP, request)
+                    }
+                }
             }
         })
+    }
+
+    /** Releases cached Drive device metadata under memory pressure when idle. */
+    fun trimMemory() {
+        if (_progress.value == Progress.Idle) {
+            _devices.value = Devices.Unknown
+            _result.value = null
+        }
     }
 
     // ---- Settings -----------------------------------------------------------
@@ -230,8 +247,10 @@ object DriveBackup {
      * screen asks which it is.
      */
     suspend fun signedIn(context: Context, token: String) {
+        val app = context.applicationContext
         val profile = DriveApi.profile(token)
-        val email = profile.email ?: error("Couldn't tell which Google account that was")
+        val email = profile.email?.takeIf { it.isNotBlank() }
+            ?: error("Couldn't tell which Google account that was")
         save {
             it.copy(
                 account = email,
@@ -241,12 +260,13 @@ object DriveBackup {
                 lastError = if (it.needsSignIn) null else it.lastError,
             )
         }
-        val loaded = refreshDevices(context) as? Devices.Loaded
-        if (_settings.value.needsDevice && loaded != null && loaded.list.isEmpty()) chooseNewDevice(context)
+        val loaded = refreshDevices(app) as? Devices.Loaded
+        if (_settings.value.needsDevice && loaded != null && loaded.list.isEmpty()) chooseNewDevice(app)
     }
 
     /** Forgets the account and withdraws the grant. Everything in Drive stays. */
     fun disconnect(context: Context) {
+        val app = context.applicationContext
         val account = _settings.value.account ?: return
         save {
             Settings(
@@ -256,9 +276,11 @@ object DriveBackup {
             )
         }
         _devices.value = Devices.Unknown
-        PeerListening.clear()
-        ListeningStats.peersChanged()
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
+            if (_settings.value.account == null) {
+                PeerListening.clear()
+                ListeningStats.peersChanged()
+            }
             var shouldRevoke = false
             running.withLock {
                 if (_settings.value.account == null) {
@@ -269,7 +291,7 @@ object DriveBackup {
                 shouldRevoke = _settings.value.account != account
             }
             if (shouldRevoke) {
-                DriveAuth.revoke(context.applicationContext, account)
+                DriveAuth.revoke(app, account)
             }
         }
     }
@@ -277,25 +299,32 @@ object DriveBackup {
     // ---- Devices ------------------------------------------------------------
 
     /** Looks up the devices in Drive, for the device list and the chooser. */
-    suspend fun refreshDevices(context: Context): Devices = devicesMutex.withLock {
-        if (_settings.value.account == null) {
-            _devices.value = Devices.Unknown
-            return@withLock Devices.Unknown
+    suspend fun refreshDevices(context: Context): Devices {
+        val app = context.applicationContext
+        return devicesMutex.withLock {
+            if (_settings.value.account == null) {
+                _devices.value = Devices.Unknown
+                return@withLock Devices.Unknown
+            }
+            val previous = _devices.value
+            _devices.value = Devices.Checking
+            val next = try {
+                Devices.Loaded(withToken(app) { ReplaySync.devices(it) })
+            } catch (e: CancellationException) {
+                if (_devices.value == Devices.Checking) {
+                    _devices.value = if (previous is Devices.Loaded) previous else Devices.Unknown
+                }
+                throw e
+            } catch (e: Exception) {
+                Devices.Failed(e.message ?: e.javaClass.simpleName)
+            }
+            if (_settings.value.account == null) {
+                _devices.value = Devices.Unknown
+                return@withLock Devices.Unknown
+            }
+            _devices.value = next
+            next
         }
-        _devices.value = Devices.Checking
-        val next = try {
-            Devices.Loaded(withToken(context) { ReplaySync.devices(it) })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Devices.Failed(e.message ?: e.javaClass.simpleName)
-        }
-        if (_settings.value.account == null) {
-            _devices.value = Devices.Unknown
-            return@withLock Devices.Unknown
-        }
-        _devices.value = next
-        next
     }
 
     /**
@@ -321,9 +350,8 @@ object DriveBackup {
     /** Makes this phone [device]: see [ReplaySync.restoreAs]. */
     fun restoreAs(context: Context, device: RemoteDevice) {
         val app = context.applicationContext
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             if (!running.tryLock()) return@launch
-            var restored = false
             try {
                 // A phone that has never synced has listening that is in no
                 // device yet, so it is kept and added to what comes down.
@@ -333,9 +361,15 @@ object DriveBackup {
                         _progress.value = Progress.Running(step)
                     }
                 }
+                if (_settings.value.account == null) return@launch
                 save { it.copy(identity = identity, forkedTo = null) }
                 _result.value = Result.Restored(summary, device.name)
-                restored = true
+                // Run the ownership sync under the same running lock so a worker
+                // cannot steal the lock between restore and ownership upload.
+                val syncOutcome = runSyncLocked(app, push = true)
+                if (syncOutcome is RunOutcome.Failed) {
+                    _result.value = Result.Failed(syncOutcome.message, restoring = false)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: NeedsSignIn) {
@@ -346,11 +380,6 @@ object DriveBackup {
                 _progress.value = Progress.Idle
                 running.unlock()
             }
-            // Then a sync at once: this phone takes ownership of the device in
-            // Drive, and every other device's listening comes down. Run
-            // directly rather than through syncNow, so the line on the page
-            // keeps saying what the restore did.
-            if (restored) runSync(app, push = true)
         }
     }
 
@@ -365,11 +394,13 @@ object DriveBackup {
      */
     fun remove(context: Context, device: RemoteDevice) {
         val app = context.applicationContext
-        val mine = device.deviceId == _settings.value.identity.deviceId
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             if (!running.tryLock()) return@launch
+            _progress.value = Progress.Running(ReplaySync.Step.Preparing)
             try {
+                val mine = device.deviceId == _settings.value.identity.deviceId
                 withToken(app) { ReplaySync.remove(it, device) }
+                if (_settings.value.account == null) return@launch
                 if (mine) {
                     // Nothing is uploaded any more, so the next sync sends every month.
                     ReplaySync.clearSynced(app)
@@ -390,6 +421,7 @@ object DriveBackup {
             } catch (e: Exception) {
                 _result.value = Result.Failed(e.message ?: e.javaClass.simpleName, restoring = false)
             } finally {
+                _progress.value = Progress.Idle
                 running.unlock()
             }
         }
@@ -419,18 +451,31 @@ object DriveBackup {
 
     /** One sync; with [push] false, only other devices' listening comes down. */
     internal suspend fun runSync(context: Context, push: Boolean): RunOutcome {
+        val app = context.applicationContext
         val s = _settings.value
         if (s.account == null) return RunOutcome.NeedsSignIn
         if (s.needsDevice) return RunOutcome.NotReady
         if (!running.tryLock()) return RunOutcome.Busy
-        var startIdentity = _settings.value.identity
         return try {
-            val report = withToken(context) { token ->
+            runSyncLocked(app, push)
+        } finally {
+            _progress.value = Progress.Idle
+            running.unlock()
+        }
+    }
+
+    private suspend fun runSyncLocked(app: Context, push: Boolean): RunOutcome {
+        val s = _settings.value
+        if (s.account == null) return RunOutcome.NeedsSignIn
+        if (s.needsDevice) return RunOutcome.NotReady
+        var startIdentity = s.identity
+        return try {
+            val report = withToken(app) { token ->
                 // Re-read current identity on token-refresh retries so a fork
                 // persisted before a 401 never triggers a second fork.
                 startIdentity = _settings.value.identity
                 ReplaySync.sync(
-                    context = context,
+                    context = app,
                     token = token,
                     identity = startIdentity,
                     push = push,
@@ -452,7 +497,9 @@ object DriveBackup {
                 return RunOutcome.NeedsSignIn
             }
             val now = System.currentTimeMillis()
-            prefs.edit { putLong(KEY_LAST_PULL, now) }
+            synchronized(prefsLock) {
+                if (this::prefs.isInitialized) prefs.edit { putLong(KEY_LAST_PULL, now) }
+            }
             save {
                 val mergedIdentity = if (report.forkedTo == null && it.identity.deviceName != startIdentity.deviceName) {
                     report.identity.copy(deviceName = it.identity.deviceName)
@@ -475,12 +522,13 @@ object DriveBackup {
         } catch (e: Exception) {
             val message = e.message ?: e.javaClass.simpleName
             save { it.copy(lastError = message) }
-            // A refusal (quota full, say) won't change by asking again in a
-            // minute; a dropped connection or a Drive hiccup might.
-            RunOutcome.Failed(message, retryable = e is java.io.IOException && e !is DriveApi.DriveError)
-        } finally {
-            _progress.value = Progress.Idle
-            running.unlock()
+            // Permanently corrupt gzip/EOF files and Drive 4xx refusals shouldn't
+            // trigger WorkManager retry storms; only transient network/5xx IO should.
+            val retryable = e is java.io.IOException &&
+                e !is DriveApi.DriveError &&
+                e !is ZipException &&
+                e !is EOFException
+            RunOutcome.Failed(message, retryable = retryable)
         }
     }
 
@@ -573,9 +621,9 @@ object DriveBackup {
         forkedTo = prefs.getString(KEY_FORKED_TO, null),
     )
 
-    private fun save(change: (Settings) -> Settings) {
+    private fun save(change: (Settings) -> Settings) = synchronized(prefsLock) {
         _settings.update(change)
-        if (!this::prefs.isInitialized) return
+        if (!this::prefs.isInitialized) return@synchronized
         val s = _settings.value
         prefs.edit {
             putString(KEY_ACCOUNT, s.account)

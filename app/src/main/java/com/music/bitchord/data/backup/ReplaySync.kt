@@ -12,11 +12,17 @@ import com.music.bitchord.data.stats.StoredBucket
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
+import java.io.IOException
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -73,7 +79,8 @@ data class RemoteDevice(
     val updatedAt: Long,
     val months: Int,
     val sizeBytes: Long,
-    val manifest: DeviceManifest,
+    /** Valid month keys listed in that device's manifest; settings are never retained in RAM. */
+    val monthKeys: Set<String> = emptySet(),
 )
 
 /**
@@ -133,6 +140,8 @@ object ReplaySync {
     private const val DEVICE_ID = "deviceId"
     private const val MONTH = "month"
     private const val SYNCED_DIR = "listening-synced"
+    internal const val MAX_DECOMPRESSED_BYTES = 8 * 1024 * 1024
+    private const val MAX_SYNCED_FILE_BYTES = 8L * 1024L * 1024L
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -157,23 +166,48 @@ object ReplaySync {
 
     // ---- Listing ------------------------------------------------------------
 
-    /** What Drive holds, sorted into devices. */
+    /** What Drive holds, sorted into devices (ignoring invalid ids/months, newest duplicate wins). */
     private class Listing(files: List<DriveApi.DriveFile>) {
         val manifests: Map<String, DriveApi.DriveFile> = files
             .filter { it.properties[KIND] == KIND_DEVICE }
-            .mapNotNull { file -> file.properties[DEVICE_ID]?.let { it to file } }
-            .toMap()
+            .mapNotNull { file ->
+                val id = file.properties[DEVICE_ID]?.takeIf(PeerListening::isValidDeviceId) ?: return@mapNotNull null
+                id to file
+            }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, list) -> list.maxBy { it.modifiedAt } }
 
-        /** Device → month → file. */
+        /** Device → month → newest file. */
         val months: Map<String, Map<String, DriveApi.DriveFile>> = files
             .filter { it.properties[KIND] == KIND_REPLAY }
-            .groupBy { it.properties[DEVICE_ID].orEmpty() }
-            .filterKeys { it.isNotEmpty() }
-            .mapValues { (_, list) -> list.mapNotNull { f -> f.properties[MONTH]?.let { it to f } }.toMap() }
+            .mapNotNull { file ->
+                val id = file.properties[DEVICE_ID]?.takeIf(PeerListening::isValidDeviceId) ?: return@mapNotNull null
+                val month = file.properties[MONTH]?.takeIf(PeerListening::isValidMonth) ?: return@mapNotNull null
+                Triple(id, month, file)
+            }
+            .groupBy { it.first }
+            .mapValues { (_, list) ->
+                list.groupBy({ it.second }, { it.third })
+                    .mapValues { (_, dupes) -> dupes.maxBy { it.modifiedAt } }
+            }
+
+        /** Every Drive file belonging to a device (including any orphaned duplicates), for [remove]. */
+        val allFilesByDevice: Map<String, List<DriveApi.DriveFile>> = files
+            .mapNotNull { file ->
+                val id = file.properties[DEVICE_ID]?.takeIf(PeerListening::isValidDeviceId) ?: return@mapNotNull null
+                id to file
+            }
+            .groupBy({ it.first }, { it.second })
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun decodeManifest(compressed: ByteArray): DeviceManifest {
+        val raw = gunzipBounded(compressed)
+        return raw.inputStream().use { json.decodeFromStream(DeviceManifest.serializer(), it) }
     }
 
     private suspend fun readManifest(token: String, file: DriveApi.DriveFile): DeviceManifest =
-        json.decodeFromString(DeviceManifest.serializer(), gunzip(DriveApi.download(token, file.id)).decodeToString())
+        decodeManifest(DriveApi.download(token, file.id, file.sizeBytes))
 
     /** Every device in Drive, this one included, newest sync first. */
     suspend fun devices(token: String): List<RemoteDevice> {
@@ -183,27 +217,37 @@ object ReplaySync {
 
     private suspend fun devicesOf(token: String, listing: Listing): List<RemoteDevice> =
         listing.manifests.mapNotNull { (id, file) ->
-            // Only skip genuinely corrupt/unparseable manifests; let auth (401)
-            // and network/IO errors propagate to withToken retry or Devices.Failed.
+            // Download outside the decode-error catch so transient network
+            // EOF/IO blips propagate instead of silently dropping a device.
+            val compressed = try {
+                DriveApi.download(token, file.id, file.sizeBytes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: DriveApi.SizeLimitExceeded) {
+                return@mapNotNull null
+            }
             val manifest = try {
-                readManifest(token, file)
+                decodeManifest(compressed)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: SerializationException) {
                 return@mapNotNull null
             } catch (_: ZipException) {
                 return@mapNotNull null
+            } catch (_: EOFException) {
+                return@mapNotNull null
             } catch (_: IllegalArgumentException) {
                 return@mapNotNull null
             }
             val files = listing.months[id].orEmpty()
+            val validMonths = manifest.months.keys.filterTo(LinkedHashSet(), PeerListening::isValidMonth)
             RemoteDevice(
                 deviceId = id,
                 name = manifest.name,
                 updatedAt = manifest.updatedAt,
-                months = manifest.months.keys.count { it in files },
+                months = validMonths.count { it in files },
                 sizeBytes = files.values.sumOf { it.sizeBytes } + file.sizeBytes,
-                manifest = manifest,
+                monthKeys = validMonths,
             )
         }.sortedByDescending { it.updatedAt }
 
@@ -228,12 +272,39 @@ object ReplaySync {
         var forkedTo: String? = null
 
         val ownManifestFile = listing.manifests[deviceId]
-        // Propagate read errors if our manifest exists in Drive so a transient
-        // failure never skips the takeover check and overwrites another install.
-        val ownManifest = ownManifestFile?.let { readManifest(token, it) }
+        // Download outside the decode catch so transient network EOF/IO errors
+        // propagate and never bypass the takeover check; recover only if the
+        // downloaded bytes themselves are permanently corrupt/truncated/oversized.
+        val ownManifest = ownManifestFile?.let { file ->
+            val compressed = try {
+                DriveApi.download(token, file.id, file.sizeBytes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: DriveApi.SizeLimitExceeded) {
+                null
+            }
+            compressed?.let { bytes ->
+                try {
+                    decodeManifest(bytes)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: SerializationException) {
+                    null
+                } catch (_: ZipException) {
+                    null
+                } catch (_: EOFException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+            }
+        }
         if (SyncPlanner.supersededBy(me, ownManifest, ownManifestFile?.modifiedAt)) {
-            val unsynced = ListeningStats.exportAll().mapNotNull { month ->
-                val before = synced(context, month.month)
+            ListeningStats.flushForSync()
+            val unsynced = ListeningStats.months().mapNotNull { ym ->
+                val monthKey = ym.toString()
+                val month = ListeningStats.readOwnMonth(monthKey) ?: return@mapNotNull null
+                val before = synced(context, monthKey)
                 val left = if (before != null) BucketMath.minus(month, before) else month
                 left.takeUnless(BucketMath::isEmpty)
             }
@@ -251,30 +322,53 @@ object ReplaySync {
 
         var uploaded = 0
         if (push) {
-            val own = ListeningStats.exportAll()
-            val bytes = own.associate { it.month to BucketMath.canonicalBytes(it) }
-            val hashes = bytes.mapValues { BucketMath.hash(it.value) }
+            ListeningStats.flushForSync()
+            val monthKeys = ListeningStats.months().map { it.toString() }
+            val hashes = LinkedHashMap<String, String>(monthKeys.size)
+            val syncedHashes = HashMap<String, String>(monthKeys.size)
+            val unreadableLocal = HashSet<String>()
+            for (month in monthKeys) {
+                val bucket = ListeningStats.readOwnMonth(month)
+                if (bucket == null) {
+                    unreadableLocal.add(month)
+                    continue
+                }
+                hashes[month] = BucketMath.hash(BucketMath.canonicalBytes(bucket))
+                syncedHash(context, month)?.let { syncedHashes[month] = it }
+            }
             val remoteOwn = listing.months[myId].orEmpty()
             val plan = SyncPlanner.push(
                 local = hashes,
-                synced = hashes.keys.mapNotNull { m -> syncedHash(context, m)?.let { m to it } }.toMap(),
-                remote = remoteOwn.keys,
+                synced = syncedHashes,
+                remote = remoteOwn.keys - unreadableLocal,
             )
             plan.upload.forEachIndexed { index, month ->
                 onStep(Step.Uploading(index, plan.upload.size))
+                val bucket = ListeningStats.readOwnMonth(month) ?: return@forEachIndexed
+                val canonical = BucketMath.canonicalBytes(bucket)
+                hashes[month] = BucketMath.hash(canonical)
                 DriveApi.put(
                     token = token,
                     name = "replay-$myId-$month.json.gz",
-                    bytes = gzip(bytes.getValue(month)),
+                    bytes = gzip(canonical),
                     properties = mapOf(KIND to KIND_REPLAY, DEVICE_ID to myId, MONTH to month),
                     existingId = remoteOwn[month]?.id,
                 )
-                writeSynced(context, month, bytes.getValue(month))
+                writeSynced(context, month, canonical)
                 uploaded++
             }
             plan.delete.forEach { month ->
                 remoteOwn[month]?.let { DriveApi.delete(token, it.id) }
-                File(syncedDir(context), "$month.json").delete()
+                if (PeerListening.isValidMonth(month)) {
+                    File(syncedDir(context), "$month.json").delete()
+                }
+            }
+            // Carry forward previous manifest hashes for unreadable local months
+            // that are still in Drive so peers and restoreAs keep seeing them.
+            unreadableLocal.forEach { month ->
+                if (month in remoteOwn) {
+                    ownManifest?.months?.get(month)?.let { prevHash -> hashes[month] = prevHash }
+                }
             }
             // Last, so a peer never reads a month list ahead of its months.
             onStep(Step.Uploading(plan.upload.size, plan.upload.size))
@@ -327,7 +421,7 @@ object ReplaySync {
         devices.filter { it.deviceId != myId }.forEach { device ->
             val files = listing.months[device.deviceId].orEmpty()
             val plan = SyncPlanner.pull(
-                listed = device.manifest.months.keys,
+                listed = device.monthKeys,
                 remoteMd5 = files.mapValues { it.value.md5 },
                 held = held[device.deviceId]?.months.orEmpty(),
             )
@@ -335,9 +429,30 @@ object ReplaySync {
             plan.download.forEachIndexed { index, month ->
                 onStep(Step.Downloading(device.name, index, plan.download.size))
                 val file = files.getValue(month)
-                val bytes = gunzip(DriveApi.download(token, file.id, file.sizeBytes))
-                if (runCatching { BucketMath.decode(bytes) }.isSuccess) {
-                    PeerListening.putMonth(device.deviceId, device.name, device.updatedAt, month, bytes, file.md5.orEmpty())
+                val compressed = try {
+                    DriveApi.download(token, file.id, file.sizeBytes)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: DriveApi.SizeLimitExceeded) {
+                    return@forEachIndexed
+                }
+                val decodedBytes = try {
+                    val raw = gunzipBounded(compressed)
+                    val decoded = BucketMath.decode(raw)
+                    if (decoded.month == month) raw else null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: ZipException) {
+                    null
+                } catch (_: EOFException) {
+                    null
+                } catch (_: SerializationException) {
+                    null
+                } catch (_: IllegalArgumentException) {
+                    null
+                }
+                if (decodedBytes != null) {
+                    PeerListening.putMonth(device.deviceId, device.name, device.updatedAt, month, decodedBytes, file.md5.orEmpty())
                     downloaded++
                     changed = true
                 }
@@ -369,63 +484,88 @@ object ReplaySync {
         val manifestFile = listing.manifests[device.deviceId] ?: error("That device is no longer in Google Drive")
         val manifest = readManifest(token, manifestFile)
         val files = listing.months[device.deviceId].orEmpty()
-        val months = manifest.months.keys.filter { it in files }.sorted()
+        val months = manifest.months.keys.filter { PeerListening.isValidMonth(it) && it in files }.sorted()
 
-        val remote = months.mapIndexed { index, month ->
-            onStep(Step.Downloading(manifest.name, index, months.size))
-            val bytes = gunzip(DriveApi.download(token, files.getValue(month).id))
-            month to BucketMath.decode(bytes)
-        }.toMap()
-        onStep(Step.Restoring)
-
-        val local = if (keepLocal) {
-            ListeningStats.exportAll().associateBy { it.month }
-        } else {
-            // Preserve plays recorded since the last upload so switching to
-            // another device never discards unsynced local listening, while
-            // avoiding double-counting what already lives in Drive's old partition.
-            ListeningStats.exportAll().mapNotNull { month ->
-                val before = synced(context, month.month)
-                val delta = if (before != null) BucketMath.minus(month, before) else month
-                delta.takeUnless(BucketMath::isEmpty)
-            }.associateBy { it.month }
-        }
-        val combined: List<StoredBucket> = (remote.keys + local.keys).sorted().map { month ->
-            val a = remote[month]
-            val b = local[month]
-            when {
-                a != null && b != null && keepLocal -> BucketMath.plus(a, BucketMath.minus(b, a))
-                a != null && b != null -> BucketMath.plus(a, b)
-                else -> a ?: b!!
+        val stagingRoot = File(context.cacheDir, "drive-restore-${UUID.randomUUID()}")
+        val remoteStage = File(stagingRoot, "remote").apply { mkdirs() }
+        val combinedStage = File(stagingRoot, "combined").apply { mkdirs() }
+        try {
+            val remoteMonths = LinkedHashSet<String>(months.size)
+            months.forEachIndexed { index, month ->
+                onStep(Step.Downloading(manifest.name, index, months.size))
+                val file = files.getValue(month)
+                val raw = gunzipBounded(DriveApi.download(token, file.id, file.sizeBytes))
+                val decoded = BucketMath.decode(raw)
+                require(decoded.month == month) { "Backup month mismatch ($month vs ${decoded.month})" }
+                File(remoteStage, "$month.json").writeBytes(BucketMath.canonicalBytes(decoded))
+                remoteMonths.add(month)
             }
+            onStep(Step.Restoring)
+
+            ListeningStats.flushForSync()
+            val localMonths = ListeningStats.months().map { it.toString() }.toSet()
+            val allMonths = (remoteMonths + localMonths).sorted()
+            var combinedCount = 0
+            for (month in allMonths) {
+                val remoteBucket = File(remoteStage, "$month.json")
+                    .takeIf { it.exists() }
+                    ?.let { BucketMath.decode(it.readBytes()) }
+                val rawLocal = ListeningStats.readOwnMonth(month)
+                val localBucket = when {
+                    rawLocal == null -> null
+                    keepLocal -> rawLocal
+                    else -> {
+                        val before = synced(context, month)
+                        val delta = if (before != null) BucketMath.minus(rawLocal, before) else rawLocal
+                        delta.takeUnless(BucketMath::isEmpty)
+                    }
+                }
+                val merged = when {
+                    remoteBucket != null && localBucket != null && keepLocal ->
+                        BucketMath.plus(remoteBucket, BucketMath.minus(localBucket, remoteBucket))
+                    remoteBucket != null && localBucket != null ->
+                        BucketMath.plus(remoteBucket, localBucket)
+                    else -> remoteBucket ?: localBucket
+                } ?: continue
+                File(combinedStage, "$month.json").writeBytes(BucketMath.canonicalBytes(merged))
+                combinedCount++
+            }
+
+            ListeningStats.importFromDirectory(combinedStage)
+            AppSettings.importPrefs(manifest.settings.mapValues { it.value.decoded() })
+            SearchHistory.reload()
+
+            clearSynced(context)
+            remoteMonths.forEach { month ->
+                val staged = File(remoteStage, "$month.json")
+                if (staged.exists()) writeSynced(context, month, staged.readBytes())
+            }
+            PeerListening.removeDevice(device.deviceId)
+            ListeningStats.peersChanged()
+
+            val adopted = identity.copy(
+                deviceId = device.deviceId,
+                deviceName = manifest.name,
+                adoptedManifestAt = manifestFile.modifiedAt,
+            )
+            adopted to Backup.Summary(
+                months = combinedCount,
+                settings = manifest.settings.size,
+                from = manifest.versionName,
+                at = manifest.updatedAt.toString(),
+            )
+        } finally {
+            stagingRoot.deleteRecursively()
         }
-        ListeningStats.importAll(combined)
-        AppSettings.importPrefs(manifest.settings.mapValues { it.value.decoded() })
-        SearchHistory.reload()
-
-        clearSynced(context)
-        remote.forEach { (month, bucket) -> writeSynced(context, month, BucketMath.canonicalBytes(bucket)) }
-        PeerListening.removeDevice(device.deviceId)
-        ListeningStats.peersChanged()
-
-        val adopted = identity.copy(
-            deviceId = device.deviceId,
-            deviceName = manifest.name,
-            adoptedManifestAt = manifestFile.modifiedAt,
-        )
-        adopted to Backup.Summary(
-            months = combined.size,
-            settings = manifest.settings.size,
-            from = manifest.versionName,
-            at = manifest.updatedAt.toString(),
-        )
     }
 
-    /** Deletes [device]'s files from Drive, so its listening leaves every Replay. */
-    suspend fun remove(token: String, device: RemoteDevice) {
+    /** Deletes [device]'s files from Drive (months first, manifest last so orphans never hide). */
+    suspend fun remove(token: String, device: RemoteDevice) = withContext(Dispatchers.IO) {
         val listing = Listing(DriveApi.listAll(token))
-        listing.months[device.deviceId].orEmpty().values.forEach { DriveApi.delete(token, it.id) }
-        listing.manifests[device.deviceId]?.let { DriveApi.delete(token, it.id) }
+        val (manifests, others) = listing.allFilesByDevice[device.deviceId].orEmpty()
+            .partition { it.properties[KIND] == KIND_DEVICE }
+        others.forEach { DriveApi.delete(token, it.id) }
+        manifests.forEach { DriveApi.delete(token, it.id) }
         PeerListening.removeDevice(device.deviceId)
         ListeningStats.peersChanged()
     }
@@ -442,28 +582,69 @@ object ReplaySync {
 
     private fun syncedDir(context: Context) = File(context.filesDir, SYNCED_DIR)
 
-    private fun synced(context: Context, month: String): StoredBucket? =
-        File(syncedDir(context), "$month.json").takeIf { it.exists() }
-            ?.let { runCatching { BucketMath.decode(it.readBytes()) }.getOrNull() }
+    @OptIn(ExperimentalSerializationApi::class)
+    private fun synced(context: Context, month: String): StoredBucket? {
+        if (!PeerListening.isValidMonth(month)) return null
+        val file = File(syncedDir(context), "$month.json")
+        if (!file.exists() || file.length() > MAX_SYNCED_FILE_BYTES) return null
+        return runCatching {
+            BufferedInputStream(file.inputStream()).use { stream ->
+                json.decodeFromStream(StoredBucket.serializer(), stream)
+            }
+        }.getOrNull()
+    }
 
-    private fun syncedHash(context: Context, month: String): String? =
-        File(syncedDir(context), "$month.json").takeIf { it.exists() }?.let { BucketMath.hash(it.readBytes()) }
+    private fun syncedHash(context: Context, month: String): String? {
+        if (!PeerListening.isValidMonth(month)) return null
+        val file = File(syncedDir(context), "$month.json")
+        if (!file.exists() || file.length() > MAX_SYNCED_FILE_BYTES) return null
+        return runCatching {
+            val digest = MessageDigest.getInstance("SHA-256")
+            BufferedInputStream(file.inputStream()).use { input ->
+                val buf = ByteArray(16 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }.getOrNull()
+    }
 
     private fun writeSynced(context: Context, month: String, bytes: ByteArray) {
+        if (!PeerListening.isValidMonth(month)) return
         val dir = syncedDir(context).apply { mkdirs() }
         val temporary = File(dir, "$month.json.tmp")
         temporary.writeBytes(bytes)
         val file = File(dir, "$month.json")
-        if (!temporary.renameTo(file)) {
-            file.delete()
-            temporary.renameTo(file)
+        val moved = temporary.renameTo(file) || (file.delete() && temporary.renameTo(file))
+        if (!moved) {
+            temporary.delete()
+            throw IOException("Failed to write synced copy for $month")
         }
     }
 
     // ---- Bytes --------------------------------------------------------------
 
-    private fun gzip(bytes: ByteArray): ByteArray =
+    internal fun gzip(bytes: ByteArray): ByteArray =
         ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
 
-    private fun gunzip(bytes: ByteArray): ByteArray = GZIPInputStream(bytes.inputStream()).use { it.readBytes() }
+    internal fun gunzipBounded(bytes: ByteArray, maxBytes: Int = MAX_DECOMPRESSED_BYTES): ByteArray {
+        val out = ByteArrayOutputStream(bytes.size.coerceIn(256, 64 * 1024))
+        GZIPInputStream(bytes.inputStream()).use { input ->
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) {
+                    throw ZipException("Decompressed backup exceeded limit ($maxBytes bytes)")
+                }
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toByteArray()
+    }
 }

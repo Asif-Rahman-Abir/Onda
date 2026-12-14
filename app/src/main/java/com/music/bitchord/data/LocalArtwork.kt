@@ -129,8 +129,8 @@ internal object LocalArtwork {
 
     private fun recordAbsentCover(context: Context, url: String) {
         ensureAbsentLoaded(context)
-        if (absentCovers.add(url)) {
-            synchronized(cacheLock) {
+        synchronized(cacheLock) {
+            if (absentCovers.add(url)) {
                 absentOrder.addLast(url)
                 while (absentCovers.size > MAX_ABSENT_COVERS) {
                     val oldest = absentOrder.removeFirstOrNull()
@@ -382,15 +382,30 @@ internal object LocalArtwork {
     }
 
     fun clearThumbnailCache(context: Context) {
+        synchronized(absentWriteLock) {
+            synchronized(cacheLock) {
+                runCatching { sharedDiskCache?.clear() }
+                sharedDiskCache = null
+                absentCovers.clear()
+                absentOrder.clear()
+                absentLoaded = false
+                absentDirty = false
+                runCatching { File(context.cacheDir, THUMB_CACHE_DIR).deleteRecursively() }
+                runCatching { File(context.cacheDir, "embedded_art").deleteRecursively() }
+            }
+        }
+    }
+
+    /**
+     * Releases the in-memory absent-cover set under memory pressure without
+     * doing disk I/O on the main thread (skips clearing if unflushed entries exist).
+     */
+    fun trimMemory() {
         synchronized(cacheLock) {
-            runCatching { sharedDiskCache?.clear() }
-            sharedDiskCache = null
+            if (absentDirty) return
             absentCovers.clear()
             absentOrder.clear()
             absentLoaded = false
-            absentDirty = false
-            runCatching { File(context.cacheDir, THUMB_CACHE_DIR).deleteRecursively() }
-            runCatching { File(context.cacheDir, "embedded_art").deleteRecursively() }
         }
     }
 
@@ -704,13 +719,13 @@ internal object LocalArtwork {
         var openedAny = false
         var lastError: Throwable? = null
 
-        // Tier 1: FastAudioTagReader (FLAC/MP3)
-        if (resolvedFile != null && resolvedFile.isFile && resolvedFile.canRead()) {
+        // Tier 1: FastAudioTagReader (FLAC/MP3 only; avoids falsely marking non-FLAC/MP3 as openedAny)
+        val ext = resolvedFile?.extension?.lowercase(Locale.ROOT)
+        if (resolvedFile != null && (ext == "flac" || ext == "mp3") && resolvedFile.isFile && resolvedFile.canRead()) {
             val fastResult = runCatching {
                 FastAudioTagReader.readEmbeddedPictureFile(resolvedFile, MAX_BYTES)
             }
             if (fastResult.isSuccess) {
-                openedAny = true
                 val fastPicture = fastResult.getOrNull()
                 if (fastPicture != null && fastPicture.isNotEmpty()) return fastPicture
             } else {
@@ -766,23 +781,31 @@ internal object LocalArtwork {
         if (resolvedFile != null && resolvedFile.isFile && resolvedFile.canRead()) {
             RandomAccessFile(resolvedFile, "r").use { raf ->
                 val fileSize = raf.length()
+                var readError: Throwable? = null
                 val reader = object : EmbeddedArt.Reader {
                     override val size: Long = fileSize
                     override fun read(offset: Long, length: Int): ByteArray {
                         if (length <= 0 || offset < 0 || offset >= fileSize) return ByteArray(0)
-                        val count = minOf(length.toLong(), fileSize - offset).toInt()
-                        val buf = ByteArray(count)
-                        raf.seek(offset)
-                        var at = 0
-                        while (at < count) {
-                            val n = raf.read(buf, at, count - at)
-                            if (n <= 0) break
-                            at += n
+                        return try {
+                            val count = minOf(length.toLong(), fileSize - offset).toInt()
+                            val buf = ByteArray(count)
+                            raf.seek(offset)
+                            var at = 0
+                            while (at < count) {
+                                val n = raf.read(buf, at, count - at)
+                                if (n <= 0) break
+                                at += n
+                            }
+                            if (at == count) buf else buf.copyOf(at)
+                        } catch (t: Throwable) {
+                            readError = t
+                            throw t
                         }
-                        return if (at == count) buf else buf.copyOf(at)
                     }
                 }
-                return@runCatching true to EmbeddedArt.extract(reader)?.bytes?.takeIf { it.size <= MAX_BYTES }
+                val extracted = EmbeddedArt.extract(reader)?.bytes?.takeIf { it.size <= MAX_BYTES }
+                if (extracted == null && readError != null) throw readError!!
+                return@runCatching true to extracted
             }
         }
         val pfd = context.contentResolver.openFileDescriptor(Uri.parse(mediaUri), "r") ?: return@runCatching (false to null)
@@ -791,23 +814,31 @@ internal object LocalArtwork {
                 val channel = fis.channel
                 val fileSize = runCatching { channel.size() }.getOrDefault(-1L)
                 if (fileSize <= 0L) return@runCatching (false to null)
+                var readError: Throwable? = null
                 val reader = object : EmbeddedArt.Reader {
                     override val size: Long = fileSize
                     override fun read(offset: Long, length: Int): ByteArray {
                         if (length <= 0 || offset < 0 || offset >= fileSize) return ByteArray(0)
-                        val count = minOf(length.toLong(), fileSize - offset).toInt()
-                        val buf = ByteBuffer.allocate(count)
-                        var pos = offset
-                        while (buf.hasRemaining()) {
-                            val n = channel.read(buf, pos)
-                            if (n <= 0) break
-                            pos += n
+                        return try {
+                            val count = minOf(length.toLong(), fileSize - offset).toInt()
+                            val buf = ByteBuffer.allocate(count)
+                            var pos = offset
+                            while (buf.hasRemaining()) {
+                                val n = channel.read(buf, pos)
+                                if (n <= 0) break
+                                pos += n
+                            }
+                            val readBytes = buf.position()
+                            if (readBytes == count) buf.array() else buf.array().copyOf(readBytes)
+                        } catch (t: Throwable) {
+                            readError = t
+                            throw t
                         }
-                        val readBytes = buf.position()
-                        return if (readBytes == count) buf.array() else buf.array().copyOf(readBytes)
                     }
                 }
-                true to EmbeddedArt.extract(reader)?.bytes?.takeIf { it.size <= MAX_BYTES }
+                val extracted = EmbeddedArt.extract(reader)?.bytes?.takeIf { it.size <= MAX_BYTES }
+                if (extracted == null && readError != null) throw readError!!
+                true to extracted
             }
         }
     }

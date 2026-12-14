@@ -6,6 +6,7 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
 import com.my.kizzy.rpc.KizzyRPC
 import com.my.kizzy.rpc.RpcImage
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 
 /**
@@ -143,7 +144,7 @@ class DiscordRPC(
             applicationId = DiscordApplication.ID,
             status = status,
         )
-    }
+    }.onFailure { if (it is CancellationException) throw it }
 
     /**
      * The name Discord puts after "Listening to". Taken from the app's own

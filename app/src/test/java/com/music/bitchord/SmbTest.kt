@@ -255,4 +255,22 @@ class SmbTest {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun fastAudioTagReader_doesNotOomOnMalformedFlacStreamInfoLength() {
+        // "fLaC" + blockType=0 (STREAMINFO, isLast=true) + 24-bit length=0xFFFFFF (16 MiB)
+        // followed by only 40 bytes of stream data.
+        val malformed = ByteArray(48)
+        malformed[0] = 'f'.code.toByte()
+        malformed[1] = 'L'.code.toByte()
+        malformed[2] = 'a'.code.toByte()
+        malformed[3] = 'C'.code.toByte()
+        malformed[4] = 0x80.toByte() // isLast=1, blockType=0 (STREAMINFO)
+        malformed[5] = 0xFF.toByte()
+        malformed[6] = 0xFF.toByte()
+        malformed[7] = 0xFF.toByte()
+        // Should return cleanly without allocating 16 MiB or throwing.
+        val result = FastAudioTagReader.readStream(malformed.inputStream(), "flac")
+        assertNull(result?.title)
+    }
 }

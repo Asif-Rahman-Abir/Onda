@@ -6,6 +6,7 @@ import com.music.bitchord.data.remote.RemoteArtwork
 import com.music.bitchord.data.settings.AppSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
@@ -53,6 +54,7 @@ object SmbRepository {
                 repeat(workerCount) {
                     launch {
                         while (true) {
+                            ensureActive()
                             val idx = nextIndex.getAndIncrement()
                             if (idx >= audio.size) break
                             val entry = audio[idx]

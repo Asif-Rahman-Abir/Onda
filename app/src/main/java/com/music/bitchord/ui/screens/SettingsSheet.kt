@@ -3922,6 +3922,7 @@ private const val NOTICE_URL = "$REPO_URL/blob/main/NOTICE"
 
 @Composable
 private fun SettingsColophon(version: String) {
+    val uriHandler = LocalUriHandler.current
     val creditsLabel = stringResource(R.string.credits)
     val linkStyles = TextLinkStyles(
         style = SpanStyle(
@@ -3929,15 +3930,20 @@ private fun SettingsColophon(version: String) {
             textDecoration = TextDecoration.Underline,
         ),
     )
+    val safeOpen: (LinkAnnotation) -> Unit = { link ->
+        (link as? LinkAnnotation.Url)?.url?.let { url ->
+            runCatching { uriHandler.openUri(url) }
+        }
+    }
     Text(
         text = buildAnnotatedString {
             val build = com.music.bitchord.BuildConfig.BUILD_NUMBER
             append("ReChord $version${if (build.isEmpty()) "" else " (b$build)"}  ·  ")
-            withLink(LinkAnnotation.Url(REPO_URL, linkStyles)) { append("GitHub") }
+            withLink(LinkAnnotation.Url(REPO_URL, linkStyles, safeOpen)) { append("GitHub") }
             append("  ·  ")
-            withLink(LinkAnnotation.Url(LICENSE_URL, linkStyles)) { append("GPL-3.0") }
+            withLink(LinkAnnotation.Url(LICENSE_URL, linkStyles, safeOpen)) { append("GPL-3.0") }
             append("  ·  ")
-            withLink(LinkAnnotation.Url(NOTICE_URL, linkStyles)) { append(creditsLabel) }
+            withLink(LinkAnnotation.Url(NOTICE_URL, linkStyles, safeOpen)) { append(creditsLabel) }
         },
         style = MaterialTheme.typography.labelSmall.copy(lineHeight = 20.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,

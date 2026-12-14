@@ -20,13 +20,17 @@ import com.my.kizzy.gateway.entities.presence.Presence
 import com.my.kizzy.gateway.entities.presence.Timestamps
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsText
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.contentLength
+import io.ktor.utils.io.readRemaining
+import kotlinx.coroutines.CancellationException
+import kotlinx.io.readByteArray
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.ConnectionPool
 import java.util.concurrent.TimeUnit
 
@@ -181,25 +185,55 @@ open class KizzyRPC(
             ArtworkCache.clear()
         }
 
+        private const val MAX_USER_INFO_BYTES = 64L * 1024L
+
         suspend fun getUserInfo(
             token: String,
             userAgent: String = "Discord-Android/314013;RNA",
             superPropertiesBase64: String? = null,
         ): Result<UserInfo> = runCatching {
-            val client = HttpClient()
-            val response = client.get("https://discord.com/api/v9/users/@me") {
-                header("Authorization", token)
-                header("User-Agent", userAgent)
-                if (superPropertiesBase64 != null) {
-                    header("X-Super-Properties", superPropertiesBase64)
+            val pool = ConnectionPool(1, 5, TimeUnit.SECONDS)
+            val responseText = try {
+                HttpClient(OkHttp) {
+                    engine {
+                        config {
+                            connectionPool(pool)
+                            connectTimeout(5, TimeUnit.SECONDS)
+                            readTimeout(5, TimeUnit.SECONDS)
+                            writeTimeout(5, TimeUnit.SECONDS)
+                        }
+                    }
+                }.use { client ->
+                    client.prepareGet("https://discord.com/api/v9/users/@me") {
+                        header("Authorization", token)
+                        header("User-Agent", userAgent)
+                        if (superPropertiesBase64 != null) {
+                            header("X-Super-Properties", superPropertiesBase64)
+                        }
+                    }.execute { response ->
+                        if (response.status.value !in 200..299) {
+                            error("Discord refused user info (HTTP ${response.status.value})")
+                        }
+                        if ((response.contentLength() ?: 0L) > MAX_USER_INFO_BYTES) {
+                            error("Discord user info response too large")
+                        }
+                        val bytes = response.bodyAsChannel().readRemaining(MAX_USER_INFO_BYTES + 1L).readByteArray()
+                        if (bytes.size.toLong() > MAX_USER_INFO_BYTES) {
+                            error("Discord user info response exceeded limit")
+                        }
+                        bytes.decodeToString()
+                    }
                 }
-            }.bodyAsText()
+            } finally {
+                pool.evictAll()
+            }
             // kotlinx rather than org.json: this module is shared with the
             // desktop, which has no Android JSON on its classpath.
-            val json = Json { ignoreUnknownKeys = true }
-                .parseToJsonElement(response).jsonObject
+            val json = (Json { ignoreUnknownKeys = true }
+                .parseToJsonElement(responseText) as? JsonObject)
+                ?: error("Discord returned non-object user info")
             fun field(name: String): String? =
-                json[name]?.jsonPrimitive?.contentOrNull?.takeIf { it != "null" }
+                (json[name] as? JsonPrimitive)?.contentOrNull?.takeIf { it != "null" }
             val id = field("id") ?: error("Discord returned no user id")
             val username = field("username") ?: error("Discord returned no username")
             val name = field("global_name") ?: username
@@ -209,9 +243,8 @@ open class KizzyRPC(
             } else {
                 null
             }
-            client.close()
 
             UserInfo(id, username, name, avatar)
-        }
+        }.onFailure { if (it is CancellationException) throw it }
     }
 }

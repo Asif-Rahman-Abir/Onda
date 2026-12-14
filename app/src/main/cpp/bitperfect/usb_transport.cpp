@@ -364,7 +364,8 @@ public:
                 slots.push_back(std::make_unique<Slot>(packets, chosen.data.maxPacket));
             }
             if (chosen.hasFeedback) feedbackSlot = std::make_unique<Slot>(1, chosen.feedback.maxPacket);
-            controlBuffer.reserve(LIBUSB_CONTROL_SETUP_SIZE + 1024);
+            controlBuffer = std::make_unique<std::vector<uint8_t>>();
+            controlBuffer->reserve(LIBUSB_CONTROL_SETUP_SIZE + 1024);
             checkConfigurationDeadline();
             configurationDeadline = Clock::time_point::max();
             return;
@@ -407,7 +408,10 @@ public:
                 if (slot && slot->pending) slot.release();
             }
             if (feedbackSlot && feedbackSlot->pending) feedbackSlot.release();
-            if (activeControl) controlTransfer.release();
+            if (activeControl) {
+                controlTransfer.release();
+                controlBuffer.release();
+            }
             slots.clear();
             feedbackSlot.reset();
             return;
@@ -415,6 +419,7 @@ public:
         slots.clear();
         feedbackSlot.reset();
         controlTransfer.reset();
+        controlBuffer.reset();
         closeDevice();
     }
 
@@ -713,7 +718,7 @@ public:
     }
 
     std::unique_ptr<ControlRequest> activeControl;
-    std::vector<uint8_t> controlBuffer;
+    std::unique_ptr<std::vector<uint8_t>> controlBuffer;
     std::unique_ptr<libusb_transfer, decltype(&libusb_free_transfer)> controlTransfer{nullptr, libusb_free_transfer};
 
     static void LIBUSB_CALL controlComplete(libusb_transfer *transfer) {
@@ -738,15 +743,16 @@ public:
             const unsigned int timeoutMs = static_cast<unsigned int>(std::min<int64_t>(remainingMs, 500));
             if (!controlTransfer) controlTransfer.reset(libusb_alloc_transfer(0));
             require(controlTransfer != nullptr, "USB control allocation failed");
-            controlBuffer.resize(LIBUSB_CONTROL_SETUP_SIZE + request->data.size());
+            if (!controlBuffer) controlBuffer = std::make_unique<std::vector<uint8_t>>();
+            controlBuffer->resize(LIBUSB_CONTROL_SETUP_SIZE + request->data.size());
             const uint8_t reqType = static_cast<uint8_t>((request->input ? 0x80 : 0) | 0x20 |
                                                          (request->endpoint ? 2 : 1));
-            libusb_fill_control_setup(controlBuffer.data(),
+            libusb_fill_control_setup(controlBuffer->data(),
                 reqType, request->request, request->value, request->index,
                 static_cast<uint16_t>(request->data.size()));
             if (!request->input) std::copy(request->data.begin(), request->data.end(),
-                controlBuffer.begin() + LIBUSB_CONTROL_SETUP_SIZE);
-            libusb_fill_control_transfer(controlTransfer.get(), handle, controlBuffer.data(), controlComplete, this,
+                controlBuffer->begin() + LIBUSB_CONTROL_SETUP_SIZE);
+            libusb_fill_control_transfer(controlTransfer.get(), handle, controlBuffer->data(), controlComplete, this,
                                          timeoutMs);
             check(libusb_submit_transfer(controlTransfer.get()));
             activeControl = std::move(request);

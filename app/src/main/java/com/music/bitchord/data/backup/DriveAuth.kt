@@ -13,7 +13,9 @@ import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Task
 import com.music.bitchord.data.Http
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -62,11 +64,12 @@ object DriveAuth {
      * a phone with two Google accounts never quietly backs up into the other.
      */
     suspend fun authorize(context: Context, account: String?): Outcome {
+        val cleanAccount = account?.takeIf { it.isNotBlank() }
         val request = AuthorizationRequest.builder()
             .setRequestedScopes(listOf(Scope(SCOPE_APPDATA)))
-            .apply { if (account != null) setAccount(Account(account, ACCOUNT_TYPE)) }
+            .apply { if (cleanAccount != null) setAccount(Account(cleanAccount, ACCOUNT_TYPE)) }
             .build()
-        val result = Identity.getAuthorizationClient(context).authorize(request).await()
+        val result = Identity.getAuthorizationClient(context.applicationContext).authorize(request).await()
         return result.toOutcome()
     }
 
@@ -91,29 +94,34 @@ object DriveAuth {
      * effort — with no grant left to find a token for, there is nothing to do.
      */
     suspend fun revoke(context: Context, account: String) = withContext(Dispatchers.IO) {
-        runCatching {
-            val token = (authorize(context, account) as? Outcome.Granted)?.accessToken ?: return@runCatching
+        try {
+            val token = (authorize(context.applicationContext, account) as? Outcome.Granted)?.accessToken
+                ?: return@withContext
             val request = Request.Builder()
                 .url("https://oauth2.googleapis.com/revoke")
                 .post(FormBody.Builder().add("token", token).build())
                 .build()
             Http.client.newCall(request).execute().close()
-            GoogleAuthUtil.clearToken(context, token)
+            GoogleAuthUtil.clearToken(context.applicationContext, token)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            // Best-effort revoke.
         }
-        Unit
     }
 
     private fun AuthorizationResult.toOutcome(): Outcome {
         val pending = pendingIntent
         if (hasResolution() && pending != null) return Outcome.NeedsConsent(pending)
-        val token = accessToken ?: error("Google didn't return an access token")
+        val token = accessToken?.takeIf { it.isNotBlank() } ?: error("Google didn't return an access token")
         return Outcome.Granted(token)
     }
 }
 
 /** A Play services task as a suspend call. */
 internal suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
-    addOnSuccessListener { cont.resume(it) }
-    addOnFailureListener { cont.resumeWithException(it) }
-    addOnCanceledListener { cont.cancel() }
+    val executor = Dispatchers.IO.asExecutor()
+    addOnSuccessListener(executor) { if (cont.isActive) cont.resume(it) }
+    addOnFailureListener(executor) { if (cont.isActive) cont.resumeWithException(it) }
+    addOnCanceledListener(executor) { if (cont.isActive) cont.cancel() }
 }

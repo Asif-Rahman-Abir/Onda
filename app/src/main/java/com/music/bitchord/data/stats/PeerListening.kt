@@ -2,9 +2,13 @@ package com.music.bitchord.data.stats
 
 import android.content.Context
 import android.util.Log
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.IOException
 import java.time.YearMonth
 
 /**
@@ -34,6 +38,13 @@ object PeerListening {
     private const val DIRECTORY = "listening-peers"
     private const val INDEX = "index.json"
     private const val TAG = "ReChordPeers"
+    private const val MAX_BUCKET_BYTES = 8L * 1024L * 1024L
+    private val DEVICE_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+    private val MONTH_REGEX = Regex("^\\d{4}-(0[1-9]|1[0-2])$")
+
+    internal fun isValidDeviceId(deviceId: String): Boolean = DEVICE_ID_REGEX.matches(deviceId)
+
+    internal fun isValidMonth(month: String): Boolean = MONTH_REGEX.matches(month)
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -68,12 +79,21 @@ object PeerListening {
         .toSet()
 
     /** Each other device's copy of [month], for adding into a Replay. */
+    @OptIn(ExperimentalSerializationApi::class)
     fun buckets(month: String): List<StoredBucket> = synchronized(lock) {
-        if (!ready) return emptyList()
+        if (!ready || !isValidMonth(month)) return emptyList()
         root.listFiles()?.filter { it.isDirectory }?.mapNotNull { dir ->
             val file = File(dir, "$month.json")
             if (!file.exists()) return@mapNotNull null
-            runCatching { BucketMath.decode(file.readBytes()) }
+            if (file.length() > MAX_BUCKET_BYTES) {
+                Log.w(TAG, "Skipping oversized ${dir.name}/$month (${file.length()} bytes)")
+                return@mapNotNull null
+            }
+            runCatching {
+                BufferedInputStream(file.inputStream()).use { stream ->
+                    json.decodeFromStream(StoredBucket.serializer(), stream)
+                }
+            }
                 .onFailure { Log.w(TAG, "Discarding unreadable ${dir.name}/$month", it) }
                 .getOrNull()
         }.orEmpty()
@@ -86,13 +106,16 @@ object PeerListening {
      */
     fun putMonth(deviceId: String, name: String, updatedAt: Long, month: String, bytes: ByteArray, md5: String) {
         synchronized(lock) {
+            if (!ready) return
+            require(isValidMonth(month)) { "Not a month: $month" }
             val dir = dir(deviceId)
             val file = File(dir, "$month.json")
             val temporary = File(dir, "$month.json.tmp")
             temporary.writeBytes(bytes)
-            if (!temporary.renameTo(file)) {
-                file.delete()
-                temporary.renameTo(file)
+            val moved = temporary.renameTo(file) || (file.delete() && temporary.renameTo(file))
+            if (!moved) {
+                temporary.delete()
+                throw IOException("Failed to commit peer month $deviceId/$month")
             }
             val index = readIndex(dir) ?: Peer(deviceId)
             writeIndex(dir, index.copy(name = name, updatedAt = updatedAt, months = index.months + (month to md5)))
@@ -102,6 +125,7 @@ object PeerListening {
     /** Records [deviceId]'s name and sync time without touching its months. */
     fun touch(deviceId: String, name: String, updatedAt: Long) {
         synchronized(lock) {
+            if (!ready) return
             val dir = dir(deviceId)
             val index = readIndex(dir) ?: Peer(deviceId)
             writeIndex(dir, index.copy(name = name, updatedAt = updatedAt))
@@ -111,7 +135,7 @@ object PeerListening {
     /** Drops [month] of [deviceId]: it no longer has it either. */
     fun removeMonth(deviceId: String, month: String) {
         synchronized(lock) {
-            if (!ready) return
+            if (!ready || !isValidDeviceId(deviceId) || !isValidMonth(month)) return
             val dir = File(root, deviceId)
             File(dir, "$month.json").delete()
             readIndex(dir)?.let { writeIndex(dir, it.copy(months = it.months - month)) }
@@ -121,7 +145,7 @@ object PeerListening {
     /** Forgets [deviceId] entirely — removed from Drive, or now this phone. */
     fun removeDevice(deviceId: String) {
         synchronized(lock) {
-            if (ready) File(root, deviceId).deleteRecursively()
+            if (ready && isValidDeviceId(deviceId)) File(root, deviceId).deleteRecursively()
         }
     }
 
@@ -133,7 +157,7 @@ object PeerListening {
     }
 
     private fun dir(deviceId: String): File {
-        require(deviceId.isNotBlank() && deviceId.none { it == '/' || it == '\\' || it == '.' }) {
+        require(isValidDeviceId(deviceId)) {
             "Not a device id: $deviceId"
         }
         return File(root, deviceId).apply { mkdirs() }

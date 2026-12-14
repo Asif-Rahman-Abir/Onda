@@ -211,12 +211,19 @@ fun rememberReplayYear(active: Boolean): ReplayYear? {
         if (!active) return@LaunchedEffect
         val shown = ReplayYear.yearShown(LocalDate.now()) ?: run { year = null; return@LaunchedEffect }
         delay(HOME_SETTLE_MS)
+        var seenChanges = ListeningStats.changes.value
+        var seenPeers = ListeningStats.peerRevision.value
         val data = ListeningStats.year(shown)
         year = if (data.summary.isEmpty) null else ReplayYear(data)
         merge(
-            ListeningStats.changes.drop(1),
-            ListeningStats.peerRevision.drop(1),
+            ListeningStats.changes,
+            ListeningStats.peerRevision,
         ).collectLatest {
+            val curChanges = ListeningStats.changes.value
+            val curPeers = ListeningStats.peerRevision.value
+            if (curChanges == seenChanges && curPeers == seenPeers) return@collectLatest
+            seenChanges = curChanges
+            seenPeers = curPeers
             val refreshed = ListeningStats.year(shown)
             year = if (refreshed.summary.isEmpty) null else ReplayYear(refreshed)
         }

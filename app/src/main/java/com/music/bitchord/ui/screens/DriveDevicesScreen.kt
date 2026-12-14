@@ -40,6 +40,8 @@ fun DriveDevicesScreen(
     val scope = rememberCoroutineScope()
     val settings by DriveBackup.settings.collectAsStateWithLifecycle()
     val devices by DriveBackup.devices.collectAsStateWithLifecycle()
+    val progress by DriveBackup.progress.collectAsStateWithLifecycle()
+    val running = progress != DriveBackup.Progress.Idle
 
     LaunchedEffect(Unit) { DriveBackup.refreshDevices(context) }
 
@@ -57,6 +59,7 @@ fun DriveDevicesScreen(
                     icon = SfIcons.CloudUpload,
                     title = stringResource(R.string.drive_new_device),
                     subtitle = DriveBackup.deviceName(),
+                    enabled = !running,
                     onClick = {
                         DriveBackup.chooseNewDevice(context)
                         onDone()
@@ -92,6 +95,7 @@ fun DriveDevicesScreen(
                                 title = device.name,
                                 subtitle = describe(device),
                                 value = stringResource(R.string.drive_restore_action),
+                                enabled = !running,
                                 onClick = { onConfirmRestore(device) },
                             )
                         }
