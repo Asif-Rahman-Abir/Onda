@@ -25,6 +25,7 @@ Run `/neon-review` in any active Git worktree before committing:
    - Headless `agy` needs `read_file` and `mcp` allow rules under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`. Never pass `--dangerously-skip-permissions` to either CLI.
    - **If the reviewer CLI (`agy` or `claude`) is missing, fails or is rate-limited:** do not fail. Run `git diff` and execute this strict self-audit checklist directly:
      - Coroutine cancellation, dispatcher hygiene & race conditions
+     - Low-RAM / DAP OOM & GC-churn safety (no copy-on-write `toSet()`/`toMap()` in mutation loops, no unbounded `map { async }` fan-out, streaming disk JSON/lines instead of giant `readText()`/`encodeToString()` strings, explicit `.size(px)` + `rememberCompactArtworkRequest` on list thumbnails, and `trimMemory()` hooks in `BitChordApplication.trimUiCaches()`)
      - `StateFlow` immutability & Compose recomposition stability
      - Nullability & edge-case handling
      - USB DAC bit-perfect and volume rules (saved per-DAC level, else 40% start via `DacMemory`; see [BITPERFECT-ROUTING](../../docs/BITPERFECT-ROUTING.md))

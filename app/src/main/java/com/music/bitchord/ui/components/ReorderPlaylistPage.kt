@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import com.music.bitchord.R
 import com.music.bitchord.data.LikedOrderStore
 import com.music.bitchord.data.PlaylistSnapshotCache
@@ -457,7 +458,7 @@ private fun ReorderRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = song.artworkAt(ROW_ART_PX),
+            model = rememberCompactArtworkRequest(song.artworkAt(ROW_ART_PX), ROW_ART_PX),
             contentDescription = null,
             modifier = Modifier
                 .size(44.dp)

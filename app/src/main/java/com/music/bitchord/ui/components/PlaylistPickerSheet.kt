@@ -73,6 +73,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import com.music.bitchord.R
 import com.music.bitchord.data.model.PlaylistPrivacy
 import com.music.bitchord.data.model.ROW_ART_PX
@@ -385,7 +386,7 @@ private fun PlaylistRow(playlist: UserPlaylist, selected: Boolean, onClick: () -
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = playlist.thumbnailUrl.artworkAt(ROW_ART_PX),
+            model = rememberCompactArtworkRequest(playlist.thumbnailUrl.artworkAt(ROW_ART_PX), ROW_ART_PX),
             contentDescription = null,
             modifier = Modifier
                 .size(44.dp)

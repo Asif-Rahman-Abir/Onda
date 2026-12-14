@@ -2,9 +2,15 @@ package com.music.bitchord.data.smb
 
 import android.content.Context
 import com.music.bitchord.data.FastAudioTagReader
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 
 /**
@@ -65,12 +71,14 @@ object SmbTagCache {
         ignoreUnknownKeys = true
         encodeDefaults = false
     }
+    private val mapSerializer = MapSerializer(String.serializer(), CachedEntry.serializer())
 
     private val lock = Any()
     private val writeLock = Any()
     @Volatile private var cacheFile: File? = null
     private var loaded = false
     private var dirty = false
+    private var saving = false
     private val entries = LinkedHashMap<String, CachedEntry>()
 
     fun init(context: Context) {
@@ -79,13 +87,39 @@ object SmbTagCache {
         }
     }
 
+    internal fun resetForTest(file: File?) {
+        synchronized(lock) {
+            entries.clear()
+            loaded = false
+            dirty = false
+            saving = false
+            cacheFile = file
+        }
+    }
+
+    /**
+     * Releases the in-memory tag map under memory pressure when all entries are
+     * already persisted on disk and no save is in flight; reloads lazily on next access.
+     */
+    fun trimMemory() {
+        synchronized(lock) {
+            if (!dirty && !saving && entries.isNotEmpty()) {
+                entries.clear()
+                loaded = false
+            }
+        }
+    }
+
+    @OptIn(ExperimentalSerializationApi::class)
     private fun ensureLoadedLocked() {
         if (loaded) return
         val file = cacheFile ?: return
         loaded = true
         if (!file.isFile) return
         val parsed = runCatching {
-            json.decodeFromString<Map<String, CachedEntry>>(file.readText())
+            BufferedInputStream(file.inputStream()).use { stream ->
+                json.decodeFromStream(mapSerializer, stream)
+            }
         }.getOrNull() ?: return
         entries.clear()
         for ((k, v) in parsed) {
@@ -139,26 +173,38 @@ object SmbTagCache {
         }
     }
 
+    @OptIn(ExperimentalSerializationApi::class)
     fun saveIfDirty() {
         synchronized(writeLock) {
             val file: File
-            val payload: String
+            val snapshot: Map<String, CachedEntry>
             synchronized(lock) {
                 if (!dirty) return
                 file = cacheFile ?: return
-                payload = runCatching { json.encodeToString(entries.toMap()) }.getOrNull() ?: return
+                snapshot = LinkedHashMap(entries)
                 dirty = false
+                saving = true
             }
-            val written = runCatching {
-                val tmp = File(file.parentFile, "${file.name}.tmp")
-                tmp.writeText(payload)
-                if (!tmp.renameTo(file)) {
-                    file.writeText(payload)
-                    tmp.delete()
+            var written = false
+            try {
+                written = runCatching {
+                    file.parentFile?.mkdirs()
+                    val tmp = File(file.parentFile, "${file.name}.tmp")
+                    BufferedOutputStream(tmp.outputStream()).use { stream ->
+                        json.encodeToStream(mapSerializer, snapshot, stream)
+                    }
+                    if (!tmp.renameTo(file)) {
+                        BufferedOutputStream(file.outputStream()).use { stream ->
+                            json.encodeToStream(mapSerializer, snapshot, stream)
+                        }
+                        tmp.delete()
+                    }
+                }.isSuccess
+            } finally {
+                synchronized(lock) {
+                    saving = false
+                    if (!written) dirty = true
                 }
-            }.isSuccess
-            if (!written) {
-                synchronized(lock) { dirty = true }
             }
         }
     }

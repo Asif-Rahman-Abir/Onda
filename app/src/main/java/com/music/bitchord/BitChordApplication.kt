@@ -301,6 +301,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         }
         com.music.bitchord.data.LocalGroups.clearCaches()
         com.music.bitchord.data.LocalLibraryIndex.trimMemory()
+        com.music.bitchord.data.smb.SmbTagCache.trimMemory()
         com.music.bitchord.data.PlaylistSnapshotCache.trimMemory()
         com.music.bitchord.data.spotify.SpotifySnapshotCache.trimMemory()
         com.music.bitchord.data.YtMusicRepository.trimMemory()

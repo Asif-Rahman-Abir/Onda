@@ -25,6 +25,7 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.remote.EmbeddedArt
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -93,8 +94,9 @@ internal object LocalArtwork {
     private const val MAX_ABSENT_COVERS = 50_000
     @Volatile private var absentLoaded = false
     @Volatile private var absentDirty = false
-    private val absentCovers = LinkedHashSet<String>()
-    @Volatile private var absentSnapshot: Set<String> = emptySet()
+    private val absentWriteLock = Any()
+    private val absentCovers = ConcurrentHashMap.newKeySet<String>()
+    private val absentOrder = ArrayDeque<String>()
 
     private fun absentCoversFile(context: Context): File =
         File(File(context.applicationContext.cacheDir, THUMB_CACHE_DIR), ABSENT_COVERS_FILE)
@@ -102,23 +104,24 @@ internal object LocalArtwork {
     private fun ensureAbsentLoaded(context: Context) {
         if (absentLoaded) return
         val file = absentCoversFile(context)
-        val lines = runCatching {
-            if (file.isFile) file.readLines() else emptyList()
-        }.getOrDefault(emptyList())
         synchronized(cacheLock) {
             if (!absentLoaded) {
-                lines.forEach { line ->
-                    if (line.isNotBlank()) absentCovers.add(line)
+                if (file.isFile) {
+                    runCatching {
+                        file.bufferedReader().useLines { lines ->
+                            for (line in lines) {
+                                if (line.isBlank()) continue
+                                if (absentCovers.size >= MAX_ABSENT_COVERS) {
+                                    absentDirty = true
+                                    break
+                                }
+                                if (absentCovers.add(line)) {
+                                    absentOrder.addLast(line)
+                                }
+                            }
+                        }
+                    }
                 }
-                while (absentCovers.size > MAX_ABSENT_COVERS) {
-                    val it = absentCovers.iterator()
-                    if (it.hasNext()) {
-                        it.next()
-                        it.remove()
-                        absentDirty = true
-                    } else break
-                }
-                absentSnapshot = absentCovers.toSet()
                 absentLoaded = true
             }
         }
@@ -126,32 +129,59 @@ internal object LocalArtwork {
 
     private fun recordAbsentCover(context: Context, url: String) {
         ensureAbsentLoaded(context)
-        synchronized(cacheLock) {
-            if (absentCovers.add(url)) {
+        if (absentCovers.add(url)) {
+            synchronized(cacheLock) {
+                absentOrder.addLast(url)
                 while (absentCovers.size > MAX_ABSENT_COVERS) {
-                    val it = absentCovers.iterator()
-                    if (it.hasNext()) {
-                        it.next()
-                        it.remove()
-                    } else break
+                    val oldest = absentOrder.removeFirstOrNull()
+                    if (oldest != null) {
+                        absentCovers.remove(oldest)
+                    } else {
+                        val it = absentCovers.iterator()
+                        if (it.hasNext()) {
+                            it.next()
+                            it.remove()
+                        } else break
+                    }
                 }
-                absentSnapshot = absentCovers.toSet()
                 absentDirty = true
             }
         }
     }
 
     private fun flushAbsentCovers(context: Context) {
-        val snapshot: List<String>
-        synchronized(cacheLock) {
-            if (!absentDirty) return
-            snapshot = absentCovers.toList()
-            absentDirty = false
-        }
-        runCatching {
-            val file = absentCoversFile(context)
-            file.parentFile?.mkdirs()
-            file.writeText(snapshot.joinToString("\n"))
+        synchronized(absentWriteLock) {
+            synchronized(cacheLock) {
+                if (!absentDirty) return
+                absentDirty = false
+            }
+            val written = runCatching {
+                val file = absentCoversFile(context)
+                file.parentFile?.mkdirs()
+                val tmp = File(file.parentFile, "${file.name}.tmp")
+                tmp.bufferedWriter().use { writer ->
+                    var first = true
+                    for (url in absentCovers) {
+                        if (!first) writer.newLine()
+                        first = false
+                        writer.write(url)
+                    }
+                }
+                if (!tmp.renameTo(file)) {
+                    file.bufferedWriter().use { writer ->
+                        var first = true
+                        for (url in absentCovers) {
+                            if (!first) writer.newLine()
+                            first = false
+                            writer.write(url)
+                        }
+                    }
+                    tmp.delete()
+                }
+            }.isSuccess
+            if (!written) {
+                synchronized(cacheLock) { absentDirty = true }
+            }
         }
     }
 
@@ -329,7 +359,7 @@ internal object LocalArtwork {
         synchronized(cacheLock) {
             val removed = absentCovers.removeAll(unique)
             if (removed) {
-                absentSnapshot = absentCovers.toSet()
+                absentOrder.removeAll(unique)
                 absentDirty = true
             }
         }
@@ -356,7 +386,7 @@ internal object LocalArtwork {
             runCatching { sharedDiskCache?.clear() }
             sharedDiskCache = null
             absentCovers.clear()
-            absentSnapshot = emptySet()
+            absentOrder.clear()
             absentLoaded = false
             absentDirty = false
             runCatching { File(context.cacheDir, THUMB_CACHE_DIR).deleteRecursively() }
@@ -370,11 +400,11 @@ internal object LocalArtwork {
     }
 
     /** Lock-free in-memory check (zero disk I/O) for URLs already known to have no decodable art. */
-    fun isKnownMissing(url: String): Boolean = url in absentSnapshot
+    fun isKnownMissing(url: String): Boolean = url in absentCovers
 
     private fun knownMissing(context: Context, url: String): Boolean {
         ensureAbsentLoaded(context)
-        return synchronized(cacheLock) { url in absentCovers }
+        return url in absentCovers
     }
 
     private const val PREWARM_BATCH = 12

@@ -7,6 +7,7 @@ import com.music.bitchord.data.smb.SmbClient
 import com.music.bitchord.data.smb.SmbConfig
 import com.music.bitchord.data.smb.SmbConnection
 import com.music.bitchord.data.smb.SmbRepository
+import com.music.bitchord.data.smb.SmbTagCache
 import com.music.bitchord.playback.SmbDataSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -219,5 +220,39 @@ class SmbTest {
         assertEquals("Radiohead", fallback.localAlbumArtist)
         assertEquals("OK Computer", fallback.albumName)
         assertEquals(1, fallback.trackNumber)
+    }
+
+    @Test
+    fun smbTagCache_streamsToDiskAndReloadsAfterTrimMemory() {
+        val tempFile = java.io.File.createTempFile("smb_tag_cache_test", ".json")
+        try {
+            tempFile.delete()
+            SmbTagCache.resetForTest(tempFile)
+            val id = "smb:nas.local/Music/Radiohead/01 - Airbag.flac"
+            val tags = FastAudioTagReader.FastTags(
+                title = "Airbag",
+                artist = "Radiohead",
+                album = "OK Computer",
+                albumArtist = "Radiohead",
+                sampleRateHz = 96_000,
+                bitsPerSample = 24,
+            )
+            SmbTagCache.put(id, size = 35_000_000L, lastModifiedMs = 1_700_000_000L, tags = tags)
+            SmbTagCache.saveIfDirty()
+            assertTrue(tempFile.isFile && tempFile.length() > 0L)
+
+            // Releasing in-memory entries must still reload seamlessly from disk on next read.
+            SmbTagCache.trimMemory()
+            val reloaded = SmbTagCache.get(id, size = 35_000_000L, lastModifiedMs = 1_700_000_000L)
+            assertEquals("Airbag", reloaded?.title)
+            assertEquals("Radiohead", reloaded?.albumArtist)
+            assertEquals(96_000, reloaded?.sampleRateHz)
+            // Mismatched size or mtime misses cache.
+            assertNull(SmbTagCache.get(id, size = 35_000_001L, lastModifiedMs = 1_700_000_000L))
+            assertNull(SmbTagCache.get(id, size = 35_000_000L, lastModifiedMs = 1_700_000_001L))
+        } finally {
+            SmbTagCache.resetForTest(null)
+            tempFile.delete()
+        }
     }
 }

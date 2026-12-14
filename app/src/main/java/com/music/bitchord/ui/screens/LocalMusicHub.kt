@@ -63,9 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
-import coil3.compose.LocalPlatformContext
-import coil3.request.ImageRequest
-import com.music.bitchord.ui.graphics.forCompactThumbnail
+import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import com.music.bitchord.R
 import com.music.bitchord.data.LocalGroup
 import com.music.bitchord.data.LocalGroups
@@ -584,15 +582,12 @@ private fun LocalGroupSearchRow(
                         modifier = Modifier.size(22.dp),
                     )
                     if (coverArt != null) {
-                        val platformContext = LocalPlatformContext.current
-                        val request = remember(platformContext, coverArt) {
-                            ImageRequest.Builder(platformContext)
-                                .data(coverArt.artworkAt(160))
-                                .forCompactThumbnail()
-                                .build()
-                        }
                         AsyncImage(
-                            model = request,
+                            model = rememberCompactArtworkRequest(
+                                coverArt.artworkAt(160),
+                                160,
+                                opaque = coverArt.startsWith("localcover:"),
+                            ),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

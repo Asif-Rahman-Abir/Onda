@@ -47,12 +47,32 @@ class Swatch(val rgb: Int, val population: Int)
 expect fun paletteSwatches(image: ImageBitmap, maxColors: Int, clearFilters: Boolean): List<Swatch>
 
 
+/**
+ * Remembered compact list/grid artwork request: explicit [sizePx] bounds and
+ * zero crossfade flash during fast scrolls. Pass [opaque] = true for opaque
+ * local covers to also enable RGB_565 (half bitmap RAM on Android) while
+ * keeping full alpha on remote PNGs.
+ */
+@Composable
+fun rememberCompactArtworkRequest(url: String?, sizePx: Int, opaque: Boolean = false): ImageRequest? {
+    if (url == null) return null
+    val context = LocalPlatformContext.current
+    return remember(context, url, sizePx, opaque) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .size(sizePx)
+            .scale(Scale.FILL)
+            .apply { if (opaque) forCompactThumbnail() else crossfade(false) }
+            .build()
+    }
+}
+
 internal fun browseArtworkRequest(
     context: PlatformContext,
     url: String,
     width: Int,
     height: Int = width,
-    crossfadeMs: Int = if (PlayerSettings.reduceAnimation.value) 0 else 200,
+    crossfadeMs: Int = 0,
 ): ImageRequest = ImageRequest.Builder(context)
     .data(url)
     .size(width, height)
@@ -63,9 +83,7 @@ internal fun browseArtworkRequest(
 @Composable
 internal fun rememberBrowseArtworkRequest(url: String?, width: Int, height: Int = width): ImageRequest? {
     val context = LocalPlatformContext.current
-    val reduceMotion by PlayerSettings.reduceAnimation.collectAsStateWithLifecycle()
-    val crossfadeMs = if (reduceMotion) 0 else 200
-    return remember(context, url, width, height, crossfadeMs) {
-        url?.let { browseArtworkRequest(context, it, width, height, crossfadeMs) }
+    return remember(context, url, width, height) {
+        url?.let { browseArtworkRequest(context, it, width, height, crossfadeMs = 0) }
     }
 }
