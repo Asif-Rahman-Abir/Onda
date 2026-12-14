@@ -39,4 +39,11 @@ class TrackMatcherAccentsTest {
         assertTrue(TrackMatcher.isTranslationMatch(cjk, latin))
         assertTrue(TrackMatcher.isTranslationMatch(latin, cjk))
     }
+
+    @Test
+    fun shortTitleDoesNotMatchLongerUnrelatedTitleBySubstring() {
+        assertFalse(TrackMatcher.matches(song("Love Story", "Taylor Swift"), "Love", "Taylor Swift"))
+        assertFalse(TrackMatcher.matches(song("Hometown", "Twenty One Pilots"), "Home", "Twenty One Pilots"))
+        assertFalse(TrackMatcher.matches(song("Love", "Artist"), "Endless Love", "Artist"))
+    }
 }

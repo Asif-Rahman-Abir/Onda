@@ -500,6 +500,7 @@ object Downloads {
             artworkUri = matchedMeta?.thumbnailUrl,
             relativeFolder = match.copy.relativeFolder,
             collectionId = origin?.collectionId,
+            displayName = match.copy.displayName,
         )
     }
 
@@ -523,12 +524,14 @@ object Downloads {
         val targetFolder = targetFolderFor(song, origin)
         // A track already on disk in any folder under the active storage location is never
         // re-downloaded; if it matched under a different YouTube ID, alias it directly.
+        val currentCopies = _savedCopies.value
+        val displayNames = displayNamesByUri(currentCopies)
         existingCopy(
             song = song,
             preferredFolder = targetFolder,
-            copies = _savedCopies.value,
+            copies = currentCopies,
             metadata = _savedMetadata.value,
-        ) { DownloadStore.exists(app, it.toUri()) }?.let { match ->
+        ) { DownloadStore.exists(app, it.toUri(), displayNames[it]) }?.let { match ->
             adoptExistingCopy(song, match, origin)
             return
         }
@@ -703,7 +706,7 @@ object Downloads {
         if (copies.isNotEmpty()) {
             for (copy in copies) {
                 val uri = copy.uri.toUri()
-                if (DownloadStore.exists(context, uri)) return@withContext uri
+                if (DownloadStore.exists(context, uri, copy.displayName)) return@withContext uri
                 Log.d(TAG, "$videoId copy ${copy.uri} is gone; pruning it")
                 forgetCopy(videoId, copy.uri)
             }
@@ -1162,6 +1165,7 @@ object Downloads {
         artworkUri: String? = null,
         relativeFolder: String = "",
         collectionId: String? = null,
+        displayName: String? = null,
     ) {
         val ids = setOf(asked.videoId, fetched.videoId)
         val fileModifiedMillis = uri.takeIf { it.scheme == "file" }
@@ -1182,6 +1186,7 @@ object Downloads {
             uri = uri.toString(),
             relativeFolder = relativeFolder.trim('/'),
             collectionId = collectionId,
+            displayName = displayName,
         )
         val metaAsked = SavedSongMetadata(
             videoId = asked.videoId,
@@ -1242,6 +1247,7 @@ object Downloads {
     /** Returns all downloaded songs whose files still exist on disk. */
     suspend fun getDownloadedSongs(context: Context): List<Song> = withContext(Dispatchers.IO) {
         val metaMap = _savedMetadata.value
+        val displayNamesByUri = displayNamesByUri(_savedCopies.value)
         val result = mutableListOf<Song>()
         val seenUris = mutableSetOf<String>()
         val migratedAddedByUri = mutableMapOf<String, Long>()
@@ -1253,7 +1259,7 @@ object Downloads {
             // materialise that file once, not once per alias.
             if (!seenUris.add(meta.uri)) continue
             val uri = meta.uri.toUri()
-            if (DownloadStore.exists(context, uri)) {
+            if (DownloadStore.exists(context, uri, displayNamesByUri[meta.uri])) {
                 val fileModifiedMillis = uri.takeIf { it.scheme == "file" }
                     ?.path
                     ?.let(::File)
@@ -1324,6 +1330,7 @@ object Downloads {
             val record = _collections.value[collectionId] ?: return@withContext emptyList()
             val metadata = _savedMetadata.value
             val saved = _saved.value
+            val displayNames = displayNamesByUri(_savedCopies.value)
             val metadataByUri = metadata.values.associateBy { it.uri }
             val seenUris = HashSet<String>()
 
@@ -1331,7 +1338,7 @@ object Downloads {
                 val uriString = saved[videoId] ?: metadata[videoId]?.uri ?: return@mapNotNull null
                 if (!seenUris.add(uriString)) return@mapNotNull null
                 val uri = uriString.toUri()
-                if (!DownloadStore.exists(context, uri)) {
+                if (!DownloadStore.exists(context, uri, displayNames[uriString])) {
                     // Both a video id and its catalogue replacement can name
                     // this file. Prune every alias now that the one disk check
                     // has established that the shared file is gone.
@@ -1554,12 +1561,14 @@ object Downloads {
 
         // Record-first duplicate check: never re-download a song that already has a valid copy
         // anywhere under the active storage location (same ID or same recording).
+        val currentCopies = _savedCopies.value
+        val displayNames = displayNamesByUri(currentCopies)
         existingCopy(
             song = song,
             preferredFolder = targetFolder,
-            copies = _savedCopies.value,
+            copies = currentCopies,
             metadata = _savedMetadata.value,
-        ) { DownloadStore.exists(context, it.toUri()) }?.let { match ->
+        ) { DownloadStore.exists(context, it.toUri(), displayNames[it]) }?.let { match ->
             return@withContext Prepared(
                 videoId = song.videoId,
                 track = track,
@@ -1569,6 +1578,7 @@ object Downloads {
                 alreadyFormat = _savedMetadata.value[match.matchedVideoId]?.downloadFormat,
                 alreadyArtwork = _savedMetadata.value[match.matchedVideoId]?.thumbnailUrl,
                 alreadySameVideoId = match.sameVideoId,
+                alreadyDisplayName = match.copy.displayName,
             )
         }
 
@@ -1629,6 +1639,7 @@ object Downloads {
         val alreadyFormat: String? = null,
         val alreadyArtwork: String? = null,
         val alreadySameVideoId: Boolean = false,
+        val alreadyDisplayName: String? = null,
     )
 
     /**
@@ -1670,6 +1681,7 @@ object Downloads {
                     artworkUri = plan.alreadyArtwork,
                     relativeFolder = plan.alreadyFolder ?: targetFolder,
                     collectionId = origin?.collectionId,
+                    displayName = plan.alreadyDisplayName ?: DownloadStore.displayNameOf(context, uri),
                 )
             }
             DownloadSession.done(id)
@@ -1718,7 +1730,14 @@ object Downloads {
                     // Only this song's own earlier file may be adopted. Two
                     // different recordings can sanitise to the same name.
                     Log.d(TAG, "${rendered.relativePath} is already in Music; adopting it")
-                    remember(song, track, alreadyThere, relativeFolder = relativeFolder, collectionId = origin?.collectionId)
+                    remember(
+                        song,
+                        track,
+                        alreadyThere,
+                        relativeFolder = relativeFolder,
+                        collectionId = origin?.collectionId,
+                        displayName = DownloadStore.displayNameOf(context, alreadyThere),
+                    )
                     DownloadSession.done(id)
                     clear(id)
                     return@coroutineScope
@@ -1812,6 +1831,7 @@ object Downloads {
                     artworkUri,
                     relativeFolder = relativeFolder,
                     collectionId = origin?.collectionId,
+                    displayName = DownloadStore.displayNameOf(context, savedUri),
                 )
                 DownloadSession.done(id)
                 clear(id)
@@ -2299,11 +2319,22 @@ data class DownloadOrigin(
     val isPlaylist: Boolean = false,
 )
 
+internal fun displayNamesByUri(
+    copies: Map<String, List<SavedCopy>>,
+): Map<String, String> = buildMap {
+    copies.values.forEach { list ->
+        list.forEach { copy ->
+            copy.displayName?.takeIf(String::isNotBlank)?.let { put(copy.uri, it) }
+        }
+    }
+}
+
 @kotlinx.serialization.Serializable
 data class SavedCopy(
     val uri: String,
     val relativeFolder: String = "",
     val collectionId: String? = null,
+    val displayName: String? = null,
 )
 
 internal fun migrateSavedCopies(

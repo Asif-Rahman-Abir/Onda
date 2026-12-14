@@ -220,7 +220,13 @@ object SourceResolver {
         if (!picked && request is StreamRequest.Lossless && pinned?.kind?.canServeLossless != true) {
             for (source in rankedAbove(configId, active)) {
                 if (!source.kind.canServeLossless) continue
-                val upgraded = matchAndStream(source, target, request) ?: continue
+                val upgraded = matchAndStream(
+                    source,
+                    target,
+                    request,
+                    strictLength = target.durationSec != null,
+                    requireSharedArtist = target.artist.isNotBlank(),
+                ) ?: continue
                 // Only a genuinely lossless answer is an upgrade. A source that
                 // *can* serve lossless but settled for a transcode of this
                 // particular track has not beaten the pinned source at anything
@@ -256,7 +262,13 @@ object SourceResolver {
         val fallbacks = active.filterNot {
             it.configId == configId || (pickedMix != null && it.kind == SourceKind.YOUTUBE)
         }
-        val (fallbackSource, stream) = bestAcross(fallbacks, target, request) ?: return null
+        val (fallbackSource, stream) = bestAcross(
+            fallbacks,
+            target,
+            request,
+            strictLength = target.durationSec != null,
+            requireSharedArtist = target.artist.isNotBlank(),
+        ) ?: return null
         TrackLog.d(TAG, "fallback: '${target.title}' served by ${fallbackSource.displayName}")
         return stream
     }
@@ -288,12 +300,18 @@ object SourceResolver {
         // Video rows always use YouTube's own stream unless the listener
         // explicitly converts the current item in the player. A module match
         // is another recording and can be a wrong song altogether.
-        if (target.title.isBlank() || target.isVideo) return null
+        if (target.title.isBlank() || target.durationSec == null || target.isVideo) return null
         val active = SourceRegistry.activeForPlayback()
         val youtube = active.firstOrNull { it.kind == SourceKind.YOUTUBE } ?: return null
         val request = requestForNow()
-        val (source, stream) = bestAcross(rankedAbove(youtube.configId, active), target, request)
-            ?: return null
+        val (source, stream) = bestAcross(
+            rankedAbove(youtube.configId, active),
+            target,
+            request,
+            strictLength = true,
+            requireSharedArtist = target.artist.isNotBlank(),
+            driftSec = upgradeSlackSec(),
+        ) ?: return null
         // Says what was found, not what the caller will do with it. This
         // line used to read "substituted" unconditionally, including for
         // streams the caller went on to refuse — which made a log of a
@@ -494,7 +512,7 @@ object SourceResolver {
      * been pinned, so the ordinary resolve at playback time is untouched.
      */
     suspend fun prefetchSubstitute(target: TrackMatcher.Target): SourceStream? {
-        if (target.title.isBlank() || target.isVideo) return null
+        if (target.title.isBlank() || target.durationSec == null || target.isVideo) return null
         val active = SourceRegistry.activeForPlayback()
         val youtube = active.firstOrNull { it.kind == SourceKind.YOUTUBE } ?: return null
         val request = requestForNow()
@@ -502,7 +520,14 @@ object SourceResolver {
             it.kind.worthPrefetching || (request == StreamRequest.Lossless && it.kind == SourceKind.ADDON)
         }
         if (quick.isEmpty()) return null
-        val (source, stream) = bestAcross(quick, target, request) { candidate, rendition ->
+        val (source, stream) = bestAcross(
+            quick,
+            target,
+            request,
+            strictLength = true,
+            requireSharedArtist = target.artist.isNotBlank(),
+            driftSec = upgradeSlackSec(),
+        ) { candidate, rendition ->
             !StreamContainer.isManifest(rendition.url) &&
                 (candidate.kind != SourceKind.ADDON || rendition.format.isLossless == true)
         } ?: return null
@@ -748,7 +773,8 @@ object SourceResolver {
         // already what [rankedAbove] says about a config that isn't in the list.
         val youtubeId = active.firstOrNull { it.kind == SourceKind.YOUTUBE }?.configId
         val ranked = rankedAbove(youtubeId.orEmpty(), active)
-        val strictLength = target.durationSec != null
+        if (target.durationSec == null) return@coroutineScope null
+        val requireSharedArtist = target.artist.isNotBlank()
 
         // Who is in the bit-exact walk, and who is left to the race below it.
         //
@@ -781,7 +807,8 @@ object SourceResolver {
                 // say so.
                 StreamRequest.Best,
                 waitForAll = true,
-                strictLength = strictLength,
+                strictLength = true,
+                requireSharedArtist = requireSharedArtist,
                 refine = { _, stream -> keep(stream) },
                 timeoutMs = budgetMs,
             ) { source, stream ->
@@ -811,7 +838,8 @@ object SourceResolver {
                     // second statement of it that could drift from the first.
                     request,
                     waitForAll = true,
-                    strictLength = strictLength,
+                    strictLength = true,
+                    requireSharedArtist = requireSharedArtist,
                 )?.let { keep(it) }
             }
         }

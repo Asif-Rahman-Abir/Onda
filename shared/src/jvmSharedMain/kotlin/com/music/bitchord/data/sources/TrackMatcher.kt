@@ -221,7 +221,12 @@ object TrackMatcher {
             romajiOf(wanted.core) == romajiOf(got.core) -> true
             isTranslationMatch(wanted, got) -> true
             wanted.core.length <= 3 || got.core.length <= 3 -> false
-            else -> wanted.core.contains(got.core) || got.core.contains(wanted.core)
+            else -> {
+                val shorter = minOf(wanted.core.length, got.core.length)
+                val longer = maxOf(wanted.core.length, got.core.length)
+                shorter * 4 >= longer * 3 &&
+                    (wanted.core.contains(got.core) || got.core.contains(wanted.core))
+            }
         }
         if (!isTitleMatch) return null
         // Direction matters both ways round: asking for the album cut must not
