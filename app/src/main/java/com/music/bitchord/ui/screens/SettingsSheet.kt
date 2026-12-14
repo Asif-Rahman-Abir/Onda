@@ -2290,6 +2290,12 @@ fun SettingsScreen(
             }
         }
 
+        if (section == SettingsCategory.CREDITS) {
+            CreditsSection()
+        } else if (searching) {
+            CreditsSearchGroup(search = search, onOpenSection = onOpenSection)
+        }
+
         // Read after every group above has had its turn at the query, which is
         // what makes this an accurate "nothing here" rather than a guess.
         if (searching && !search.anyMatch) {
@@ -2299,7 +2305,10 @@ fun SettingsScreen(
         // The version line is the page's colophon, not a setting: it belongs to
         // the whole list, so it goes when the list is narrowed to a few rows.
         if (section == null && searchQuery.isBlank()) {
-            SettingsColophon(version = version)
+            SettingsColophon(
+                version = version,
+                onOpenCredits = { onOpenSection(SettingsCategory.CREDITS) },
+            )
         }
     }
 
@@ -3762,6 +3771,7 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
     MISCELLANEOUS(R.string.miscellaneous),
     DIAGNOSTICS(R.string.diagnostics),
     LANGUAGE(R.string.language),
+    CREDITS(R.string.credits),
     ;
 
     val icon: ImageVector
@@ -3777,6 +3787,7 @@ enum class SettingsCategory(@param:StringRes val title: Int) {
             MISCELLANEOUS -> SfIcons.Miscellaneous
             DIAGNOSTICS -> SfIcons.Miscellaneous
             LANGUAGE -> SfIcons.Language
+            CREDITS -> SfIcons.Groups
         }
 }
 
@@ -3888,7 +3899,7 @@ private const val LICENSE_URL = "$REPO_URL/blob/main/LICENSE"
 private const val NOTICE_URL = "$REPO_URL/blob/main/NOTICE"
 
 @Composable
-private fun SettingsColophon(version: String) {
+private fun SettingsColophon(version: String, onOpenCredits: () -> Unit) {
     val uriHandler = LocalUriHandler.current
     val creditsLabel = stringResource(R.string.credits)
     val linkStyles = TextLinkStyles(
@@ -3910,7 +3921,7 @@ private fun SettingsColophon(version: String) {
             append("  ·  ")
             withLink(LinkAnnotation.Url(LICENSE_URL, linkStyles, safeOpen)) { append("GPL-3.0") }
             append("  ·  ")
-            withLink(LinkAnnotation.Url(NOTICE_URL, linkStyles, safeOpen)) { append(creditsLabel) }
+            withLink(LinkAnnotation.Clickable("credits", linkStyles) { onOpenCredits() }) { append(creditsLabel) }
         },
         style = MaterialTheme.typography.labelSmall.copy(lineHeight = 20.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3919,6 +3930,20 @@ private fun SettingsColophon(version: String) {
             .fillMaxWidth()
             .padding(start = GROUP_INSET, end = GROUP_INSET, top = 24.dp, bottom = 8.dp),
     )
+}
+
+@Composable
+private fun CreditsSearchGroup(search: SettingsSearch, onOpenSection: (SettingsCategory) -> Unit) {
+    SearchableSettingsGroup(search) {
+        val creditsTitle = stringResource(R.string.credits)
+        row(creditsTitle, "license", "gpl", "open source", "notice", "attribution", "bitchord", "mochy", "auris") {
+            SettingsRow(
+                icon = SfIcons.Groups,
+                title = creditsTitle,
+                onClick = { onOpenSection(SettingsCategory.CREDITS) },
+            )
+        }
+    }
 }
 
 @Composable
