@@ -219,4 +219,17 @@ class LocalTrackNumberSortTest {
         assertEquals(listOf("b", "a"), refreshed.map { it.videoId })
         assertEquals(listOf(2, 5), refreshed.map { it.trackNumber })
     }
+
+    @Test
+    fun `Mp4Tagger replaceTagsOrNull returns null when moov box is missing`() {
+        val malformed = byteArrayOf(0, 0, 0, 12, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 0, 0, 0, 0)
+        val result = Mp4Tagger.replaceTagsOrNull(
+            bytes = malformed,
+            title = "Track Five",
+            artist = "Artist",
+            album = "Album",
+            trackNumber = 5,
+        )
+        assertEquals(null, result)
+    }
 }

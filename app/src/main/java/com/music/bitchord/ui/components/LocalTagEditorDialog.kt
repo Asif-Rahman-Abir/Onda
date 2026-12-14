@@ -104,7 +104,7 @@ internal fun LocalTagEditorDialog(
     var showAllFilesPrompt by remember { mutableStateOf(false) }
     var pendingTags by remember { mutableStateOf<LocalTagWriter.EditableTags?>(null) }
 
-    LaunchedEffect(song) {
+    LaunchedEffect(song.videoId) {
         val (loadedGenre, loadedYear) = withContext(Dispatchers.IO) {
             var g = ""
             var y = ""

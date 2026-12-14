@@ -122,7 +122,34 @@ object Mp4Tagger {
         discNumber: Int? = null,
         genre: String? = null,
         year: String? = null,
-    ): ByteArray {
+    ): ByteArray = replaceTagsOrNull(
+        bytes = bytes,
+        title = title,
+        artist = artist,
+        album = album,
+        albumArtist = albumArtist,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        genre = genre,
+        year = year,
+    ) ?: bytes
+
+    /**
+     * Same as [replaceTags], but returns `null` when [bytes] lacks a valid `moov` box or
+     * rewriting fails so callers (e.g. [com.music.bitchord.data.LocalTagWriter]) can fall back
+     * instead of treating an unmodified buffer as a successful write.
+     */
+    fun replaceTagsOrNull(
+        bytes: ByteArray,
+        title: String,
+        artist: String,
+        album: String?,
+        albumArtist: String? = null,
+        trackNumber: Int? = null,
+        discNumber: Int? = null,
+        genre: String? = null,
+        year: String? = null,
+    ): ByteArray? {
         val existingTrackTotal = readExistingPairTotal(bytes, "trkn")
         val existingDiscTotal = readExistingPairTotal(bytes, "disk")
         val newItems = mutableListOf<ByteArray>()
@@ -138,7 +165,7 @@ object Mp4Tagger {
         }
         if (!genre.isNullOrBlank()) newItems += textItem("©gen", genre.trim())
         if (!year.isNullOrBlank()) newItems += textItem("©day", year.trim())
-        return replaceIlstAtoms(bytes, removeTypes = EDITABLE_TAG_ATOMS, newItems = newItems)
+        return replaceIlstAtomsOrNull(bytes, removeTypes = EDITABLE_TAG_ATOMS, newItems = newItems)
     }
 
     private val EDITABLE_TAG_ATOMS = setOf("©nam", "©ART", "©alb", "aART", "trkn", "disk", "©gen", "gnre", "©day")
@@ -175,10 +202,16 @@ object Mp4Tagger {
         bytes: ByteArray,
         removeTypes: Set<String>,
         newItems: List<ByteArray>,
-    ): ByteArray {
+    ): ByteArray = replaceIlstAtomsOrNull(bytes, removeTypes, newItems) ?: bytes
+
+    private fun replaceIlstAtomsOrNull(
+        bytes: ByteArray,
+        removeTypes: Set<String>,
+        newItems: List<ByteArray>,
+    ): ByteArray? {
         val initialMoov = runCatching {
             parseBoxes(bytes, 0, bytes.size).firstOrNull { it.type == "moov" }
-        }.getOrNull() ?: return bytes
+        }.getOrNull() ?: return null
 
         return runCatching {
             val udtaCount = parseBoxes(bytes, initialMoov.contentOffset, initialMoov.end)
@@ -203,7 +236,7 @@ object Mp4Tagger {
             var current = bytes
             for (targetIndex in (udtaCount - 1) downTo 0) {
                 val moov = parseBoxes(current, 0, current.size).firstOrNull { it.type == "moov" }
-                    ?: return@runCatching bytes
+                    ?: return@runCatching null
                 var seen = 0
                 var targetUdta: BoxRef? = null
                 var targetMeta: BoxRef? = null
@@ -261,7 +294,7 @@ object Mp4Tagger {
 
                 if (delta != 0) {
                     val updatedMoov = parseBoxes(result, 0, result.size).firstOrNull { it.type == "moov" }
-                        ?: return@runCatching bytes
+                        ?: return@runCatching null
                     val offsetBoxes = mutableListOf<BoxRef>()
                     collectOffsetBoxes(result, updatedMoov, offsetBoxes)
                     offsetBoxes.forEach { box ->
@@ -274,7 +307,7 @@ object Mp4Tagger {
                 current = result
             }
             current
-        }.getOrDefault(bytes)
+        }.getOrNull()
     }
 
     private fun insert(bytes: ByteArray, moov: BoxRef, udta: ByteArray): ByteArray {

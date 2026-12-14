@@ -993,7 +993,7 @@ object LocalTagWriter {
 
     private fun rewriteMp4Bytes(file: File, tags: EditableTags): ByteArray? {
         if (file.length() > maxMp4DirectBytes()) return null
-        return Mp4Tagger.replaceTags(
+        return Mp4Tagger.replaceTagsOrNull(
             bytes = file.readBytes(),
             title = tags.title,
             artist = tags.artist,
