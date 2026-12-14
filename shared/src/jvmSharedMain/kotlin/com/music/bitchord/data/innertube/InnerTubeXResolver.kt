@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,9 +107,7 @@ object InnerTubeXResolver {
             delay(delayMs)
             val start = MonotonicClock.nowMs()
             runCatching {
-                innerTube.cookie = Innertube.cookie
-                innerTube.visitorData = Innertube.ensureVisitorData()
-                innerTube.locale = YouTubeLocale(gl = Innertube.currentRegion, hl = Innertube.currentLanguage)
+                syncSession()
                 extractor.prewarm()
             }.onFailure { if (it is CancellationException) throw it }
                 .onFailure { TrackLog.w(TAG, "InnerTubeX warm-up failed: ${it.message}") }
@@ -194,7 +193,7 @@ object InnerTubeXResolver {
     private val remoteStore = RemotePlayerConfigStore(http, repository, logger)
     private val cipherService = YouTubeCipherService(http, remoteStore, logger)
     private val extractor = InnerTubeExtractor(
-        configParser = YtConfigParserImpl(http, innerTube, remoteStore, logger),
+        configParser = YtConfigParserImpl(http, innerTube, remoteStore, logger, cipherService),
         cipherService = cipherService,
         innerTube = innerTube,
         tokenProvider = tokenProvider,
@@ -231,9 +230,7 @@ object InnerTubeXResolver {
         uploaded: Boolean = false,
         premiumHighQuality: Boolean = false,
     ): Extracted? {
-        innerTube.cookie = Innertube.cookie
-        innerTube.visitorData = Innertube.ensureVisitorData()
-        innerTube.locale = YouTubeLocale(gl = Innertube.currentRegion, hl = Innertube.currentLanguage)
+        syncSession()
         val stream = extractor.extract(
             videoId = videoId,
             hints = ContentHints(isUploaded = true.takeIf { uploaded })
@@ -306,9 +303,7 @@ object InnerTubeXResolver {
         ageRestricted: Boolean = false,
         allowHls: Boolean = false,
     ): VideoStream? {
-        innerTube.cookie = Innertube.cookie
-        innerTube.visitorData = Innertube.ensureVisitorData()
-        innerTube.locale = YouTubeLocale(gl = Innertube.currentRegion, hl = Innertube.currentLanguage)
+        syncSession()
         val stream = extractor.extract(
             videoId = videoId,
             hints = ContentHints(
@@ -408,9 +403,35 @@ object InnerTubeXResolver {
     fun onSessionChanged() {
         excluded.clear()
         minted.clear()
+        val identity = Innertube.currentSessionIdentity()
+        innerTube.replaceSession(
+            cookie = identity.cookie,
+            visitorData = null,
+            dataSyncId = identity.dataSyncId,
+            authUser = identity.authUser,
+            useLoginForBrowse = innerTube.useLoginForBrowse,
+            delegatedSessionId = identity.pageId,
+        )
         // A new cookie or visitor means a new player config and PoToken binding.
         if (prefs != null) warm(0)
         _sessionGeneration.update { it + 1 }
+    }
+
+    private suspend fun syncSession() {
+        if (!Innertube.cookie.isNullOrBlank()) {
+            withTimeoutOrNull(SESSION_SCOPE_TIMEOUT_MS) { Innertube.ensureSessionScope() }
+        }
+        val visitorData = Innertube.ensureVisitorData()
+        val identity = Innertube.currentSessionIdentity()
+        innerTube.replaceSession(
+            cookie = identity.cookie,
+            visitorData = visitorData,
+            dataSyncId = identity.dataSyncId,
+            authUser = identity.authUser,
+            useLoginForBrowse = innerTube.useLoginForBrowse,
+            delegatedSessionId = identity.pageId,
+        )
+        innerTube.locale = YouTubeLocale(gl = Innertube.currentRegion, hl = Innertube.currentLanguage)
     }
 
     private fun excludedFor(videoId: String): Set<String> {
@@ -420,12 +441,13 @@ object InnerTubeXResolver {
         return entries.keys.toSet()
     }
 
-    private const val PLAYER_CONFIG_URL =
-        "https://raw.githubusercontent.com/ZemerTeam/zemer-cipher/master/library/src/main/assets/player_configs.json"
+    internal const val PLAYER_CONFIG_URL =
+        "https://raw.githubusercontent.com/MetrolistGroup/faraday/master/registry/player_configs.json"
     private const val LOW_KBPS = 64
     private const val EXCLUDE_MS = 10 * 60 * 1000L
     private const val MAX_REMEMBERED = 64
     /** Off the cold-start path; the first tap on a track is rarely sooner. */
     private const val WARM_DELAY_MS = 2_000L
+    private const val SESSION_SCOPE_TIMEOUT_MS = 2_500L
     private const val KEPT_PLAYERS = 3
 }

@@ -99,8 +99,15 @@ class PoTokenGenerator(
         }
     }
 
-    private companion object {
-        const val POTOKEN_TIMEOUT_MS = 8_000L
+    internal companion object {
+        private const val POTOKEN_TIMEOUT_MS = 8_000L
+
+        internal fun decodeSessionId(visitorData: String): String =
+            runCatching {
+                java.net.URLDecoder.decode(visitorData.replace("+", "%2B"), "UTF-8")
+            }.onFailure {
+                TrackLog.d("PoTokenGenerator", "Failed to percent-decode visitorData; using raw value")
+            }.getOrDefault(visitorData)
     }
 
     private suspend fun getWebClientPoToken(videoId: String, sessionId: String, forceRecreate: Boolean): PoTokenResult {
@@ -158,14 +165,16 @@ class PoTokenGenerator(
             videoId: String,
             visitorData: String,
             cookie: String?,
-        ): com.metrolist.innertubex.extraction.PoTokenResult? =
-            getWebClientPoToken(videoId, visitorData)?.let { token ->
+        ): com.metrolist.innertubex.extraction.PoTokenResult? {
+            val decodedSessionId = decodeSessionId(visitorData)
+            return getWebClientPoToken(videoId, decodedSessionId)?.let { token ->
                 com.metrolist.innertubex.extraction.PoTokenResult(
                     playerRequestToken = token.playerRequestPoToken,
                     streamingDataToken = token.streamingDataPoToken,
                     visitorData = visitorData,
                 )
             }
+        }
 
         override suspend fun close() {
             this@PoTokenGenerator.close()

@@ -1,6 +1,8 @@
 package com.music.bitchord.data.innertube
 
+import com.music.bitchord.data.innertube.potoken.PoTokenGenerator
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -25,5 +27,19 @@ class PremiumAudioPolicyTest {
         assertFalse(PremiumAudioPolicy.isPremiumTier(160))
         assertTrue(PremiumAudioPolicy.isPremiumTier(220))
         assertTrue(PremiumAudioPolicy.isPremiumTier(256))
+    }
+
+    @Test
+    fun playerConfigUrlMatchesInnerTubeXAllowlist() {
+        assertTrue(
+            InnerTubeXResolver.PLAYER_CONFIG_URL.startsWith("https://raw.githubusercontent.com/MetrolistGroup/faraday/"),
+        )
+        assertTrue(InnerTubeXResolver.PLAYER_CONFIG_URL.endsWith("/player_configs.json"))
+    }
+
+    @Test
+    fun poTokenSessionIdDecodingPreservesPlusAndDecodesPercentEscapes() {
+        assertEquals("Cgtabc+def==", PoTokenGenerator.decodeSessionId("Cgtabc+def%3D%3D"))
+        assertEquals("bad%ZZ", PoTokenGenerator.decodeSessionId("bad%ZZ"))
     }
 }
