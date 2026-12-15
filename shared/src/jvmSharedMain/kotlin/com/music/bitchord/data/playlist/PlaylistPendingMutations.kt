@@ -92,13 +92,7 @@ fun recordPendingMutation(
     return next
 }
 
-private fun PendingPlaylistMutation.Removed.matches(song: Song): Boolean {
-    val targetSetId = setVideoId?.takeIf(String::isNotBlank)
-    return if (targetSetId != null) song.setVideoId == targetSetId else song.videoId == videoId
-}
-
 private fun PendingPlaylistMutation.Added.presentIn(
-    songs: List<Song>,
     videoIds: Set<String>,
     setVideoIds: Set<String>,
 ): Boolean {
@@ -106,7 +100,7 @@ private fun PendingPlaylistMutation.Added.presentIn(
     // HEAD additions (Liked Music VLLM) are keyed by videoId — a track liked while viewing
     // another playlist may have carried that other playlist's setVideoId.
     if (position == PlaylistInsertPosition.HEAD || targetSetId == null) {
-        return song.videoId in videoIds || songs.any { it.videoId == song.videoId }
+        return song.videoId in videoIds
     }
     return targetSetId in setVideoIds
 }
@@ -142,22 +136,31 @@ fun reconcilePlaylistWithPendingMutations(
     val fetchedSetVideoIds = fetchedServerSongs.mapNotNullTo(HashSet()) { it.setVideoId?.takeIf(String::isNotBlank) }
 
     val remaining = LinkedHashMap<String, PendingPlaylistMutation>(active.size)
-    val activeRemovals = ArrayList<PendingPlaylistMutation.Removed>()
+    val removedVideoIds = HashSet<String>()
+    val removedSetVideoIds = HashSet<String>()
 
     for ((key, mutation) in active) {
         if (mutation is PendingPlaylistMutation.Removed) {
-            val stillOnServer = fetchedServerSongs.any { mutation.matches(it) }
-            activeRemovals.add(mutation)
+            val targetSetId = mutation.setVideoId?.takeIf(String::isNotBlank)
+            val stillOnServer = if (targetSetId != null) {
+                targetSetId in fetchedSetVideoIds
+            } else {
+                mutation.videoId in fetchedVideoIds
+            }
+            if (targetSetId != null) removedSetVideoIds.add(targetSetId) else removedVideoIds.add(mutation.videoId)
             if (stillOnServer || !serverIsComplete) {
                 remaining[key] = mutation
             }
         }
     }
 
-    val filtered = if (activeRemovals.isEmpty()) {
+    val filtered = if (removedVideoIds.isEmpty() && removedSetVideoIds.isEmpty()) {
         mergedSongs
     } else {
-        mergedSongs.filterNot { song -> activeRemovals.any { it.matches(song) } }
+        mergedSongs.filterNot { song ->
+            song.videoId in removedVideoIds ||
+                (song.setVideoId != null && song.setVideoId in removedSetVideoIds)
+        }
     }
 
     val filteredVideoIds = filtered.mapTo(HashSet(filtered.size)) { it.videoId }
@@ -168,10 +171,10 @@ fun reconcilePlaylistWithPendingMutations(
 
     for ((key, mutation) in active) {
         if (mutation is PendingPlaylistMutation.Added) {
-            val confirmedOnServer = mutation.presentIn(fetchedServerSongs, fetchedVideoIds, fetchedSetVideoIds)
+            val confirmedOnServer = mutation.presentIn(fetchedVideoIds, fetchedSetVideoIds)
             if (confirmedOnServer) continue
             remaining[key] = mutation
-            val alreadyInMerged = mutation.presentIn(filtered, filteredVideoIds, filteredSetVideoIds)
+            val alreadyInMerged = mutation.presentIn(filteredVideoIds, filteredSetVideoIds)
             if (!alreadyInMerged) {
                 when (mutation.position) {
                     PlaylistInsertPosition.HEAD -> headAdds.add(mutation)

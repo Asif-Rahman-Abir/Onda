@@ -782,47 +782,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val identity = listenerKey()
         val job = viewModelScope.launch {
             var confirmedStatus = previous
-            while (true) {
-                val target = desiredLikeStatuses[videoId] ?: break
-                if (target == confirmedStatus) {
-                    if (desiredLikeStatuses.remove(videoId, target)) break
-                    continue
-                }
-                val targetSong = pendingLikeSongs[videoId]
-                val result = YtMusicRepository.rate(videoId, target)
-                if (identity != listenerKey()) break
-                if (result.isSuccess) {
-                    val prevConfirmed = confirmedStatus
-                    confirmedStatus = target
-                    // Liked Music is now out of date either way.
-                    libraryStale = true
-                    featuredDirty = true
-                    if (target == LikeStatus.LIKE) {
-                        (targetSong ?: findKnownSong(videoId))?.let {
-                            SessionTasteFeedback.recordCompletedOrLiked(it, isLike = true)
+            try {
+                while (true) {
+                    val target = desiredLikeStatuses[videoId] ?: break
+                    if (target == confirmedStatus) {
+                        if (desiredLikeStatuses.remove(videoId, target)) break
+                        continue
+                    }
+                    val targetSong = pendingLikeSongs[videoId]
+                    val result = YtMusicRepository.rate(videoId, target)
+                    if (identity != listenerKey()) break
+                    if (result.isSuccess) {
+                        val prevConfirmed = confirmedStatus
+                        confirmedStatus = target
+                        // Liked Music is now out of date either way.
+                        libraryStale = true
+                        featuredDirty = true
+                        if (target == LikeStatus.LIKE) {
+                            (targetSong ?: findKnownSong(videoId))?.let {
+                                SessionTasteFeedback.recordCompletedOrLiked(it, isLike = true)
+                            }
+                            prependToLikedLists(videoId, targetSong)
+                        } else {
+                            if (target == LikeStatus.DISLIKE) {
+                                (targetSong ?: findKnownSong(videoId))?.let(SessionTasteFeedback::recordDislike)
+                            }
+                            dropFromLikedLists(videoId)
                         }
-                        prependToLikedLists(videoId, targetSong)
+                        // Clearing the heart means forgetting the song, not
+                        // demoting it — see [forgetFromLibrary].
+                        val unliked = prevConfirmed == LikeStatus.LIKE &&
+                            target == LikeStatus.INDIFFERENT
+                        if (unliked) forgetFromLibrary(videoId)
+                        if (desiredLikeStatuses.remove(videoId, target)) break
                     } else {
-                        if (target == LikeStatus.DISLIKE) {
-                            (targetSong ?: findKnownSong(videoId))?.let(SessionTasteFeedback::recordDislike)
+                        if (desiredLikeStatuses.remove(videoId, target)) {
+                            LikeState.set(videoId, confirmedStatus)
+                            break
                         }
-                        dropFromLikedLists(videoId)
                     }
-                    // Clearing the heart means forgetting the song, not
-                    // demoting it — see [forgetFromLibrary].
-                    val unliked = prevConfirmed == LikeStatus.LIKE &&
-                        target == LikeStatus.INDIFFERENT
-                    if (unliked) forgetFromLibrary(videoId)
-                    if (desiredLikeStatuses.remove(videoId, target)) {
-                        pendingLikeSongs.remove(videoId)
-                        break
-                    }
-                } else {
-                    if (desiredLikeStatuses.remove(videoId, target)) {
-                        LikeState.set(videoId, confirmedStatus)
-                        pendingLikeSongs.remove(videoId)
-                        break
-                    }
+                }
+            } finally {
+                if (!desiredLikeStatuses.containsKey(videoId) || identity != listenerKey()) {
+                    pendingLikeSongs.remove(videoId)
                 }
             }
         }
@@ -900,24 +902,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        val library = (_library.value as? UiState.Success)?.data
-        if (library != null && library.likedSongs.none { it.videoId == videoId }) {
-            _library.value = UiState.Success(
-                library.copy(likedSongs = listOf(resolved) + library.likedSongs),
-            )
+        _library.update { state ->
+            val library = (state as? UiState.Success)?.data
+            if (library == null || library.likedSongs.any { it.videoId == videoId }) state
+            else UiState.Success(library.copy(likedSongs = listOf(resolved) + library.likedSongs))
         }
-        _detailStack.value = _detailStack.value.map { page ->
-            if (page.browseId != YtMusicRepository.LIKED_MUSIC) return@map page
-            val songs = (page.songs as? UiState.Success)?.data ?: return@map page
-            if (songs.any { it.videoId == videoId }) return@map page
-            val newestRank = songs.mapIndexed { i, entry ->
-                entry.playlistAddedOrdinal ?: (songs.size - i).toLong()
-            }.maxOrNull() ?: 0L
-            page.copy(
-                songs = UiState.Success(
-                    listOf(resolved.copy(playlistAddedOrdinal = newestRank + 1L)) + songs,
-                ),
-            )
+        _detailStack.update { stack ->
+            stack.map { page ->
+                if (page.browseId != YtMusicRepository.LIKED_MUSIC) return@map page
+                val songs = (page.songs as? UiState.Success)?.data ?: return@map page
+                if (songs.any { it.videoId == videoId }) return@map page
+                val newestRank = songs.mapIndexed { i, entry ->
+                    entry.playlistAddedOrdinal ?: (songs.size - i).toLong()
+                }.maxOrNull() ?: 0L
+                page.copy(
+                    songs = UiState.Success(
+                        listOf(resolved.copy(playlistAddedOrdinal = newestRank + 1L)) + songs,
+                    ),
+                )
+            }
         }
         if (listener != null) {
             PlaylistSnapshotCache.recordLocalEdit(
@@ -937,18 +940,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * any open Liked Music page, and the durable VLLM snapshot cache + pending ledger.
      */
     private fun dropFromLikedLists(videoId: String) {
-        val library = (_library.value as? UiState.Success)?.data
-        if (library != null && library.likedSongs.any { it.videoId == videoId }) {
-            _library.value = UiState.Success(
-                library.copy(likedSongs = library.likedSongs.filterNot { it.videoId == videoId }),
-            )
+        _library.update { state ->
+            val library = (state as? UiState.Success)?.data
+            if (library == null || library.likedSongs.none { it.videoId == videoId }) state
+            else UiState.Success(library.copy(likedSongs = library.likedSongs.filterNot { it.videoId == videoId }))
         }
-        _detailStack.value = _detailStack.value.map { page ->
-            val songs = (page.songs as? UiState.Success)?.data
-            if (page.browseId != YtMusicRepository.LIKED_MUSIC || songs == null) {
-                page
-            } else {
-                page.copy(songs = UiState.Success(songs.filterNot { it.videoId == videoId }))
+        _detailStack.update { stack ->
+            stack.map { page ->
+                val songs = (page.songs as? UiState.Success)?.data
+                if (page.browseId != YtMusicRepository.LIKED_MUSIC || songs == null) {
+                    page
+                } else {
+                    page.copy(songs = UiState.Success(songs.filterNot { it.videoId == videoId }))
+                }
             }
         }
         playlistCacheListener()?.let { listener ->

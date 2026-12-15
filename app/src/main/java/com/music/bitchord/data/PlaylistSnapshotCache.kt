@@ -128,8 +128,19 @@ object PlaylistSnapshotCache {
     fun pendingRemoved(videoId: String, setVideoId: String? = null): PendingPlaylistMutation.Removed =
         PendingPlaylistMutation.Removed(videoId = videoId, setVideoId = setVideoId, confirmedAtMs = nowMonoMs())
 
+    private fun pruneExpiredPendingLocked(nowMs: Long) {
+        val iter = pendingMutations.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            val live = entry.value.filterValues { (nowMs - it.confirmedAtMs) in 0L..PENDING_MUTATION_TTL_MS }
+            if (live.isEmpty()) iter.remove()
+            else if (live.size != entry.value.size) entry.setValue(live)
+        }
+    }
+
     private fun recordPending(key: Key, mutation: PendingPlaylistMutation) {
         synchronized(pendingLock) {
+            pruneExpiredPendingLocked(nowMonoMs())
             val current = pendingMutations[key].orEmpty()
             pendingMutations[key] = recordPendingMutation(current, mutation)
         }
@@ -214,9 +225,10 @@ object PlaylistSnapshotCache {
         }
     }
 
-    /** Clears in-memory playlist snapshots under memory pressure; disk cache stays intact. */
+    /** Clears in-memory playlist snapshots under memory pressure; disk cache and live pending mutations stay intact. */
     fun trimMemory() {
         synchronized(memoryLock) { memory.clear() }
+        synchronized(pendingLock) { pruneExpiredPendingLocked(nowMonoMs()) }
     }
 
     private fun memoryGet(key: Key): Snapshot? = synchronized(memoryLock) { memory[key] }
