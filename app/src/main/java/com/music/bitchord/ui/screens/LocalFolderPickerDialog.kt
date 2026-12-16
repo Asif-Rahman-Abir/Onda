@@ -144,8 +144,15 @@ internal fun LocalFolderPickerDialog(
         runCatching {
             context.contentResolver.takePersistableUriPermission(
                 treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
             )
+        }.onFailure {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
         }
         val uriStr = treeUri.toString()
         val label = LocalMediaRepository.selectedFolderLabel(uriStr) ?: uriStr
@@ -851,6 +858,7 @@ private fun FolderBrowserPane(
  */
 internal object LocalMusicDialogRequests {
     val editTagsTarget = kotlinx.coroutines.flow.MutableStateFlow<com.music.bitchord.data.model.Song?>(null)
+    val songTagsUpdated = kotlinx.coroutines.flow.MutableSharedFlow<com.music.bitchord.data.model.Song>(extraBufferCapacity = 4)
     val artworkTarget = kotlinx.coroutines.flow.MutableStateFlow<com.music.bitchord.ui.components.ArtworkEditRequest?>(null)
     val playlistCoverTarget = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val deleteDeviceTargets = kotlinx.coroutines.flow.MutableStateFlow<List<com.music.bitchord.data.model.Song>>(emptyList())
@@ -906,6 +914,7 @@ internal fun LocalMusicEffectsAndDialogs(
     onDismissClearConfirm: () -> Unit,
     onRequestStorageForScan: (LocalMusicScanMode, List<LocalScanFolder>, List<LocalScanFolder>) -> Unit,
     onSongsDeleted: (List<com.music.bitchord.data.model.Song>) -> Unit = {},
+    onSongTagsUpdated: (com.music.bitchord.data.model.Song) -> Unit = {},
     onArtworkUpdated: (List<com.music.bitchord.data.model.Song>) -> Unit = {},
     onNotice: (String) -> Unit = {},
 ) {
@@ -975,6 +984,10 @@ internal fun LocalMusicEffectsAndDialogs(
         }
     }
 
+    val currentOnSongTagsUpdated by androidx.compose.runtime.rememberUpdatedState(onSongTagsUpdated)
+    LaunchedEffect(Unit) {
+        LocalMusicDialogRequests.songTagsUpdated.collect { currentOnSongTagsUpdated(it) }
+    }
     LaunchedEffect(Unit) {
         LocalStorageVolumes.volumeChanges(context).collect {
             kotlinx.coroutines.delay(1_000)
@@ -1074,7 +1087,7 @@ internal fun LocalMusicEffectsAndDialogs(
     editTagsTarget?.let { target ->
         com.music.bitchord.ui.components.LocalTagEditorDialog(
             song = target,
-            onSaved = {},
+            onSaved = onSongTagsUpdated,
             onChangeArtwork = { LocalMusicDialogRequests.openSongArtwork(target) },
             onDismiss = { LocalMusicDialogRequests.editTagsTarget.value = null },
         )

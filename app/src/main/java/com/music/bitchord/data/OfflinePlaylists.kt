@@ -118,7 +118,12 @@ object OfflinePlaylists {
             list.map { playlist ->
                 if (!playlist.isLiked) return@map playlist
                 val rest = playlist.songs.filterNot { it.localUri == key }
-                playlist.copy(songs = if (nowLiked) listOf(song.stored()) + rest else rest)
+                val nextRank = (rest.mapIndexed { i, s ->
+                    s.playlistAddedOrdinal ?: (rest.size - i).toLong()
+                }.maxOrNull() ?: 0L) + 1L
+                playlist.copy(
+                    songs = if (nowLiked) listOf(song.stored(nextRank)) + rest else rest,
+                )
             }
         }
         return nowLiked
@@ -136,7 +141,8 @@ object OfflinePlaylists {
     }
 
     internal fun distinctPlaylistSongs(songs: List<Song>): List<Song> =
-        songs.filter { it.localUri != null }.distinctBy { it.playlistKey() }.map { it.stored() }
+        songs.filter { it.localUri != null }.distinctBy { it.playlistKey() }
+            .mapIndexed { index, s -> s.stored(s.playlistAddedOrdinal ?: (index + 1).toLong()) }
 
     private fun Song.playlistKey(): String =
         if (clipStartMs != null || clipEndMs != null) {
@@ -159,10 +165,18 @@ object OfflinePlaylists {
             list.map { playlist ->
                 if (playlist.id !in ids) return@map playlist
                 val known = playlist.songs.mapTo(HashSet()) { it.playlistKey() }
-                val fresh = incoming.filter { known.add(it.playlistKey()) }.map { it.stored() }
-                if (fresh.isEmpty()) {
+                val maxRank = playlist.songs.mapIndexed { i, s ->
+                    s.playlistAddedOrdinal ?: if (playlist.isLiked) (playlist.songs.size - i).toLong() else (i + 1).toLong()
+                }.maxOrNull() ?: 0L
+                val rawFresh = incoming.filter { known.add(it.playlistKey()) }
+                if (rawFresh.isEmpty()) {
                     alreadyThere++
                     return@map playlist
+                }
+                val fresh = if (playlist.isLiked) {
+                    rawFresh.mapIndexed { i, s -> s.stored(maxRank + (rawFresh.size - i).toLong()) }
+                } else {
+                    rawFresh.mapIndexed { i, s -> s.stored(maxRank + (i + 1).toLong()) }
                 }
                 added++
                 // Liked keeps its newest first, as a like from the menu does.
@@ -314,6 +328,41 @@ object OfflinePlaylists {
         return result
     }
 
+    /** Updates matching track metadata across all offline playlists (including Local Liked). */
+    fun updateSongMetadata(updated: Song) {
+        val targetUri = updated.localUri
+        val targetId = updated.videoId
+        mutate { list ->
+            list.map { playlist ->
+                var changed = false
+                val nextSongs = playlist.songs.map { s ->
+                    val matches = if (updated.clipStartMs != null || s.clipStartMs != null) {
+                        s.videoId == targetId
+                    } else {
+                        s.videoId == targetId || (targetUri != null && s.localUri == targetUri)
+                    }
+                    if (matches) {
+                        val patched = s.copy(
+                            title = updated.title,
+                            artist = updated.artist,
+                            albumName = updated.albumName,
+                            localAlbumArtist = updated.localAlbumArtist,
+                            trackNumber = updated.trackNumber,
+                            localDiscNumber = updated.localDiscNumber,
+                            localGenre = updated.localGenre,
+                            localYear = updated.localYear,
+                        )
+                        if (patched != s) changed = true
+                        patched
+                    } else {
+                        s
+                    }
+                }
+                if (changed) playlist.copy(songs = nextSongs) else playlist
+            }
+        }
+    }
+
     private inline fun mutate(change: (List<OfflinePlaylist>) -> List<OfflinePlaylist>) {
         synchronized(lock) { publish(change(_playlists.value)) }
     }
@@ -331,7 +380,7 @@ object OfflinePlaylists {
      * up on its way through the player are left behind: they describe where it
      * was played from last, not the file.
      */
-    private fun Song.stored(): Song = Song(
+    private fun Song.stored(addedOrdinal: Long? = playlistAddedOrdinal): Song = Song(
         videoId = videoId,
         title = title,
         artist = artist,
@@ -340,6 +389,7 @@ object OfflinePlaylists {
         artistId = artistId,
         albumId = albumId,
         albumName = albumName,
+        playlistAddedOrdinal = addedOrdinal,
         localUri = localUri,
         localPath = localPath,
         localDateAddedSeconds = localDateAddedSeconds,
@@ -356,10 +406,19 @@ object OfflinePlaylists {
             (0 until array.length()).map { i ->
                 val obj = array.getJSONObject(i)
                 val songs = obj.getJSONArray("songs")
+                val id = obj.getString("id")
+                val rawSongs = (0 until songs.length()).mapNotNull { songFrom(songs.getJSONObject(it)) }
+                val newestFirst = id == LIKED_ID
+                val datedSongs = if (rawSongs.any { it.playlistAddedOrdinal == null }) {
+                    rawSongs.mapIndexed { idx, s ->
+                        val fallback = if (newestFirst) (rawSongs.size - idx).toLong() else (idx + 1).toLong()
+                        s.copy(playlistAddedOrdinal = s.playlistAddedOrdinal ?: fallback)
+                    }
+                } else rawSongs
                 OfflinePlaylist(
-                    id = obj.getString("id"),
+                    id = id,
                     title = obj.optString("title"),
-                    songs = (0 until songs.length()).mapNotNull { songFrom(songs.getJSONObject(it)) },
+                    songs = datedSongs,
                     sourceKey = obj.optString("sourceKey").takeIf { it.isNotEmpty() },
                     sourceModifiedMs = if (obj.has("sourceModifiedMs") && !obj.isNull("sourceModifiedMs")) {
                         obj.optLong("sourceModifiedMs")
@@ -428,6 +487,7 @@ object OfflinePlaylists {
         putOpt("albumName", albumName)
         putOpt("localUri", localUri)
         putOpt("localPath", localPath)
+        playlistAddedOrdinal?.let { put("addedOrd", it) }
         localDateAddedSeconds?.let { put("added", it) }
         localDateModifiedSeconds?.let { put("modified", it) }
         trackNumber?.let { put("track", it) }
@@ -449,6 +509,7 @@ object OfflinePlaylists {
             albumName = obj.text("albumName"),
             localUri = uri,
             localPath = obj.text("localPath"),
+            playlistAddedOrdinal = if (obj.has("addedOrd")) obj.getLong("addedOrd") else null,
             localDateAddedSeconds = if (obj.has("added")) obj.getLong("added") else null,
             localDateModifiedSeconds = if (obj.has("modified")) obj.getLong("modified") else null,
             trackNumber = if (obj.has("track")) obj.getInt("track") else null,
@@ -467,7 +528,7 @@ fun OfflinePlaylist.toGroup(): LocalGroup = LocalGroup(
     browseId = browseId,
     title = title,
     subtitle = "",
-    thumbnailUrl = if (isLiked) null else (customCoverUrl() ?: songs.firstNotNullOfOrNull { it.thumbnailUrl }),
+    thumbnailUrl = if (isLiked) null else (customCoverUrl() ?: LocalGroups.bestCover(songs)),
     type = com.music.bitchord.data.model.BrowseType.PLAYLIST,
     songs = songs,
 )

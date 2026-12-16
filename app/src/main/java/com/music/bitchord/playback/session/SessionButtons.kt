@@ -222,19 +222,34 @@ internal class SessionButtons(host: SessionButtonsHost) : SessionButtonsHost by 
         // the optimistic state with YouTube in the background.
         LikeState.set(videoId, target)
         refreshCustomLayouts()
-        val currentSong = player?.currentMediaItem?.toSong()?.takeIf { it.videoId == videoId }
+        val currentSong = player?.currentMediaItem?.toSong()
+            ?.takeIf { it.videoId == videoId }
+            ?.copy(setVideoId = null, playlistAddedOrdinal = null)
         favoriteActionJob = scope.launch {
             YtMusicRepository.rate(videoId, target)
                 .onSuccess {
-                    com.music.bitchord.data.PlaylistSnapshotCache.mutateActive(
-                        context,
-                        YtMusicRepository.LIKED_MUSIC,
-                    ) { rows ->
-                        if (target == LikeStatus.LIKE) {
-                            if (currentSong == null || rows.any { it.videoId == videoId }) rows
-                            else listOf(currentSong) + rows
-                        } else {
-                            rows.filterNot { it.videoId == videoId }
+                    val mutation = if (target == LikeStatus.LIKE && currentSong != null) {
+                        com.music.bitchord.data.PlaylistSnapshotCache.pendingAdded(
+                            currentSong,
+                            com.music.bitchord.data.playlist.PlaylistInsertPosition.HEAD,
+                        )
+                    } else if (target != LikeStatus.LIKE) {
+                        com.music.bitchord.data.PlaylistSnapshotCache.pendingRemoved(videoId)
+                    } else {
+                        null
+                    }
+                    if (mutation != null) {
+                        com.music.bitchord.data.PlaylistSnapshotCache.recordLocalEditActive(
+                            context,
+                            YtMusicRepository.LIKED_MUSIC,
+                            mutation,
+                        ) { rows ->
+                            if (target == LikeStatus.LIKE) {
+                                if (currentSong == null || rows.any { it.videoId == videoId }) rows
+                                else listOf(currentSong) + rows
+                            } else {
+                                rows.filterNot { it.videoId == videoId }
+                            }
                         }
                     }
                 }

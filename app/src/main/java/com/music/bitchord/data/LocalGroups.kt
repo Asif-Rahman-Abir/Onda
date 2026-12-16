@@ -234,7 +234,10 @@ object LocalGroups {
                 subtitle = collection.subtitle.ifBlank {
                     if (collection.playlist) "" else collection.songs.firstOrNull()?.artist.orEmpty()
                 },
-                thumbnailUrl = collection.thumbnailUrl,
+                thumbnailUrl = collection.thumbnailUrl
+                    ?.takeIf(String::isNotBlank)
+                    ?.takeUnless(LocalArtwork::isKnownMissing)
+                    ?: bestCover(collection.songs),
                 type = if (collection.playlist) BrowseType.PLAYLIST else BrowseType.ALBUM,
                 songs = collection.songs,
                 downloadId = collection.id,
@@ -610,6 +613,7 @@ object LocalGroups {
         groupTabCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
         sortedGroupTabCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
         sortedSongsCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
+        collageCoversCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
         groupByIdCache.entries.removeIf { it.value.first != activePrefix }
     }
 
@@ -642,7 +646,7 @@ object LocalGroups {
         limit: Int = 4,
     ): List<String> {
         val key = listScopedKey(group.songs, "${group.browseId}:$byDateAdded:$limit")
-        collageCoversCache[key]?.let { return it }
+        collageCoversCache[key]?.takeIf { cached -> cached.none(LocalArtwork::isKnownMissing) }?.let { return it }
         val covers = latestUniqueCovers(
             songs = group.songs,
             newestFirst = false,

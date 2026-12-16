@@ -753,8 +753,8 @@ object LocalMediaRepository {
         // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP3/MP4) so embedded tags,
         // lossless specs, ReplayGain tags, and missing genre/year/sample-rate fields are indexed.
         val readHeader = ext in setOf(
-            "flac", "wav", "aiff", "aif", "dsf", "alac", "m4a",
-            "mp3", "ogg", "oga", "opus", "mp4", "aac",
+            "flac", "wav", "aiff", "aif", "dsf", "dff", "alac", "m4a", "m4b",
+            "mp3", "ogg", "oga", "opus", "mp4", "aac", "wv", "ape", "webm", "mka",
         )
         val file = song.localPath?.let(::File)?.takeIf { it.canRead() }
         val fast = if (readHeader && file != null) FastAudioTagReader.readFile(file) else null
@@ -797,21 +797,22 @@ object LocalMediaRepository {
         val embeddedYear = fast?.year?.takeIf { it in 1000..2999 }
         val embeddedTrack = fast?.trackNumber?.takeIf { it > 0 }
         val embeddedDisc = fast?.discNumber?.takeIf { it > 0 }
+        val authoritative = fast?.hasMetadataBlock == true
         return song.copy(
             title = embeddedTitle ?: song.title,
             artist = embeddedArtist ?: song.artist,
-            albumName = embeddedAlbum ?: song.albumName,
-            localAlbumArtist = embeddedAlbumArtist ?: song.localAlbumArtist,
-            trackNumber = embeddedTrack ?: song.trackNumber,
-            localDiscNumber = embeddedDisc ?: song.localDiscNumber,
+            albumName = if (authoritative) embeddedAlbum else (embeddedAlbum ?: song.albumName),
+            localAlbumArtist = if (authoritative) embeddedAlbumArtist else (embeddedAlbumArtist ?: song.localAlbumArtist),
+            trackNumber = if (authoritative) embeddedTrack else (embeddedTrack ?: song.trackNumber),
+            localDiscNumber = if (authoritative) embeddedDisc else (embeddedDisc ?: song.localDiscNumber),
             sourceHiRes = hiRes,
             localSampleRateHz = sr,
             localBitsPerSample = bps,
             localChannels = ch,
             localFormat = formatLabel ?: song.localFormat,
             localFileSizeBytes = sizeBytes.takeIf { it > 0L } ?: song.localFileSizeBytes,
-            localGenre = embeddedGenre ?: song.localGenre,
-            localYear = embeddedYear ?: song.localYear,
+            localGenre = if (authoritative) embeddedGenre else (embeddedGenre ?: song.localGenre),
+            localYear = if (authoritative) embeddedYear else (embeddedYear ?: song.localYear),
             localReplayGainTrackDb = song.localReplayGainTrackDb ?: fast?.replayGainTrackDb,
             localReplayGainAlbumDb = song.localReplayGainAlbumDb ?: fast?.replayGainAlbumDb,
             localReplayGainTrackPeak = song.localReplayGainTrackPeak ?: fast?.replayGainTrackPeak,
@@ -1247,8 +1248,8 @@ object LocalMediaRepository {
                 albumName = cursor.getString(album).cleanTag(),
                 localUri = contentUri,
                 localPath = cursor.getString(data),
-                localDateAddedSeconds = cursor.getLong(dateAdded),
-                localDateModifiedSeconds = cursor.getLong(dateModified),
+                localDateAddedSeconds = cursor.getLong(dateAdded).takeIf { it > 0L },
+                localDateModifiedSeconds = cursor.getLong(dateModified).takeIf { it > 0L },
                 localFileSizeBytes = size.takeIf { it >= 0 && !cursor.isNull(it) }?.let { cursor.getLong(it).takeIf { b -> b > 0L } },
                 trackNumber = trackNumber,
                 localAlbumArtist = albumArtist.takeIf { it >= 0 }?.let { cursor.getString(it).cleanTag() },

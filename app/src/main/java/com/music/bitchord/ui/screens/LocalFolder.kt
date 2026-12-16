@@ -111,6 +111,7 @@ import com.music.bitchord.data.LocalGroup
 import com.music.bitchord.data.LocalGroups
 import com.music.bitchord.data.LocalStorageVolumes
 import com.music.bitchord.data.OfflinePlaylists
+import com.music.bitchord.data.sortedLocalGroups
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.CARD_ART_PX
 import com.music.bitchord.data.model.ROW_ART_PX
@@ -498,7 +499,7 @@ fun rememberLocalFolderGroups(
                 singlesTitle,
             )
             LocalFolderTab.PLAYLISTS -> {
-                val base = if (hiResOnly) {
+                if (hiResOnly) {
                     playlists.mapNotNull { g ->
                         val hiResSongs = g.songs.filter { it.sourceHiRes }
                         if (hiResSongs.isEmpty()) null else g.copy(songs = hiResSongs)
@@ -506,7 +507,6 @@ fun rememberLocalFolderGroups(
                 } else {
                     playlists
                 }
-                base.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
             }
             LocalFolderTab.FOLDERS -> LocalGroups.folderRootsOf(groupRoot, tracks, volumeLabels, externalFallback)
         }
@@ -576,6 +576,7 @@ fun rememberLocalFolderGroups(
             val term = com.music.bitchord.data.SearchTerm(query)
             LocalGroups.foldersOf(groupRoot, pending.first, volumeLabels, externalFallback)
                 .filter { term.matches(it.title) || term.matches(it.subtitle) }
+                .sortedLocalGroups(sort, alphabetFor(tab))
         } else {
             val base = sortedFor(tab, pending, sort)
             if (query.isBlank()) base else {
@@ -1722,7 +1723,7 @@ private fun LocalGroup.albumSubtitle(): String {
  */
 @Composable
 private fun LocalGroup.coverArt(): String? {
-    if (!thumbnailUrl.isNullOrBlank()) return thumbnailUrl
+    thumbnailUrl?.takeIf { it.isNotBlank() && !LocalArtwork.isKnownMissing(it) }?.let { return it }
     val localBest = remember(songs) { LocalGroups.bestCover(songs) }
     if (localBest != null) return localBest
     val first = songs.firstOrNull() ?: return null
@@ -1807,6 +1808,9 @@ private fun AlbumGridCard(
                     covers = collage,
                     decodePx = 192,
                     modifier = Modifier.fillMaxSize(),
+                    fallback = {
+                        CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize())
+                    },
                 )
                 else -> {
                     CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize())
@@ -1899,6 +1903,9 @@ private fun AlbumRow(
                     covers = collage,
                     decodePx = 128,
                     modifier = Modifier.fillMaxSize(),
+                    fallback = {
+                        CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize(), iconFraction = 0.46f)
+                    },
                 )
                 else -> {
                     CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize(), iconFraction = 0.46f)

@@ -25,7 +25,7 @@ object FastAudioTagReader {
      * gains new formats, tags, or audio-spec extraction so cached libraries
      * automatically refresh without wiping user data.
      */
-    const val SCHEMA_VERSION: Int = 3
+    const val SCHEMA_VERSION: Int = 4
 
     data class FastTags(
         val title: String? = null,
@@ -44,6 +44,8 @@ object FastAudioTagReader {
         val replayGainAlbumDb: Float? = null,
         val replayGainTrackPeak: Float? = null,
         val replayGainAlbumPeak: Float? = null,
+        /** True when a real container metadata block (VORBIS_COMMENT, ID3v2, MP4 ilst, APEv2, etc.) was read. */
+        val hasMetadataBlock: Boolean = false,
     )
 
     private val LOSSLESS_EXTENSIONS = setOf("flac", "wav", "aiff", "aif", "wv", "ape", "alac", "dsf", "dff")
@@ -70,7 +72,15 @@ object FastAudioTagReader {
             when (ext) {
                 "flac" -> readFlacFile(file)
                 "mp3" -> readMp3File(file)
-                "m4a", "mp4", "alac", "aac" -> readMp4File(file)
+                "m4a", "mp4", "alac", "m4b" -> readMp4File(file)
+                "aac" -> readMp4File(file) ?: readMp3File(file)
+                "wav" -> com.music.bitchord.data.tags.ExtendedFastTagReaders.readWavFile(file)
+                "aiff", "aif" -> com.music.bitchord.data.tags.ExtendedFastTagReaders.readAiffFile(file)
+                "dsf" -> com.music.bitchord.data.tags.ExtendedFastTagReaders.readDsfFile(file)
+                "dff" -> com.music.bitchord.data.tags.ExtendedFastTagReaders.readDffFile(file)
+                "wv", "ape" -> com.music.bitchord.data.tags.ExtendedFastTagReaders.readApeV2File(file)
+                "ogg", "oga", "opus" -> com.music.bitchord.data.tags.ExtendedFastTagReaders.readOggFile(file)
+                "webm", "mka" -> com.music.bitchord.data.tags.ExtendedFastTagReaders.readWebmFile(file)
                 else -> FileInputStream(file).use { fis ->
                     BufferedInputStream(fis, 16 * 1024).use { bis ->
                         readStream(bis, ext, file.length())
@@ -435,10 +445,11 @@ object FastAudioTagReader {
             replayGainAlbumDb = rgAlbumDb,
             replayGainTrackPeak = rgTrackPeak,
             replayGainAlbumPeak = rgAlbumPeak,
+            hasMetadataBlock = gotVorbis,
         )
     }
 
-    private fun parseVorbisComment(data: ByteArray): Map<String, String> {
+    internal fun parseVorbisComment(data: ByteArray): Map<String, String> {
         val result = HashMap<String, String>()
         var offset = 0
         if (data.size < 8) return result
@@ -624,9 +635,10 @@ object FastAudioTagReader {
         }
 
         val year = primaryYear ?: fallbackYear
+        val hasId3 = audioOffset > 0L
         if (title == null && artist == null && album == null && albumArtist == null &&
             genre == null && year == null && sampleRateHz == null &&
-            rgTrackDb == null && rgAlbumDb == null
+            rgTrackDb == null && rgAlbumDb == null && !hasId3
         ) return null
         FastTags(
             title = title,
@@ -643,6 +655,7 @@ object FastAudioTagReader {
             replayGainAlbumDb = rgAlbumDb,
             replayGainTrackPeak = rgTrackPeak,
             replayGainAlbumPeak = rgAlbumPeak,
+            hasMetadataBlock = hasId3,
         )
     }
 
@@ -1239,6 +1252,7 @@ object FastAudioTagReader {
                 replayGainAlbumDb = rgAlbumDb,
                 replayGainTrackPeak = rgTrackPeak,
                 replayGainAlbumPeak = rgAlbumPeak,
+                hasMetadataBlock = true,
             )
         }
 
@@ -1314,6 +1328,7 @@ object FastAudioTagReader {
             replayGainAlbumDb = tags?.replayGainAlbumDb,
             replayGainTrackPeak = tags?.replayGainTrackPeak,
             replayGainAlbumPeak = tags?.replayGainAlbumPeak,
+            hasMetadataBlock = tags != null,
         )
     }
 
@@ -1713,7 +1728,7 @@ object FastAudioTagReader {
 
     // ── Byte helpers ──────────────────────────────────────────────────────
 
-    private fun parseExtended80(data: ByteArray, offset: Int): Double {
+    internal fun parseExtended80(data: ByteArray, offset: Int): Double {
         if (offset + 10 > data.size) return 0.0
         val exp = ((data[offset].toInt() and 0x7F) shl 8) or (data[offset + 1].toInt() and 0xFF)
         var mantissa = 0L
@@ -1728,7 +1743,7 @@ object FastAudioTagReader {
         return mantissaDouble * Math.pow(2.0, unbiased.toDouble())
     }
 
-    private fun parseNumber(raw: String?): Int? {
+    internal fun parseNumber(raw: String?): Int? {
         val head = raw?.substringBefore('/')?.trim() ?: return null
         return head.toIntOrNull()?.takeIf { it in 1..999 }
     }

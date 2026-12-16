@@ -1074,7 +1074,10 @@ internal fun SheetTrackHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = song.artworkAt(ROW_ART_PX),
+            model = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                song.artworkAt(ROW_ART_PX),
+                ROW_ART_PX,
+            ),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier

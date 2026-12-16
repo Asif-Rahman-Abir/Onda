@@ -405,9 +405,10 @@ fun TvArtwork(
             tint = Color.White.copy(alpha = 0.22f),
             modifier = Modifier.fillMaxSize(0.34f),
         )
-        if (!model.isNullOrBlank()) {
+        val request = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(model, px)
+        if (request != null) {
             AsyncImage(
-                model = model,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

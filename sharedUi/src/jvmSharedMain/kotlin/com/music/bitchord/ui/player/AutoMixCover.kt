@@ -301,7 +301,10 @@ fun rememberMiniAutoMixArtwork(
     return { model, modifier ->
         AutoMixCover(cover.framesFor(occurrence, gate), modifier, blur = false) { artworkModifier ->
             AsyncImage(
-                model = model,
+                model = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                    model,
+                    com.music.bitchord.data.model.ROW_ART_PX,
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onSuccess = { state ->

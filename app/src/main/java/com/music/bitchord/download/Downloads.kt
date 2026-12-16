@@ -1247,6 +1247,44 @@ object Downloads {
     private val recordLock = Any()
 
     /**
+     * Propagates edited tag metadata into persisted download records so downloaded tracks
+     * reflect tag edits immediately without waiting for a rescan.
+     */
+    internal fun updateSavedSongMetadata(updated: Song) {
+        val targetUri = updated.localUri
+        val targetId = updated.videoId
+        var anyChanged = false
+        val updatedMeta = _savedMetadata.updateAndGet { map ->
+            var localChanged = false
+            val next = map.mapValues { (k, meta) ->
+                if (k == targetId || (targetUri != null && meta.uri == targetUri)) {
+                    val patched = meta.copy(
+                        title = updated.title,
+                        artist = updated.artist,
+                        albumName = updated.albumName,
+                    )
+                    if (patched != meta) localChanged = true
+                    patched
+                } else {
+                    meta
+                }
+            }
+            if (localChanged) {
+                anyChanged = true
+                next
+            } else {
+                map
+            }
+        }
+        if (!anyChanged || !::prefs.isInitialized) return
+        synchronized(recordLock) {
+            prefs.edit()
+                .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, updatedMeta))
+                .apply()
+        }
+    }
+
+    /**
      * Extracts `(sampleRateHz, bitsPerSample)` from a persisted [downloadFormat] badge
      * such as `"FLAC • 96 kHz • 24-bit"`, `"OPUS • 48 kHz"`, or `"AAC • 44.1 kHz"`.
      */

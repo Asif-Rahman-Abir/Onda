@@ -110,7 +110,10 @@ internal fun LocalSongInfoDialog(
     if (editingTags) {
         LocalTagEditorDialog(
             song = currentSong,
-            onSaved = { updated -> currentSong = updated },
+            onSaved = { updated ->
+                currentSong = updated
+                com.music.bitchord.ui.screens.LocalMusicDialogRequests.songTagsUpdated.tryEmit(updated)
+            },
             onDismiss = { editingTags = false },
         )
     }
