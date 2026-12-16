@@ -138,6 +138,7 @@ export function computeJumpOrder(tiers: readonly QueueTier[], currentIndex: numb
       const crossedUser = between('user');
       if (!crossedUser.length) return { isPureSeek: true, order: identity, newIndex: targetIndex, promoteTarget: false };
       const bypassedContext = between('context');
+      const crossedAppend = between('append');
       const after = targetIndex + 1;
       const order = [
         ...history,
@@ -146,6 +147,7 @@ export function computeJumpOrder(tiers: readonly QueueTier[], currentIndex: numb
         ...crossedUser,
         ...where(after, 'user'),
         ...where(after, 'context'),
+        ...crossedAppend,
         ...where(after, 'append'),
         ...where(after, 'autoplay'),
       ];

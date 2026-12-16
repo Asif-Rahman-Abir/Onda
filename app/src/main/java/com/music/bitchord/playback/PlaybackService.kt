@@ -959,6 +959,7 @@ class PlaybackService : MediaLibraryService() {
         localPlayer = { player },
         resolve = ::resolveForCast,
         say = { message -> Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show() },
+        onStationPivot = { queue.clearBoundedContext() },
     )
 
     /**
@@ -967,7 +968,7 @@ class PlaybackService : MediaLibraryService() {
      * [WearBridge.createSpeaker].
      */
     private val watchSpeaker by lazy {
-        WearBridge.createSpeaker(this, scope, localPlayer = { player }, onChanged = { publishWidgetState() })
+        WearBridge.createSpeaker(this, scope, localPlayer = { player }, onChanged = { publishWidgetState() }, onStationPivot = { queue.clearBoundedContext() })
     }
 
     /** Every remote speaker, as the one the session player reports. */

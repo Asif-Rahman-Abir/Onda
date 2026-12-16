@@ -213,15 +213,17 @@ object QueueTimeline {
                 } else {
                     val precedingHistory = (0..currentIndex).toList()
                     val bypassedContext = (currentIndex + 1 until targetIndex).filter { tiers[it] == QueueTier.CONTEXT }
+                    val crossedAppend = (currentIndex + 1 until targetIndex).filter { tiers[it] == QueueTier.APPEND_QUEUE }
                     val target = listOf(targetIndex)
                     val followingUserQueue = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.USER_QUEUE }
                     val allUpcomingUserQueue = crossedUserQueue + followingUserQueue
                     val followingContext = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.CONTEXT }
                     val followingAppend = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.APPEND_QUEUE }
+                    val allUpcomingAppend = crossedAppend + followingAppend
                     val followingAutoplay = (targetIndex + 1 until tiers.size).filter { tiers[it] == QueueTier.AUTOPLAY }
 
                     val order = precedingHistory + bypassedContext + target +
-                        allUpcomingUserQueue + followingContext + followingAppend + followingAutoplay
+                        allUpcomingUserQueue + followingContext + allUpcomingAppend + followingAutoplay
                     val newTarget = precedingHistory.size + bypassedContext.size
                     JumpOrderPlan(isPureSeek = false, newOrderIndices = order, newTargetIndex = newTarget)
                 }

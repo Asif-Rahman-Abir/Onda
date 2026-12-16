@@ -177,12 +177,17 @@ private fun SessionQueue.syncReorderedPlaylist(
             ?.let(::normalizePlaylistBrowseId)
         srcId == null || srcId == normalizedTarget
     }
-    if (contextPositions.size < 2) return false
-    val sortedContext: List<MediaItem> = contextPositions
-        .map { upcoming[it] }
-        .sortedBy { orderRank[it.mediaId] ?: Int.MAX_VALUE }
+    // Sort CONTEXT positions within each Repeat-All cycle independently so active-cycle and
+    // next-cycle slices never interleave or cross APPEND_QUEUE items between cycles.
     val rebuilt = upcoming.toMutableList()
-    contextPositions.forEachIndexed { slot, pos -> rebuilt[pos] = sortedContext[slot] }
+    val positionsByCycle = contextPositions.groupBy { upcoming[it].contextCycleId }
+    positionsByCycle.values.forEach { cyclePositions ->
+        if (cyclePositions.size < 2) return@forEach
+        val sortedCycle: List<MediaItem> = cyclePositions
+            .map { upcoming[it] }
+            .sortedBy { orderRank[it.mediaId] ?: Int.MAX_VALUE }
+        cyclePositions.forEachIndexed { slot, pos -> rebuilt[pos] = sortedCycle[slot] }
+    }
 
     // Synchronize the full boundedContextWindow (both materialized and unmaterialized tracks)
     // before mutating ExoPlayer so top-ups, shuffle toggles, and Repeat-All reflect the new order.

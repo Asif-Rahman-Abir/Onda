@@ -80,6 +80,7 @@ class CastPlayback(
     private val localPlayer: () -> ExoPlayer?,
     private val resolve: suspend (MediaItem) -> CastStream?,
     private val say: (Int) -> Unit,
+    private val onStationPivot: () -> Unit = {},
 ) : RemoteSpeaker {
     override var sink: CastSink? = null
 
@@ -432,7 +433,12 @@ class CastPlayback(
                     if (target == player.currentMediaItemIndex + 1) {
                         player.seekTo(target, 0L)
                     } else {
-                        com.music.bitchord.playback.QueueCoordinator.jumpToQueueItem(player, target, play = false)
+                        com.music.bitchord.playback.QueueCoordinator.jumpToQueueItem(
+                            player,
+                            target,
+                            play = false,
+                            onStationPivot = onStationPivot,
+                        )
                     }
                 }
             }
