@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -149,8 +150,9 @@ internal fun AppPortraitNowPlayingSheet(
     songMenuBody: @Composable (Song) -> Unit,
 ) {
     val sheetDensity = LocalDensity.current
+    val latestReducePlayerMotion by rememberUpdatedState(reducePlayerMotion)
     val confirmSheetValue: (SheetValue) -> Boolean = { value ->
-        if (value == SheetValue.Hidden && !reducePlayerMotion) {
+        if (value == SheetValue.Hidden && !latestReducePlayerMotion) {
             shell.playerSheetMotion.close()
             false
         } else {
