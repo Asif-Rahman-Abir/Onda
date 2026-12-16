@@ -175,15 +175,6 @@ object LocalFileOps {
     }
 
     private suspend fun cleanupAfterDelete(context: Context, deleted: List<Song>) {
-        LocalLibraryIndex.removeSongs(context, deleted)
-        // Also remove deleted tracks from offline playlists & Liked songs
-        val playlists = OfflinePlaylists.playlists.value
-        for (playlist in playlists) {
-            for (song in deleted) {
-                if (playlist.songs.any { it.localUri == song.localUri || it.videoId == song.videoId }) {
-                    OfflinePlaylists.remove(playlist.id, song)
-                }
-            }
-        }
+        LocalLibraryCoordinator.onLocalSongsDeleted(context, deleted, notifyDownloads = true)
     }
 }

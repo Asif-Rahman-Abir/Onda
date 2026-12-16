@@ -1459,7 +1459,7 @@ class PlaybackService : MediaLibraryService() {
         // A device file's heart, liked from the app, the notification or a widget.
         scope.launch {
             OfflinePlaylists.liked
-                .map { liked -> player?.currentMediaItem?.toSong()?.localUri?.let { it in liked } }
+                .map { liked -> player?.currentMediaItem?.toSong()?.let(OfflinePlaylists::likeKey)?.let { it in liked } }
                 .distinctUntilChanged()
                 .collectLatest {
                     buttons.refreshCustomLayouts()

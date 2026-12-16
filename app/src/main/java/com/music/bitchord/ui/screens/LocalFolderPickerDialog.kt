@@ -1,7 +1,9 @@
 package com.music.bitchord.ui.screens
 
 import android.content.Intent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -62,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +100,12 @@ import java.util.Locale
  * adapts to Portrait phones (`360×800dp`), DAP Landscape (`560–720×360dp`),
  * 720p Car Head-Units (`640×360dp`, `853×480dp`, `1280×720dp`), and Tablets.
  */
+private data class PickerStorageEnv(
+    val useLegacyBrowser: Boolean = false,
+    val detectedVolumes: List<LocalStorageVolumes.DetectedVolume> = emptyList(),
+    val safAvailable: Boolean = false,
+)
+
 @Composable
 internal fun LocalFolderPickerDialog(
     initialMode: LocalMusicScanMode,
@@ -108,13 +117,17 @@ internal fun LocalFolderPickerDialog(
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val legacySetting by AppSettings.localLegacyScanMode.collectAsStateWithLifecycle()
-    val useLegacyBrowser = remember(legacySetting) {
-        LocalStorageVolumes.shouldUseLegacyScan(context, legacySetting)
+    val storageEnv by produceState(initialValue = PickerStorageEnv(), legacySetting) {
+        value = withContext(Dispatchers.IO) {
+            val useLegacy = LocalStorageVolumes.shouldUseLegacyScan(context, legacySetting)
+            val volumes = LocalStorageVolumes.detectVolumes(context).filter { it.isReadable }
+            val saf = LocalStorageVolumes.isSafFolderPickerAvailable(context)
+            PickerStorageEnv(useLegacyBrowser = useLegacy, detectedVolumes = volumes, safAvailable = saf)
+        }
     }
-    val detectedVolumes = remember(useLegacyBrowser) {
-        LocalStorageVolumes.detectVolumes(context).filter { it.isReadable }
-    }
-    val safAvailable = remember { LocalStorageVolumes.isSafFolderPickerAvailable(context) }
+    val useLegacyBrowser = storageEnv.useLegacyBrowser
+    val detectedVolumes = storageEnv.detectedVolumes
+    val safAvailable = storageEnv.safAvailable
 
     var mode by remember {
         mutableStateOf(
@@ -132,7 +145,8 @@ internal fun LocalFolderPickerDialog(
     }
 
     var currentVolumeIndex by remember { mutableStateOf(0) }
-    val activeVolume = detectedVolumes.getOrNull(currentVolumeIndex)
+    val safeVolumeIndex = currentVolumeIndex.coerceIn(0, (detectedVolumes.size - 1).coerceAtLeast(0))
+    val activeVolume = detectedVolumes.getOrNull(safeVolumeIndex)
     var currentDir by remember(activeVolume?.canonicalPath) {
         mutableStateOf(activeVolume?.let { File(it.canonicalPath) })
     }
@@ -259,8 +273,7 @@ internal fun LocalFolderPickerDialog(
 
                     Spacer(Modifier.height(10.dp))
 
-                    val toggleDirectory: (File) -> Unit = { dir ->
-                        val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                    val toggleDirectory: (File, String) -> Unit = { dir, canonical ->
                         val existing = activeList.firstOrNull { !it.isTreeUri && it.id.equals(canonical, ignoreCase = true) }
                         if (existing != null) {
                             updateActiveList(activeList - existing)
@@ -297,13 +310,15 @@ internal fun LocalFolderPickerDialog(
 
                     val isAllMode = mode == LocalMusicScanMode.ALL_FOLDERS
                     var excludeExpanded by remember { mutableStateOf(false) }
-                    val selectedPaths = activeList.filter { !it.isTreeUri }
-                        .mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) }
+                    val selectedPaths = remember(activeList) {
+                        activeList.filter { !it.isTreeUri }
+                            .mapTo(HashSet()) { it.id.lowercase(Locale.ROOT) }
+                    }
                     val browser: @Composable (Modifier) -> Unit = { m ->
                         FolderBrowserPane(
                             useLegacyBrowser = useLegacyBrowser,
                             detectedVolumes = detectedVolumes,
-                            currentVolumeIndex = currentVolumeIndex,
+                            currentVolumeIndex = safeVolumeIndex,
                             onSelectVolume = { idx ->
                                 currentVolumeIndex = idx
                                 currentDir = detectedVolumes.getOrNull(idx)?.let { File(it.canonicalPath) }
@@ -409,8 +424,12 @@ internal fun LocalFolderPickerDialog(
                         val canConfirm = mode == LocalMusicScanMode.ALL_FOLDERS || selectedFolders.isNotEmpty()
                         Button(
                             onClick = {
-                                if (removedSafUris.isNotEmpty()) {
-                                    LocalStorageVolumes.releaseSafPermissions(context, removedSafUris)
+                                val toRelease = removedSafUris
+                                if (toRelease.isNotEmpty()) {
+                                    val appContext = context.applicationContext
+                                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                        LocalStorageVolumes.releaseSafPermissions(appContext, toRelease)
+                                    }
                                 }
                                 onConfirm(mode, selectedFolders, excludedFolders)
                             },
@@ -515,15 +534,26 @@ private fun SelectedFoldersPane(
                 )
             }
         } else {
+            val safIds = remember(folders) {
+                folders.filter { it.isTreeUri }.map { it.id }
+            }
+            val safExpiredById by produceState<Map<String, Boolean>>(
+                initialValue = emptyMap(),
+                safIds,
+            ) {
+                value = withContext(Dispatchers.IO) {
+                    safIds.associateWith { id ->
+                        !LocalStorageVolumes.hasPersistedSafPermission(context, id)
+                    }
+                }
+            }
             Column(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 folders.forEach { folder ->
                     key("${folder.isTreeUri}:${folder.id}") {
-                    val expired = remember(folder) {
-                        folder.isTreeUri && !LocalStorageVolumes.hasPersistedSafPermission(context, folder.id)
-                    }
+                    val expired = safExpiredById[folder.id] == true
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -639,6 +669,19 @@ private fun ExcludeFoldersHeader(count: Int, expanded: Boolean, onToggle: () -> 
     }
 }
 
+private data class DirEntry(
+    val file: File,
+    val canonicalPath: String,
+    val canonicalLower: String,
+)
+
+private data class FolderBrowseSnapshot(
+    val dirPath: String,
+    val currentCanonicalPath: String,
+    val currentCanonicalLower: String,
+    val subdirs: List<DirEntry>,
+)
+
 @Composable
 private fun FolderBrowserPane(
     useLegacyBrowser: Boolean,
@@ -648,7 +691,7 @@ private fun FolderBrowserPane(
     currentDir: File?,
     onNavigate: (File) -> Unit,
     selectedPaths: Set<String>,
-    onToggleDir: (File) -> Unit,
+    onToggleDir: (File, String) -> Unit,
     safAvailable: Boolean,
     onLaunchSaf: () -> Unit,
     internalLabel: String,
@@ -731,6 +774,39 @@ private fun FolderBrowserPane(
 
             Spacer(Modifier.height(6.dp))
 
+            val browseSnapshot by produceState<FolderBrowseSnapshot?>(
+                initialValue = null,
+                currentDir.path,
+            ) {
+                value = null
+                val targetPath = currentDir.path
+                val loaded = withContext(Dispatchers.IO) {
+                    val currentCanonical = runCatching { currentDir.canonicalPath }.getOrDefault(currentDir.absolutePath)
+                    val entries = runCatching {
+                        currentDir.listFiles()
+                            ?.filter {
+                                it.isDirectory &&
+                                    !it.name.startsWith(".") &&
+                                    it.name.lowercase(Locale.ROOT) !in LocalMediaRepository.skippedSystemDirs
+                            }
+                            ?.sortedBy { it.name.lowercase(Locale.ROOT) }
+                            ?.map { dir ->
+                                val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                                DirEntry(dir, canonical, canonical.lowercase(Locale.ROOT))
+                            }
+                            .orEmpty()
+                    }.getOrDefault(emptyList())
+                    FolderBrowseSnapshot(
+                        dirPath = targetPath,
+                        currentCanonicalPath = currentCanonical,
+                        currentCanonicalLower = currentCanonical.lowercase(Locale.ROOT),
+                        subdirs = entries,
+                    )
+                }
+                value = loaded
+            }
+            val currentSnapshot = browseSnapshot?.takeIf { it.dirPath == currentDir.path }
+
             val canGoUp = activeVol != null &&
                 currentDir.absolutePath.trimEnd('/') != activeVol.canonicalPath.trimEnd('/') &&
                 currentDir.parentFile != null
@@ -740,13 +816,13 @@ private fun FolderBrowserPane(
                     .clip(RoundedCornerShape(10.dp))
                     .background(scheme.onSurface.copy(alpha = 0.07f))
                     .border(1.dp, scheme.outline.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (canGoUp) {
                     IconButton(
                         onClick = { currentDir.parentFile?.let(onNavigate) },
-                        modifier = Modifier.size(36.dp),
+                        modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
@@ -765,16 +841,18 @@ private fun FolderBrowserPane(
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
                 )
                 IconButton(
-                    onClick = { onToggleDir(currentDir) },
-                    modifier = Modifier.size(36.dp),
+                    onClick = {
+                        currentSnapshot?.let { onToggleDir(currentDir, it.currentCanonicalPath) }
+                    },
+                    enabled = currentSnapshot != null,
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    val isCurrentSelected = runCatching { currentDir.canonicalPath }
-                        .getOrDefault(currentDir.absolutePath)
-                        .lowercase(Locale.ROOT) in selectedPaths
+                    val isCurrentSelected = currentSnapshot != null &&
+                        currentSnapshot.currentCanonicalLower in selectedPaths
                     Icon(
                         imageVector = if (isCurrentSelected) Icons.Rounded.Check else Icons.Rounded.Add,
                         contentDescription = null,
-                        tint = scheme.onSurface,
+                        tint = if (currentSnapshot != null) scheme.onSurface else scheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -782,38 +860,23 @@ private fun FolderBrowserPane(
 
             Spacer(Modifier.height(4.dp))
 
-            val subdirs = remember(currentDir.path) {
-                runCatching {
-                    currentDir.listFiles()
-                        ?.filter {
-                            it.isDirectory &&
-                                !it.name.startsWith(".") &&
-                                it.name.lowercase(Locale.ROOT) !in LocalMediaRepository.skippedSystemDirs
-                        }
-                        ?.sortedBy { it.name.lowercase(Locale.ROOT) }
-                        .orEmpty()
-                }.getOrDefault(emptyList())
-            }
-
+            val subdirs = currentSnapshot?.subdirs.orEmpty()
             var visibleLimit by remember(currentDir.path) { mutableStateOf(200) }
             Column(modifier = Modifier.fillMaxWidth()) {
-                subdirs.take(visibleLimit).forEach { dir ->
-                  key(dir.path) {
-                    val canonicalLower = remember(dir.path) {
-                        runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath).lowercase(Locale.ROOT)
-                    }
-                    val checked = canonicalLower in selectedPaths
+                subdirs.take(visibleLimit).forEach { entry ->
+                  key(entry.file.path) {
+                    val checked = entry.canonicalLower in selectedPaths
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clickable { onNavigate(dir) }
+                            .clickable { onNavigate(entry.file) }
                             .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(
                             checked = checked,
-                            onCheckedChange = { onToggleDir(dir) },
+                            onCheckedChange = { onToggleDir(entry.file, entry.canonicalPath) },
                             colors = CheckboxDefaults.colors(
                                 checkedColor = scheme.primary,
                                 checkmarkColor = scheme.onPrimary,
@@ -828,7 +891,7 @@ private fun FolderBrowserPane(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = dir.name,
+                            text = entry.file.name,
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurface,
                             maxLines = 1,

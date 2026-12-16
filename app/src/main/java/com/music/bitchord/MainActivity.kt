@@ -1134,9 +1134,9 @@ private fun BitChordApp(
     val offlinePlaylists by OfflinePlaylists.playlists.collectAsStateWithLifecycle()
     val offlinePlaylistGroups = remember(offlinePlaylists) { offlinePlaylists.map { it.toGroup() } }
     val likeStatusOf: (Song) -> LikeStatus = { song ->
-        val uri = song.localUri
+        val key = OfflinePlaylists.likeKey(song)
         when {
-            uri != null -> if (uri in offlineLiked) LikeStatus.LIKE else LikeStatus.INDIFFERENT
+            key != null -> if (key in offlineLiked) LikeStatus.LIKE else LikeStatus.INDIFFERENT
             else -> likeStatuses[song.videoId] ?: LikeStatus.INDIFFERENT
         }
     }
@@ -3345,7 +3345,7 @@ private fun BitChordApp(
                                         com.music.bitchord.ui.components.shareLocalSongs(context, sel)
                                     }) else null,
                                     onRemoveFromLibrary = if (isDevice) ({ sel ->
-                                        com.music.bitchord.data.LocalLibraryIndex.hideSongs(sel)
+                                        com.music.bitchord.data.LocalLibraryCoordinator.onLocalSongsHidden(sel)
                                         showQueueNotice(context.getString(R.string.local_removed_from_library))
                                     }) else null,
                                     onDeleteFromDevice = if (isDevice) ({ sel ->
@@ -4740,7 +4740,7 @@ private fun BitChordApp(
                 onRemoveFromLibrary = if (song.localUri != null && (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))) {
                     {
                         songActions = null
-                        com.music.bitchord.data.LocalLibraryIndex.hideSongs(listOf(song))
+                        com.music.bitchord.data.LocalLibraryCoordinator.onLocalSongsHidden(listOf(song))
                         showQueueNotice(context.getString(R.string.local_removed_from_library))
                     }
                 } else {

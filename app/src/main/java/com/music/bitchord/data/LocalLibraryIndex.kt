@@ -154,6 +154,8 @@ internal object LocalLibraryIndex {
         }
     @Volatile private var pendingSave: SavedV2? = null
     private var saveRetry: Job? = null
+    private var debouncedPersistJob: Job? = null
+    private const val MUTATION_PERSIST_DEBOUNCE_MS = 250L
     private var automaticRefresh: Job? = null
     private val pendingReasons = mutableMapOf<RefreshReason, Uri?>()
     @Volatile private var activeJob: Job? = null
@@ -336,7 +338,8 @@ internal object LocalLibraryIndex {
                     },
                 )
             }
-            persistIndex(appContext, saved.copy(entries = nextEntries, cueExpansion = nextExpansion))
+            val nextSaved = saved.copy(entries = nextEntries, cueExpansion = nextExpansion)
+            schedulePersistIndex(appContext, nextSaved)
         }
     }
 
@@ -349,9 +352,12 @@ internal object LocalLibraryIndex {
         keys.forEach { AppSettings.removeIgnoredLocalSongUri(it) }
         lock.withLock {
             if (mutableClearing.value) return@withLock
-            mutableSongs.value = mutableSongs.value.filterNot { s ->
+            val before = mutableSongs.value
+            val after = before.filterNot { s ->
                 (s.localUri != null && s.localUri in keys) || s.videoId in keys
             }
+            mutableSongs.value = after
+            if (after.size != before.size) LocalGroups.clearCaches()
             val saved = read(appContext) ?: return@withLock
             val nextEntries = saved.entries.filterNot { entry ->
                 (entry.song.localUri != null && entry.song.localUri in keys) || entry.song.videoId in keys
@@ -365,8 +371,60 @@ internal object LocalLibraryIndex {
                     replacementsByAnchor = filteredMap,
                 )
             }
-            persistIndex(appContext, saved.copy(entries = nextEntries, cueExpansion = nextExpansion))
+            schedulePersistIndex(appContext, saved.copy(entries = nextEntries, cueExpansion = nextExpansion))
         }
+    }
+
+    /**
+     * Removes any indexed tracks matching [uris] (used when a download is deleted from Downloads)
+     * and returns removed artwork URLs so callers can invalidate cover caches.
+     */
+    suspend fun removeSongsByUris(context: Context, uris: Set<String>): List<String> = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext emptyList()
+        val appContext = context.applicationContext
+        val removedCovers = ArrayList<String>()
+        lock.withLock {
+            if (mutableClearing.value) return@withLock
+            val before = mutableSongs.value
+            val after = ArrayList<Song>(before.size)
+            for (s in before) {
+                val hit = (s.localUri != null && s.localUri in uris) ||
+                    (s.localPath != null && s.localPath in uris) ||
+                    s.videoId in uris
+                if (hit) {
+                    s.thumbnailUrl?.takeIf(String::isNotBlank)?.let(removedCovers::add)
+                } else {
+                    after.add(s)
+                }
+            }
+            if (after.size != before.size) {
+                mutableSongs.value = after
+                LocalGroups.clearCaches()
+            }
+            val saved = read(appContext) ?: return@withLock
+            val nextEntries = saved.entries.filterNot { entry ->
+                val s = entry.song
+                (s.localUri != null && s.localUri in uris) ||
+                    (s.localPath != null && s.localPath in uris) ||
+                    s.videoId in uris
+            }
+            if (nextEntries.size == saved.entries.size) return@withLock
+            val nextExpansion = saved.cueExpansion?.let { plan ->
+                val filteredMap = plan.replacementsByAnchor.mapValues { (_, list) ->
+                    list.filterNot { s ->
+                        (s.localUri != null && s.localUri in uris) ||
+                            (s.localPath != null && s.localPath in uris) ||
+                            s.videoId in uris
+                    }
+                }.filterValues { it.isNotEmpty() }
+                if (filteredMap.isEmpty()) null else plan.copy(
+                    consumedContainerKeys = plan.consumedContainerKeys - uris,
+                    replacementsByAnchor = filteredMap,
+                )
+            }
+            schedulePersistIndex(appContext, saved.copy(entries = nextEntries, cueExpansion = nextExpansion))
+        }
+        removedCovers
     }
 
     /** Hides [songs] from Local Music without deleting audio files; survives rescans. */
@@ -374,7 +432,10 @@ internal object LocalLibraryIndex {
         val uris = songs.mapNotNull { songStableKey(it).takeIf { id -> id.isNotBlank() } }
         if (uris.isEmpty()) return
         AppSettings.addIgnoredLocalSongUris(uris)
-        mutableSongs.value = filterIgnored(mutableSongs.value)
+        val before = mutableSongs.value
+        val after = filterIgnored(before)
+        mutableSongs.value = after
+        if (after.size != before.size) LocalGroups.clearCaches()
     }
 
     /** Restores all hidden Local Music tracks immediately from the cached index. */
@@ -595,6 +656,8 @@ internal object LocalLibraryIndex {
                 AppSettings.resetLocalMusicConfig()
                 mutableSongs.value = emptyList()
                 lock.withLock {
+                    debouncedPersistJob?.cancel()
+                    debouncedPersistJob = null
                     saveRetry?.cancel()
                     saveRetry = null
                     pendingSave = null
@@ -806,9 +869,54 @@ internal object LocalLibraryIndex {
         }
     }
 
+    /**
+     * Called while holding [lock]. Coalesces rapid per-song mutations (tag edits, deletes) into
+     * a single debounced atomic disk write while keeping in-memory reads (`pendingSave`/`cached`)
+     * immediately up to date.
+     */
+    private fun schedulePersistIndex(context: Context, saved: SavedV2) {
+        if (mutableClearing.value) return
+        val appContext = context.applicationContext
+        synchronized(jobsLock) {
+            cached = saved
+        }
+        pendingSave = saved
+        saveRetry?.cancel()
+        debouncedPersistJob?.cancel()
+        debouncedPersistJob = indexScope.launch {
+            delay(MUTATION_PERSIST_DEBOUNCE_MS)
+            lock.withLock {
+                if (pendingSave !== saved || mutableClearing.value) return@withLock
+                persistIndex(appContext, saved)
+            }
+        }
+    }
+
+    /** Immediately flushes any debounced index mutation to disk (used in tests and background transitions). */
+    internal suspend fun flushPendingPersist(context: Context) = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        lock.withLock {
+            debouncedPersistJob?.cancel()
+            debouncedPersistJob = null
+            val pending = pendingSave ?: return@withLock
+            if (!mutableClearing.value) {
+                persistIndex(appContext, pending)
+            }
+        }
+    }
+
+    /** Non-blocking flush trigger for `Application.onTrimMemory` when the app is backgrounded. */
+    internal fun flushPendingPersistAsync(context: Context) {
+        if (pendingSave == null) return
+        val appContext = context.applicationContext
+        indexScope.launch { flushPendingPersist(appContext) }
+    }
+
     /** Called while holding [lock]. Keep the prepared view and retry the write without rescanning. */
     private fun persistIndex(context: Context, saved: SavedV2, canCommit: () -> Boolean = { !mutableClearing.value }) {
         if (!canCommit()) return
+        debouncedPersistJob?.cancel()
+        debouncedPersistJob = null
         saveRetry?.cancel()
         pendingSave = saved
         if (writeDisk(context, saved, canCommit = canCommit)) {

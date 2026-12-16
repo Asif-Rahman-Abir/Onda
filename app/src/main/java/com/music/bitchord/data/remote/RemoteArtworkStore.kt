@@ -32,12 +32,38 @@ object RemoteArtworkStore {
     private const val MAX_DIR_BYTES = 100L * 1024 * 1024
     private const val MAX_MEMORY_ENTRIES = 1_024
 
-    private val memory = ConcurrentHashMap<String, String>()
+    private data class DiskEntry(
+        val stem: String,
+        val file: File,
+        val sizeBytes: Long,
+    )
+
+    private val memoryLock = Any()
+    private val memory = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_MEMORY_ENTRIES
+    }
+
+    private val diskLock = Any()
+    private var diskIndexDir: File? = null
+    private val diskIndex = LinkedHashMap<String, DiskEntry>(64, 0.75f, true)
+    private var totalDiskBytes: Long = 0L
+
+    private fun peekMemory(key: String): String? = synchronized(memoryLock) { memory[key] }
 
     private fun rememberPath(key: String, path: String) {
-        if (memory.size >= MAX_MEMORY_ENTRIES) memory.clear()
-        memory[key] = path
+        synchronized(memoryLock) {
+            memory[key] = path
+        }
     }
+
+    /** Clears in-memory path cache under memory pressure; disk files remain intact. */
+    internal fun trimMemory() {
+        synchronized(memoryLock) {
+            memory.clear()
+        }
+    }
+
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
     private val claimed = ConcurrentHashMap.newKeySet<String>()
     private val inFlightLock = Mutex()
@@ -49,9 +75,10 @@ object RemoteArtworkStore {
     suspend fun resolveArt(context: Context, song: Song): String? {
         song.thumbnailUrl?.let { return it }
         val key = song.videoId
-        memory[key]?.let { return it }
+        peekMemory(key)?.let { return it }
         val appContext = context.applicationContext
-        diskHit(appContext, key)?.let {
+        val cachedOnDisk = withContext(Dispatchers.IO) { diskHit(appContext, key) }
+        cachedOnDisk?.let {
             rememberPath(key, it)
             return it
         }
@@ -81,10 +108,11 @@ object RemoteArtworkStore {
             val picture = RemoteArtReader.picture(url, url.startsWith("smb://"))
                 ?: return@withContext null
             val dir = File(context.cacheDir, "remote_art").apply { mkdirs() }
-            val file = File(dir, "${cacheKey(key)}.${extensionFor(picture.mime)}")
+            val stem = cacheKey(key)
+            val file = File(dir, "$stem.${extensionFor(picture.mime)}")
             runCatching {
                 file.outputStream().use { it.write(picture.bytes) }
-                evict(dir)
+                recordDiskWrite(dir, stem, file, picture.bytes.size.toLong(), MAX_DIR_BYTES)
             }.getOrNull() ?: return@withContext null
             Uri.fromFile(file).toString()
         }
@@ -92,12 +120,99 @@ object RemoteArtworkStore {
     private fun diskHit(context: Context, key: String): String? {
         val dir = File(context.cacheDir, "remote_art")
         if (!dir.isDirectory) return null
-        // The extension depends on the sniffed mime, so match by stem.
-        val match = dir.listFiles { _, name -> name.startsWith("${cacheKey(key)}.") }
-            ?.filter { it.isFile && it.length() > 0 }
-            ?.maxByOrNull { it.lastModified() }
-        return match?.let { Uri.fromFile(it).toString() }
+        val stem = cacheKey(key)
+        val entry = synchronized(diskLock) {
+            ensureDiskIndexLocked(dir)
+            val found = diskIndex[stem]
+            if (found != null && (!found.file.isFile || found.file.length() <= 0L)) {
+                diskIndex.remove(stem)
+                totalDiskBytes = (totalDiskBytes - found.sizeBytes).coerceAtLeast(0L)
+                null
+            } else {
+                found
+            }
+        }
+        return entry?.let { Uri.fromFile(it.file).toString() }
     }
+
+    private fun ensureDiskIndexLocked(dir: File) {
+        if (diskIndexDir == dir) return
+        diskIndex.clear()
+        totalDiskBytes = 0L
+        diskIndexDir = dir
+        val files = dir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+            .sortedBy { it.lastModified() }
+        for (file in files) {
+            val stem = file.name.substringBefore('.')
+            if (stem.isBlank()) continue
+            val len = file.length()
+            val prev = diskIndex.put(stem, DiskEntry(stem, file, len))
+            if (prev != null) {
+                totalDiskBytes = (totalDiskBytes - prev.sizeBytes).coerceAtLeast(0L)
+                if (prev.file != file) runCatching { prev.file.delete() }
+            }
+            totalDiskBytes += len
+        }
+    }
+
+    private fun fileUri(file: File): String =
+        runCatching { Uri.fromFile(file)?.toString() }.getOrNull() ?: "file://${file.absolutePath}"
+
+    internal fun recordDiskWrite(
+        dir: File,
+        stem: String,
+        file: File,
+        sizeBytes: Long,
+        maxBytes: Long = MAX_DIR_BYTES,
+    ) {
+        val toDelete = ArrayList<File>()
+        val evictedUris = ArrayList<String>()
+        synchronized(diskLock) {
+            ensureDiskIndexLocked(dir)
+            val prev = diskIndex.remove(stem)
+            if (prev != null) {
+                totalDiskBytes = (totalDiskBytes - prev.sizeBytes).coerceAtLeast(0L)
+                if (prev.file != file) {
+                    toDelete.add(prev.file)
+                    evictedUris.add(fileUri(prev.file))
+                }
+            }
+            diskIndex[stem] = DiskEntry(stem, file, sizeBytes)
+            totalDiskBytes += sizeBytes
+            val iter = diskIndex.entries.iterator()
+            while (totalDiskBytes > maxBytes && iter.hasNext()) {
+                val eldest = iter.next().value
+                if (eldest.stem == stem) continue
+                iter.remove()
+                totalDiskBytes = (totalDiskBytes - eldest.sizeBytes).coerceAtLeast(0L)
+                toDelete.add(eldest.file)
+                evictedUris.add(fileUri(eldest.file))
+            }
+        }
+        if (evictedUris.isNotEmpty()) {
+            val evictedSet = evictedUris.toHashSet()
+            synchronized(memoryLock) {
+                val memIter = memory.entries.iterator()
+                while (memIter.hasNext()) {
+                    if (memIter.next().value in evictedSet) memIter.remove()
+                }
+            }
+        }
+        toDelete.forEach { runCatching { it.delete() } }
+    }
+
+    internal fun resetForTesting() {
+        synchronized(memoryLock) { memory.clear() }
+        synchronized(diskLock) {
+            diskIndexDir = null
+            diskIndex.clear()
+            totalDiskBytes = 0L
+        }
+    }
+
+    internal fun memorySizeForTesting(): Int = synchronized(memoryLock) { memory.size }
+
+    internal fun rememberPathForTesting(key: String, path: String) = rememberPath(key, path)
 
     private fun extensionFor(mime: String): String = when (mime.lowercase()) {
         "image/jpeg" -> "jpg"
@@ -112,16 +227,5 @@ object RemoteArtworkStore {
         val digest = MessageDigest.getInstance("SHA-1")
         return digest.digest(videoId.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-    }
-
-    private fun evict(dir: File) {
-        val files = dir.listFiles()?.filter { it.isFile } ?: return
-        var total = files.sumOf { it.length() }
-        if (total <= MAX_DIR_BYTES) return
-        files.sortedBy { it.lastModified() }.forEach {
-            if (total <= MAX_DIR_BYTES) return
-            total -= it.length()
-            it.delete()
-        }
     }
 }

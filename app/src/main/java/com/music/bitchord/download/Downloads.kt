@@ -805,23 +805,67 @@ object Downloads {
             val shared = isUriSharedWithOtherVideoId(videoId, uri)
             val deleted = if (shared) true else DownloadStore.delete(context, uri.toUri())
             forgetCopy(videoId, uri, removeAcrossAllIds = !shared)
+            if (deleted && !shared) {
+                com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(context, listOf(uri))
+            }
             return@withContext deleted
         }
         val copies = _savedCopies.value[videoId].orEmpty()
         if (copies.isNotEmpty()) {
             var any = false
+            val removedUris = ArrayList<String>(copies.size)
             copies.forEach { copy ->
                 val shared = isUriSharedWithOtherVideoId(videoId, copy.uri)
-                if (shared || DownloadStore.delete(context, copy.uri.toUri())) any = true
+                if (shared) {
+                    any = true
+                } else if (DownloadStore.delete(context, copy.uri.toUri())) {
+                    any = true
+                    removedUris.add(copy.uri)
+                }
             }
             forget(videoId)
+            if (removedUris.isNotEmpty()) {
+                com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(context, removedUris)
+            }
             return@withContext any
         }
         val singleUriStr = _saved.value[videoId] ?: return@withContext false
         val shared = isUriSharedWithOtherVideoId(videoId, singleUriStr)
         val deleted = if (shared) true else DownloadStore.delete(context, singleUriStr.toUri())
         forget(videoId)
+        if (deleted && !shared) {
+            com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(context, listOf(singleUriStr))
+        }
         deleted
+    }
+
+    /**
+     * Forgets saved download copies whose physical files were permanently deleted from Local Music,
+     * keeping Downloads state immediately consistent without waiting for a rescan.
+     */
+    internal fun forgetDeletedLocalUris(uris: Set<String>) {
+        if (uris.isEmpty()) return
+        fun matches(candidateUri: String): Boolean {
+            if (candidateUri in uris) return true
+            if (candidateUri.startsWith("file://")) {
+                val path = candidateUri.removePrefix("file://")
+                if (path in uris) return true
+            }
+            return false
+        }
+        val matched = LinkedHashSet<Pair<String, String>>()
+        _savedCopies.value.forEach { (videoId, copies) ->
+            copies.forEach { copy ->
+                if (matches(copy.uri)) matched.add(videoId to copy.uri)
+            }
+        }
+        _saved.value.forEach { (videoId, savedUri) ->
+            if (matches(savedUri)) matched.add(videoId to savedUri)
+        }
+        if (matched.isEmpty()) return
+        matched.forEach { (videoId, uri) ->
+            forgetCopy(videoId, uri, removeAcrossAllIds = true)
+        }
     }
 
     private fun forget(videoId: String) {

@@ -34,6 +34,8 @@ object LocalPlayHistory {
     private var pendingRecent: List<String>? = null
     private var pendingCounts: Map<String, Int>? = null
     private var flushScheduled = false
+    private var initStarted = false
+    private var pendingDiskClear = false
 
     private val _recentKeys = MutableStateFlow<List<String>>(emptyList())
     val recentKeys: StateFlow<List<String>> = _recentKeys.asStateFlow()
@@ -42,34 +44,95 @@ object LocalPlayHistory {
     val playCounts: StateFlow<Map<String, Int>> = _playCounts.asStateFlow()
 
     fun init(context: Context) {
+        val appContext = context.applicationContext
+        val loadGen: Long
         synchronized(lock) {
-            if (prefs != null) return
-            val store = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            prefs = store
+            if (initStarted) return
+            initStarted = true
+            loadGen = persistGeneration
+        }
+        ioScope.launch {
+            val store = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val diskRecent = parseRecent(store.getString(KEY_RECENT, null))
-            val preInitRecent = _recentKeys.value
-            val mergedRecent = if (preInitRecent.isEmpty()) {
-                diskRecent
-            } else {
-                var acc = diskRecent
-                for (k in preInitRecent.asReversed()) acc = addRecent(acc, k, RECENT_LIMIT)
-                acc
-            }
-            _recentKeys.value = mergedRecent
-            if (preInitRecent.isNotEmpty()) persistRecentLocked(mergedRecent)
-
             val diskCounts = parseCounts(store.getString(KEY_COUNTS, null))
-            val preInitCounts = _playCounts.value
-            val mergedCounts = if (preInitCounts.isEmpty()) {
-                diskCounts
+            finishColdStartLoad(store, loadGen, diskRecent, diskCounts)
+        }
+    }
+
+    /** Test helper to exercise async cold-start loading and clear()-during-load races deterministically. */
+    internal fun initForTesting(
+        testPrefs: SharedPreferences,
+        diskLoader: (() -> Pair<List<String>, Map<String, Int>>)? = null,
+    ): kotlinx.coroutines.Job {
+        val loadGen: Long
+        synchronized(lock) {
+            initStarted = true
+            prefs = null
+            pendingRecent = null
+            pendingCounts = null
+            flushScheduled = false
+            pendingDiskClear = false
+            _recentKeys.value = emptyList()
+            _playCounts.value = emptyMap()
+            loadGen = ++persistGeneration
+        }
+        return ioScope.launch {
+            val (diskRecent, diskCounts) = if (diskLoader != null) {
+                diskLoader()
             } else {
-                val combined = LinkedHashMap<String, Int>(diskCounts.size + preInitCounts.size)
-                combined.putAll(diskCounts)
-                for ((k, v) in preInitCounts) combined[k] = (combined[k] ?: 0) + v
-                combined
+                parseRecent(testPrefs.getString(KEY_RECENT, null)) to
+                    parseCounts(testPrefs.getString(KEY_COUNTS, null))
             }
-            _playCounts.value = mergedCounts
-            if (preInitCounts.isNotEmpty()) persistCountsLocked(mergedCounts)
+            finishColdStartLoad(testPrefs, loadGen, diskRecent, diskCounts)
+        }
+    }
+
+    private fun finishColdStartLoad(
+        store: SharedPreferences,
+        loadGen: Long,
+        diskRecent: List<String>,
+        diskCounts: Map<String, Int>,
+    ) {
+        val shouldWipeDisk: Boolean
+        synchronized(lock) {
+            prefs = store
+            if (persistGeneration != loadGen) {
+                // clear() ran while cold-start IO load was in flight: wipe disk first, then keep
+                // any post-clear recordings queued for normal coalesced persistence.
+                shouldWipeDisk = pendingDiskClear
+                pendingDiskClear = false
+                if (shouldWipeDisk) {
+                    if (_recentKeys.value.isNotEmpty()) persistRecentLocked(_recentKeys.value)
+                    if (_playCounts.value.isNotEmpty()) persistCountsLocked(_playCounts.value)
+                }
+            } else {
+                shouldWipeDisk = false
+                val preInitRecent = _recentKeys.value
+                val mergedRecent = if (preInitRecent.isEmpty()) {
+                    diskRecent
+                } else {
+                    var acc = diskRecent
+                    for (k in preInitRecent.asReversed()) acc = addRecent(acc, k, RECENT_LIMIT)
+                    acc
+                }
+                _recentKeys.value = mergedRecent
+                if (preInitRecent.isNotEmpty()) persistRecentLocked(mergedRecent)
+
+                val preInitCounts = _playCounts.value
+                val mergedCounts = if (preInitCounts.isEmpty()) {
+                    diskCounts
+                } else {
+                    val combined = LinkedHashMap<String, Int>(diskCounts.size + preInitCounts.size)
+                    combined.putAll(diskCounts)
+                    for ((k, v) in preInitCounts) combined[k] = (combined[k] ?: 0) + v
+                    combined
+                }
+                _playCounts.value = mergedCounts
+                if (preInitCounts.isNotEmpty()) persistCountsLocked(mergedCounts)
+            }
+        }
+        if (shouldWipeDisk) {
+            runCatching { store.edit().remove(KEY_RECENT).remove(KEY_COUNTS).apply() }
         }
     }
 
@@ -96,16 +159,25 @@ object LocalPlayHistory {
 
     /** Clears persisted Recently Played and Most Played history for Local Music. */
     fun clear() {
+        val clearGen: Long
+        val store: SharedPreferences?
         synchronized(lock) {
             persistGeneration++
+            clearGen = persistGeneration
             pendingRecent = null
             pendingCounts = null
             _recentKeys.value = emptyList()
             _playCounts.value = emptyMap()
-            val store = prefs ?: return
-            // apply() updates SharedPreferences in-memory immediately and persists asynchronously,
-            // preserving strict ordering against any record() call that runs right after clear().
-            runCatching { store.edit().remove(KEY_RECENT).remove(KEY_COUNTS).apply() }
+            store = prefs
+            if (store == null) pendingDiskClear = true
+        }
+        if (store != null) {
+            ioScope.launch {
+                synchronized(lock) {
+                    if (persistGeneration != clearGen) return@launch
+                }
+                runCatching { store.edit().remove(KEY_RECENT).remove(KEY_COUNTS).apply() }
+            }
         }
     }
 

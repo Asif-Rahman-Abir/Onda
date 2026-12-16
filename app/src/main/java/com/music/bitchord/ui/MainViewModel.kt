@@ -4261,10 +4261,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // A playlist deleted while its page was still reachable — from
             // "Playing from", say — is an empty page, not a YouTube lookup.
             val playlist = OfflinePlaylists.get(browseId) ?: return UiState.Error(text(R.string.no_tracks_here))
-            val indexed = LocalMediaRepository.getLocalMusic(context).associateBy { it.localUri }
+            val indexed = LocalMediaRepository.getLocalMusic(context).associateBy { OfflinePlaylists.likeKey(it) }
             val present = LocalMediaRepository.present(context, playlist.songs)
             return nonEmpty(present.map { song ->
-                indexed[song.localUri]?.let { row ->
+                indexed[OfflinePlaylists.likeKey(song)]?.let { row ->
                     song.copy(thumbnailUrl = row.thumbnailUrl, localAlbumArtist = row.localAlbumArtist,
                         localDiscNumber = row.localDiscNumber, localAlbumArtwork = row.localAlbumArtwork)
                 } ?: song

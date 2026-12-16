@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import com.music.bitchord.data.model.Song
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -66,10 +68,18 @@ object OfflinePlaylists {
     private const val KEY_PLAYLISTS = "playlists_json"
     private const val KEY_DISMISSED_SOURCES = "dismissed_sources_json"
 
-    private lateinit var prefs: SharedPreferences
+    private var prefs: SharedPreferences? = null
     private val lock = Any()
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var initStarted = false
+    private var loadedFromDisk = false
+    private var loadGeneration = 0L
+    private var persistCollectorJob: Job? = null
+    private var dismissedCollectorJob: Job? = null
+    private val pendingMutations = ArrayList<(List<OfflinePlaylist>) -> List<OfflinePlaylist>>()
+    private val pendingDismissedAdds = HashSet<String>()
     private var dismissedSources: Set<String> = emptySet()
+    private val _dismissedSourcesFlow = MutableStateFlow<Set<String>>(emptySet())
 
     /** Set by [init] to the app's own wording for the built-in playlist. */
     private var likedTitle = "Liked songs"
@@ -79,23 +89,131 @@ object OfflinePlaylists {
 
     private val _liked = MutableStateFlow<Set<String>>(emptySet())
 
-    /** The [Song.localUri]s in [LIKED_ID], for a heart to be drawn without a scan. */
+    /** The [likeKey]s in [LIKED_ID] (`localUri` for whole files, `localUri#start:end` for split `.cue` tracks). */
     val liked: StateFlow<Set<String>> = _liked.asStateFlow()
 
     fun init(context: Context, likedTitle: String) {
-        if (this::prefs.isInitialized) return
-        this.likedTitle = likedTitle
-        prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val appContext = context.applicationContext
+        val gen: Long
         synchronized(lock) {
-            dismissedSources = loadDismissedSources()
+            if (initStarted) return
+            initStarted = true
+            this.likedTitle = likedTitle
+            gen = ++loadGeneration
+            publish(_playlists.value)
         }
-        publish(load())
-        // Everything after what was just read, however soon it comes: a like
-        // made before this collector is up is still the newest state when it is.
-        val loaded = _playlists.value
         io.launch {
-            playlists.filter { it !== loaded }.conflate().collect { persist(it) }
+            val store = appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            val diskDismissed = loadDismissedSources(store)
+            val diskPlaylists = load(store)
+            val baseline: List<OfflinePlaylist>
+            val dismissedBaseline: Set<String>
+            val hadPendingMutations: Boolean
+            val hadPendingDismissed: Boolean
+            synchronized(lock) {
+                if (loadGeneration != gen) return@launch
+                prefs = store
+                hadPendingDismissed = pendingDismissedAdds.isNotEmpty()
+                dismissedSources = diskDismissed + pendingDismissedAdds
+                pendingDismissedAdds.clear()
+                _dismissedSourcesFlow.value = dismissedSources
+                dismissedBaseline = dismissedSources
+                var merged = ensureLikedFirst(diskPlaylists)
+                hadPendingMutations = pendingMutations.isNotEmpty()
+                for (op in pendingMutations) merged = op(merged)
+                pendingMutations.clear()
+                loadedFromDisk = true
+                publish(merged)
+                baseline = _playlists.value
+            }
+            if (hadPendingDismissed) persistDismissedSources(store, dismissedBaseline)
+            if (hadPendingMutations) persist(store, baseline)
+            val collector = io.launch {
+                playlists.filter { it !== baseline }.conflate().collect { persist(store, it) }
+            }
+            val dismissedCollector = io.launch {
+                _dismissedSourcesFlow.filter { it !== dismissedBaseline }.conflate().collect {
+                    persistDismissedSources(store, it)
+                }
+            }
+            synchronized(lock) {
+                if (loadGeneration == gen) {
+                    persistCollectorJob?.cancel()
+                    persistCollectorJob = collector
+                    dismissedCollectorJob?.cancel()
+                    dismissedCollectorJob = dismissedCollector
+                } else {
+                    collector.cancel()
+                    dismissedCollector.cancel()
+                }
+            }
         }
+    }
+
+    /** Deterministic test entry point; when [asyncLoad] is false, loads synchronously on caller thread. */
+    internal fun initForTesting(
+        testPrefs: SharedPreferences,
+        title: String = "Liked songs",
+        asyncLoad: Boolean = false,
+        diskLoader: (() -> List<OfflinePlaylist>)? = null,
+    ): Job? {
+        val gen: Long
+        synchronized(lock) {
+            persistCollectorJob?.cancel()
+            persistCollectorJob = null
+            dismissedCollectorJob?.cancel()
+            dismissedCollectorJob = null
+            initStarted = true
+            likedTitle = title
+            pendingMutations.clear()
+            pendingDismissedAdds.clear()
+            gen = ++loadGeneration
+            if (!asyncLoad) {
+                prefs = testPrefs
+                dismissedSources = loadDismissedSources(testPrefs)
+                _dismissedSourcesFlow.value = dismissedSources
+                loadedFromDisk = true
+                publish(diskLoader?.invoke() ?: load(testPrefs))
+                return null
+            }
+            prefs = null
+            dismissedSources = emptySet()
+            _dismissedSourcesFlow.value = emptySet()
+            loadedFromDisk = false
+            publish(emptyList())
+        }
+        return io.launch {
+            val diskDismissed = loadDismissedSources(testPrefs)
+            val diskPlaylists = diskLoader?.invoke() ?: load(testPrefs)
+            val baseline: List<OfflinePlaylist>
+            val dismissedBaseline: Set<String>
+            val hadPending: Boolean
+            val hadPendingDismissed: Boolean
+            synchronized(lock) {
+                if (loadGeneration != gen) return@launch
+                prefs = testPrefs
+                hadPendingDismissed = pendingDismissedAdds.isNotEmpty()
+                dismissedSources = diskDismissed + pendingDismissedAdds
+                pendingDismissedAdds.clear()
+                _dismissedSourcesFlow.value = dismissedSources
+                dismissedBaseline = dismissedSources
+                var merged = ensureLikedFirst(diskPlaylists)
+                hadPending = pendingMutations.isNotEmpty()
+                for (op in pendingMutations) merged = op(merged)
+                pendingMutations.clear()
+                loadedFromDisk = true
+                publish(merged)
+                baseline = _playlists.value
+            }
+            if (hadPendingDismissed) persistDismissedSources(testPrefs, dismissedBaseline)
+            if (hadPending) persist(testPrefs, baseline)
+        }
+    }
+
+    /** Canonical like/membership key: `localUri#start:end` for split `.cue` tracks, else `localUri`. */
+    fun likeKey(song: Song): String? {
+        if (song.localUri == null) return null
+        return song.playlistKey().takeIf { it.isNotEmpty() }
     }
 
     fun isOfflinePlaylist(browseId: String?): Boolean = browseId?.startsWith(PREFIX) == true
@@ -107,26 +225,27 @@ object OfflinePlaylists {
         return _playlists.value.firstOrNull { it.id == id }
     }
 
-    fun isLiked(song: Song): Boolean = song.localUri?.let { it in _liked.value } == true
+    fun isLiked(song: Song): Boolean = likeKey(song)?.let { it in _liked.value } == true
 
-    /** Likes or unlikes a device file; returns whether it is liked now. */
+    /** Likes or unlikes a device file (or individual split `.cue` track); returns whether it is liked now. */
     fun toggleLike(song: Song): Boolean {
-        val key = song.localUri ?: return false
-        var nowLiked = false
+        val key = likeKey(song) ?: return false
+        val targetLiked = synchronized(lock) { key !in _liked.value }
+        // Queue an explicit idempotent set(targetLiked) op rather than a relative toggle so
+        // replaying after cold-start disk load never flips the user's intended state.
         mutate { list ->
-            nowLiked = key !in _liked.value
             list.map { playlist ->
                 if (!playlist.isLiked) return@map playlist
-                val rest = playlist.songs.filterNot { it.localUri == key }
+                val rest = playlist.songs.filterNot { it.playlistKey() == key }
                 val nextRank = (rest.mapIndexed { i, s ->
                     s.playlistAddedOrdinal ?: (rest.size - i).toLong()
                 }.maxOrNull() ?: 0L) + 1L
                 playlist.copy(
-                    songs = if (nowLiked) listOf(song.stored(nextRank)) + rest else rest,
+                    songs = if (targetLiked) listOf(song.stored(nextRank)) + rest else rest,
                 )
             }
         }
-        return nowLiked
+        return targetLiked
     }
 
     /** A new, empty playlist — or one holding [songs], when it was made to take them. */
@@ -201,6 +320,60 @@ object OfflinePlaylists {
         }
     }
 
+    /** Removes every deleted track from all offline playlists and Liked songs in one atomic mutation. */
+    fun removeSongsEverywhere(deleted: Collection<Song>) {
+        if (deleted.isEmpty()) return
+        val deletedKeys = HashSet<String>(deleted.size * 2)
+        val deletedWholeUris = HashSet<String>(deleted.size)
+        val deletedVideoIds = HashSet<String>(deleted.size)
+        for (song in deleted) {
+            song.videoId.takeIf(String::isNotBlank)?.let(deletedVideoIds::add)
+            likeKey(song)?.let(deletedKeys::add)
+            if (song.clipStartMs == null && song.clipEndMs == null) {
+                song.localUri?.takeIf(String::isNotBlank)?.let(deletedWholeUris::add)
+            }
+        }
+        mutate { list ->
+            var anyChanged = false
+            val next = list.map { playlist ->
+                val filtered = playlist.songs.filterNot { s ->
+                    s.videoId in deletedVideoIds ||
+                        s.playlistKey() in deletedKeys ||
+                        (s.localUri != null && s.localUri in deletedWholeUris)
+                }
+                if (filtered.size != playlist.songs.size) {
+                    anyChanged = true
+                    playlist.copy(songs = filtered)
+                } else {
+                    playlist
+                }
+            }
+            if (anyChanged) next else list
+        }
+    }
+
+    /** Removes every track matching any deleted URI/path from all offline playlists in one atomic mutation. */
+    fun removeUrisEverywhere(uris: Set<String>) {
+        if (uris.isEmpty()) return
+        mutate { list ->
+            var anyChanged = false
+            val next = list.map { playlist ->
+                val filtered = playlist.songs.filterNot { s ->
+                    (s.localUri != null && s.localUri in uris) ||
+                        (s.localPath != null && s.localPath in uris) ||
+                        s.videoId in uris
+                }
+                if (filtered.size != playlist.songs.size) {
+                    anyChanged = true
+                    playlist.copy(songs = filtered)
+                } else {
+                    playlist
+                }
+            }
+            if (anyChanged) next else list
+        }
+    }
+
     /** Liked is the app's, not the user's: it can't be renamed or deleted. */
     fun rename(browseId: String, title: String) {
         val id = browseId.removePrefix(PREFIX)
@@ -211,45 +384,58 @@ object OfflinePlaylists {
     fun delete(browseId: String) {
         val id = browseId.removePrefix(PREFIX)
         if (id == LIKED_ID) return
+        val coverToDelete: String?
         synchronized(lock) {
             val target = _playlists.value.firstOrNull { it.id == id }
-            target?.customCoverPath?.let { runCatching { java.io.File(it).delete() } }
+            coverToDelete = target?.customCoverPath
             val source = target?.sourceKey
             if (!source.isNullOrBlank()) {
                 dismissedSources = dismissedSources + source
-                persistDismissedSourcesLocked(dismissedSources)
+                if (!loadedFromDisk) {
+                    pendingDismissedAdds.add(source)
+                } else {
+                    _dismissedSourcesFlow.value = dismissedSources
+                }
             }
-            publish(_playlists.value.filterNot { it.id == id })
+            val op: (List<OfflinePlaylist>) -> List<OfflinePlaylist> = { list -> list.filterNot { it.id == id } }
+            if (initStarted && !loadedFromDisk) pendingMutations.add(op)
+            publish(op(_playlists.value))
+        }
+        if (!coverToDelete.isNullOrBlank()) {
+            io.launch {
+                runCatching { java.io.File(coverToDelete).delete() }
+            }
         }
     }
 
-    /** Sets or clears (when [jpeg] == null) a manual custom cover image for an offline playlist. */
-    fun setCustomCover(context: Context, browseId: String, jpeg: NormalizedJpeg?): String? {
-        val id = browseId.removePrefix(PREFIX)
-        if (id == LIKED_ID || id.isBlank()) return null
-        val appContext = context.applicationContext
-        val oldPath = get(browseId)?.customCoverPath
-        val newPath = if (jpeg != null && jpeg.bytes.isNotEmpty()) {
-            val dir = java.io.File(appContext.filesDir, "custom_art").apply { mkdirs() }
-            val out = java.io.File(dir, "playlist_${id}_${System.currentTimeMillis()}.jpg")
-            runCatching {
-                out.writeBytes(jpeg.bytes)
-                out.absolutePath
-            }.getOrNull() ?: return null
-        } else {
-            null
-        }
-        mutate { list ->
-            list.map { pl ->
-                if (pl.id == id) pl.copy(customCoverPath = newPath) else pl
+    /** Sets or clears (when [jpeg] == null) a manual custom cover image for an offline playlist on IO. */
+    suspend fun setCustomCover(context: Context, browseId: String, jpeg: NormalizedJpeg?): String? =
+        withContext(Dispatchers.IO) {
+            val id = browseId.removePrefix(PREFIX)
+            if (id == LIKED_ID || id.isBlank()) return@withContext null
+            val appContext = context.applicationContext
+            val oldPath = get(browseId)?.customCoverPath
+            val newPath = if (jpeg != null && jpeg.bytes.isNotEmpty()) {
+                val dir = java.io.File(appContext.filesDir, "custom_art").apply { mkdirs() }
+                val out = java.io.File(dir, "playlist_${id}_${System.currentTimeMillis()}.jpg")
+                runCatching {
+                    out.writeBytes(jpeg.bytes)
+                    out.absolutePath
+                }.getOrNull() ?: return@withContext null
+            } else {
+                null
             }
+            mutate { list ->
+                list.map { pl ->
+                    if (pl.id == id) pl.copy(customCoverPath = newPath) else pl
+                }
+            }
+            if (!oldPath.isNullOrBlank() && oldPath != newPath) {
+                runCatching { java.io.File(oldPath).delete() }
+                LocalArtwork.invalidateCoversFor(appContext, listOf("file://$oldPath"))
+            }
+            newPath?.let { "file://$it" }
         }
-        if (!oldPath.isNullOrBlank() && oldPath != newPath) {
-            runCatching { java.io.File(oldPath).delete() }
-            LocalArtwork.invalidateCoversFor(appContext, listOf("file://$oldPath"))
-        }
-        return newPath?.let { "file://$it" }
-    }
 
     /**
      * Replaces a playlist's song order (used by drag-to-reorder on local playlists),
@@ -299,32 +485,39 @@ object OfflinePlaylists {
         val cleaned = distinctPlaylistSongs(songs)
         if (cleaned.isEmpty()) return null
         var result: OfflinePlaylist? = null
-        synchronized(lock) {
-            if (sourceKey in dismissedSources) return null
-            val current = _playlists.value
-            val existing = current.firstOrNull { it.sourceKey == sourceKey }
-            if (existing != null) {
-                if (existing.userModified || sourceModifiedMs <= 0L || existing.sourceModifiedMs == sourceModifiedMs) {
-                    return existing
-                }
-                val updated = existing.copy(
-                    songs = cleaned,
-                    sourceModifiedMs = sourceModifiedMs,
-                )
-                result = updated
-                publish(current.map { if (it.id == existing.id) updated else it })
+        val generatedId = "p" + System.currentTimeMillis().toString(36) + "_" + (sourceKey.hashCode().toUInt().toString(36))
+        val cleanTitle = title.trim().ifEmpty { "Playlist" }
+        val op: (List<OfflinePlaylist>) -> List<OfflinePlaylist> = { current ->
+            if (sourceKey in dismissedSources) {
+                current
             } else {
-                val created = OfflinePlaylist(
-                    id = "p" + System.currentTimeMillis().toString(36) + "_" + (sourceKey.hashCode().toUInt().toString(36)),
-                    title = title.trim().ifEmpty { "Playlist" },
-                    songs = cleaned,
-                    sourceKey = sourceKey,
-                    sourceModifiedMs = sourceModifiedMs,
-                )
-                result = created
-                publish(current + created)
+                val existing = current.firstOrNull { it.sourceKey == sourceKey }
+                if (existing != null) {
+                    if (existing.userModified || sourceModifiedMs <= 0L || existing.sourceModifiedMs == sourceModifiedMs) {
+                        result = existing
+                        current
+                    } else {
+                        val updated = existing.copy(
+                            songs = cleaned,
+                            sourceModifiedMs = sourceModifiedMs,
+                        )
+                        result = updated
+                        current.map { if (it.id == existing.id) updated else it }
+                    }
+                } else {
+                    val created = OfflinePlaylist(
+                        id = generatedId,
+                        title = cleanTitle,
+                        songs = cleaned,
+                        sourceKey = sourceKey,
+                        sourceModifiedMs = sourceModifiedMs,
+                    )
+                    result = created
+                    current + created
+                }
             }
         }
+        mutate(op)
         return result
     }
 
@@ -363,16 +556,24 @@ object OfflinePlaylists {
         }
     }
 
-    private inline fun mutate(change: (List<OfflinePlaylist>) -> List<OfflinePlaylist>) {
-        synchronized(lock) { publish(change(_playlists.value)) }
+    private fun mutate(change: (List<OfflinePlaylist>) -> List<OfflinePlaylist>) {
+        synchronized(lock) {
+            if (initStarted && !loadedFromDisk) pendingMutations.add(change)
+            publish(change(_playlists.value))
+        }
+    }
+
+    private fun ensureLikedFirst(list: List<OfflinePlaylist>): List<OfflinePlaylist> {
+        val liked = list.firstOrNull { it.isLiked } ?: OfflinePlaylist(LIKED_ID, likedTitle, emptyList())
+        return listOf(liked.copy(title = likedTitle)) + list.filterNot { it.isLiked }
     }
 
     /** Sets the list and the liked set together, Liked pinned first. */
     private fun publish(list: List<OfflinePlaylist>) {
-        val liked = list.firstOrNull { it.isLiked } ?: OfflinePlaylist(LIKED_ID, likedTitle, emptyList())
-        val ordered = listOf(liked.copy(title = likedTitle)) + list.filterNot { it.isLiked }
+        val ordered = ensureLikedFirst(list)
+        val liked = ordered.first()
         _playlists.value = ordered
-        _liked.value = liked.songs.mapNotNullTo(HashSet()) { it.localUri }
+        _liked.value = liked.songs.mapNotNullTo(HashSet()) { likeKey(it) }
     }
 
     /**
@@ -399,8 +600,8 @@ object OfflinePlaylists {
         clipEndMs = clipEndMs,
     )
 
-    private fun load(): List<OfflinePlaylist> {
-        val raw = prefs.getString(KEY_PLAYLISTS, null) ?: return emptyList()
+    private fun load(store: SharedPreferences): List<OfflinePlaylist> {
+        val raw = store.getString(KEY_PLAYLISTS, null) ?: return emptyList()
         return runCatching {
             val array = JSONArray(raw)
             (0 until array.length()).map { i ->
@@ -433,7 +634,7 @@ object OfflinePlaylists {
         }
     }
 
-    private fun persist(list: List<OfflinePlaylist>) {
+    private fun persist(store: SharedPreferences, list: List<OfflinePlaylist>) {
         runCatching {
             val array = JSONArray()
             list.forEach { playlist ->
@@ -450,13 +651,12 @@ object OfflinePlaylists {
                         .putOpt("customCoverPath", playlist.customCoverPath),
                 )
             }
-            prefs.edit().putString(KEY_PLAYLISTS, array.toString()).apply()
+            store.edit().putString(KEY_PLAYLISTS, array.toString()).apply()
         }.onFailure { DebugLog.w("BitChord", "Offline playlists not saved: ${it.message}") }
     }
 
-    private fun loadDismissedSources(): Set<String> {
-        if (!this::prefs.isInitialized) return emptySet()
-        val raw = prefs.getString(KEY_DISMISSED_SOURCES, null) ?: return emptySet()
+    private fun loadDismissedSources(store: SharedPreferences): Set<String> {
+        val raw = store.getString(KEY_DISMISSED_SOURCES, null) ?: return emptySet()
         return runCatching {
             val arr = JSONArray(raw)
             buildSet {
@@ -467,12 +667,11 @@ object OfflinePlaylists {
         }.getOrDefault(emptySet())
     }
 
-    private fun persistDismissedSourcesLocked(sources: Set<String>) {
-        if (!this::prefs.isInitialized) return
+    private fun persistDismissedSources(store: SharedPreferences, sources: Set<String>) {
         runCatching {
             val arr = JSONArray()
             sources.forEach { arr.put(it) }
-            prefs.edit().putString(KEY_DISMISSED_SOURCES, arr.toString()).apply()
+            store.edit().putString(KEY_DISMISSED_SOURCES, arr.toString()).apply()
         }
     }
 

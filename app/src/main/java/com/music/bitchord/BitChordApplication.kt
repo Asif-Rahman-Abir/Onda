@@ -276,8 +276,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         super.onTrimMemory(level)
         if (shouldTrimUiMemory(level)) {
             val backgrounded = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+            if (backgrounded) com.music.bitchord.data.LocalLibraryIndex.flushPendingPersistAsync(this)
             trimUiCaches(includeVisualSurfaces = backgrounded)
         } else if (level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            com.music.bitchord.data.LocalLibraryIndex.flushPendingPersistAsync(this)
             artworkMemoryCache.trimToSize(artworkMemoryCache.maxSize / 2)
             com.music.bitchord.ui.player.trimSharedUiPlayerCaches()
         }
@@ -304,6 +306,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         }
         com.music.bitchord.data.LocalGroups.clearCaches()
         com.music.bitchord.data.LocalLibraryIndex.trimMemory()
+        com.music.bitchord.data.remote.RemoteArtworkStore.trimMemory()
         com.music.bitchord.data.smb.SmbTagCache.trimMemory()
         com.music.bitchord.data.discord.DiscordArtworkLookup.trimMemory()
         com.my.kizzy.rpc.KizzyRPC.trimArtworkCache()

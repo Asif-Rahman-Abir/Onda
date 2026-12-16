@@ -1554,51 +1554,26 @@ object LocalMediaRepository {
         fileName: String,
         scanned: ScannedTags? = null,
     ): Song {
-        var title = fileName.substringBeforeLast(".")
-        var artist = "Unknown Artist"
-        var albumName: String? = null
-        var durationText: String? = null
-        var trackNumber: Int? = null
-        var albumArtist: String? = null
-        var discNumber: Int? = null
-        var genre: String? = null
-        var year: Int? = null
-        var embeddedArt: String? = null
-
-        runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, Uri.parse(uriStr))
-                val metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                val metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                val metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                val metaDur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                val metaTrack = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
-
-                if (!metaTitle.isNullOrBlank()) title = metaTitle
-                if (!metaArtist.isNullOrBlank()) artist = metaArtist
-                albumName = metaAlbum.cleanTag()
-                if (metaDur != null && metaDur > 0) durationText = formatDuration(metaDur)
-                trackNumber = trackNumberFromTag(metaTrack)
-                albumArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST).cleanTag()
-                discNumber = trackNumberFromTag(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER))
-                genre = FastAudioTagReader.cleanId3Genre(
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE).cleanTag(),
-                )
-                year = FastAudioTagReader.parseYear(
-                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)
-                        ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE),
-                )
-                if (scanned?.artworkUrl == null) {
-                    embeddedArt = cachedEmbeddedArt(
-                        java.io.File(context.cacheDir, EMBEDDED_ART_DIR),
-                        uriStr,
-                        retriever.embeddedPicture,
-                    )
-                }
-            } finally {
-                retriever.release()
-            }
+        val retrieved = LocalAudioMetadata.extractFromRetriever(
+            context = context,
+            uriString = uriStr,
+            extractEmbeddedPicture = scanned?.artworkUrl == null,
+        )
+        val title = retrieved.title ?: fileName.substringBeforeLast(".")
+        val artist = retrieved.artist ?: "Unknown Artist"
+        val albumName = retrieved.album
+        val durationText = retrieved.durationMs?.let(::formatDuration)
+        val trackNumber = retrieved.trackNumber
+        val albumArtist = retrieved.albumArtist
+        val discNumber = retrieved.discNumber
+        val embeddedArt = if (scanned?.artworkUrl == null) {
+            cachedEmbeddedArt(
+                java.io.File(context.cacheDir, EMBEDDED_ART_DIR),
+                uriStr,
+                retrieved.embeddedPicture,
+            )
+        } else {
+            null
         }
 
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
@@ -1623,8 +1598,10 @@ object LocalMediaRepository {
             trackNumber = trackNumber,
             localAlbumArtist = albumArtist,
             localDiscNumber = discNumber,
-            localGenre = genre ?: fastTags?.genre,
-            localYear = year ?: fastTags?.year,
+            localGenre = retrieved.genre ?: fastTags?.genre,
+            localYear = retrieved.year ?: fastTags?.year,
+            localSampleRateHz = fastTags?.sampleRateHz ?: retrieved.sampleRateHz,
+            localBitsPerSample = fastTags?.bitsPerSample ?: retrieved.bitsPerSample,
             localReplayGainTrackDb = fastTags?.replayGainTrackDb,
             localReplayGainAlbumDb = fastTags?.replayGainAlbumDb,
             localReplayGainTrackPeak = fastTags?.replayGainTrackPeak,
