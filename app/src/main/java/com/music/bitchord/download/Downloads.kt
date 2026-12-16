@@ -779,6 +779,82 @@ object Downloads {
         return null
     }
 
+    /** Whether any saved videoId outside [excludingIds] still references [uri]. */
+    private fun isUriSharedOutside(
+        excludingIds: Set<String>,
+        uri: String,
+        copies: Map<String, List<SavedCopy>> = _savedCopies.value,
+        saved: Map<String, String> = _saved.value,
+    ): Boolean {
+        for ((otherId, list) in copies) {
+            if (otherId !in excludingIds && list.any { it.uri == uri }) return true
+        }
+        for ((otherId, savedUri) in saved) {
+            if (otherId !in excludingIds && savedUri == uri) return true
+        }
+        return false
+    }
+
+    /**
+     * Deletes all saved copies for [videoIds] in one atomic persistence write and one
+     * [LocalLibraryCoordinator.onDownloadsDeleted] cleanup call.
+     */
+    suspend fun deleteBatch(context: Context, videoIds: Collection<String>): Int = withContext(Dispatchers.IO) {
+        val targets = videoIds.filter { it.isNotBlank() }.toSet()
+        if (targets.isEmpty()) return@withContext 0
+        val copiesSnap = _savedCopies.value
+        val savedSnap = _saved.value
+        val removedUris = LinkedHashSet<String>()
+        val attemptedDeleteUris = HashSet<String>()
+        val forgetIds = LinkedHashSet<String>()
+        var deletedTracks = 0
+
+        for (videoId in targets) {
+            val copies = copiesSnap[videoId].orEmpty()
+            val uris = if (copies.isNotEmpty()) {
+                copies.map { it.uri }
+            } else {
+                listOfNotNull(savedSnap[videoId])
+            }
+            if (uris.isEmpty()) continue
+            var trackDeleted = false
+            for (uri in uris) {
+                val shared = isUriSharedOutside(targets, uri, copiesSnap, savedSnap)
+                if (shared) {
+                    trackDeleted = true
+                } else {
+                    val alreadyDeleted = !attemptedDeleteUris.add(uri)
+                    val deleted = if (alreadyDeleted) {
+                        uri in removedUris
+                    } else {
+                        val resolvedPath = com.music.bitchord.data.LocalLibraryCoordinator
+                            .resolveMediaStorePath(context, uri)
+                        val ok = DownloadStore.delete(context, uri.toUri())
+                        if (ok) {
+                            removedUris.add(uri)
+                            if (resolvedPath != null) removedUris.add(resolvedPath)
+                        }
+                        ok
+                    }
+                    if (deleted) trackDeleted = true
+                }
+            }
+            forgetIds.add(videoId)
+            if (trackDeleted) deletedTracks++
+        }
+
+        if (forgetIds.isNotEmpty()) {
+            record(
+                copies = { it - forgetIds },
+                meta = { it - forgetIds },
+            )
+        }
+        if (removedUris.isNotEmpty()) {
+            com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(context, removedUris)
+        }
+        deletedTracks
+    }
+
     /** Delete all copies saved for [videoId]. */
     suspend fun delete(context: Context, videoId: String): Boolean =
         delete(context, videoId, uri = null)
@@ -1309,21 +1385,38 @@ object Downloads {
     private val recordLock = Any()
 
     /**
-     * Propagates edited tag metadata into persisted download records so downloaded tracks
-     * reflect tag edits immediately without waiting for a rescan.
+     * Propagates edited tag/artwork metadata into persisted download records so downloaded tracks
+     * reflect edits immediately without waiting for a rescan.
      */
-    internal fun updateSavedSongMetadata(updated: Song) {
-        val targetUri = updated.localUri
-        val targetId = updated.videoId
+    internal fun updateSavedSongMetadata(updated: Song, includeArtwork: Boolean = false) =
+        updateSavedSongsMetadata(listOf(updated), includeArtwork = includeArtwork)
+
+    /** Batch-propagates edited tag (and optionally artwork) metadata into persisted download records in one write. */
+    internal fun updateSavedSongsMetadata(updatedSongs: Collection<Song>, includeArtwork: Boolean = false) {
+        if (updatedSongs.isEmpty()) return
+        val byVideoId = HashMap<String, Song>(updatedSongs.size)
+        val byLocalUri = HashMap<String, Song>(updatedSongs.size)
+        for (song in updatedSongs) {
+            byVideoId[song.videoId] = song
+            if (song.clipStartMs == null && !song.localUri.isNullOrBlank()) {
+                byLocalUri[song.localUri!!] = song
+            }
+        }
         var anyChanged = false
         val updatedMeta = _savedMetadata.updateAndGet { map ->
             var localChanged = false
             val next = map.mapValues { (k, meta) ->
-                if (k == targetId || (targetUri != null && meta.uri == targetUri)) {
+                val updated = byVideoId[k] ?: byLocalUri[meta.uri]
+                if (updated != null) {
                     val patched = meta.copy(
                         title = updated.title,
                         artist = updated.artist,
                         albumName = updated.albumName,
+                        thumbnailUrl = if (includeArtwork) {
+                            updated.localAlbumArtwork ?: updated.thumbnailUrl
+                        } else {
+                            meta.thumbnailUrl
+                        },
                     )
                     if (patched != meta) localChanged = true
                     patched

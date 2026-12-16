@@ -972,6 +972,7 @@ fun NowPlayingScreen(
     signedIn: Boolean,
     accountName: String?,
     likeStatus: LikeStatus,
+    canLike: Boolean = signedIn || song.localUri != null,
     onToggleLike: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -1107,6 +1108,7 @@ fun NowPlayingScreen(
             signedIn = signedIn,
             accountName = accountName,
             likeStatus = likeStatus,
+            canLike = canLike,
             onToggleLike = onToggleLike,
             onPlayPause = onPlayPause,
             onNext = onNext,
@@ -1187,6 +1189,7 @@ private class NowPlayingArgs(
     val signedIn: Boolean,
     val accountName: String?,
     val likeStatus: LikeStatus,
+    val canLike: Boolean,
     val onToggleLike: () -> Unit,
     val onPlayPause: () -> Unit,
     val onNext: () -> Unit,
@@ -3007,6 +3010,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                     isPlaying = isPlaying,
                     isLoading = isLoading || audioVersionSwitching,
                     liked = likeStatus == LikeStatus.LIKE,
+                    canLike = canLike,
                     previousEnabled = !controlsLocked && (hasPrevious || pastRestartPoint),
                     nextEnabled = !controlsLocked && hasNext,
                     canSeek = durationMs > 0L && !controlsLocked,
@@ -3353,6 +3357,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                     infoTransition = infoTransition,
                                     signedIn = signedIn,
                                     likeStatus = likeStatus,
+                                    canLike = canLike,
                                     showRevertCue = showRevertCue,
                                     onToggleLike = onToggleLike,
                                     onOpenMenu = onOpenMenu,
@@ -4945,7 +4950,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 hazeState = playerHaze,
                                 overlayOpen = { overlayOpen.value },
                             ) {
-                                if (signedIn || song.localUri != null) {
+                                if (canLike) {
                                     val liked = likeStatus == LikeStatus.LIKE
                                     CircleGlyph(
                                         icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,

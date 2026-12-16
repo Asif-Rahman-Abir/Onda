@@ -493,6 +493,7 @@ internal fun LandscapeCredits(
     infoTransition: SongInfoTransition,
     signedIn: Boolean,
     likeStatus: LikeStatus,
+    canLike: Boolean = signedIn || song.localUri != null,
     /** The menu glyph is briefly the undo arrow after a quality upgrade. */
     showRevertCue: Boolean,
     onToggleLike: () -> Unit,
@@ -548,7 +549,7 @@ internal fun LandscapeCredits(
         // guest — but a local file or a finished download is liked on the
         // device, which needs none.
         GlassDiscPair(hazeState = hazeState, overlayOpen = overlayOpen) {
-            if (signedIn || song.localUri != null) {
+            if (canLike) {
                 val liked = likeStatus == LikeStatus.LIKE
                 CircleGlyph(
                     icon = if (liked) BitChordIcons.StarFilled else BitChordIcons.Star,

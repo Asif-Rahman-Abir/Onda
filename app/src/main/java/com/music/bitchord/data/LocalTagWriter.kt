@@ -246,9 +246,13 @@ object LocalTagWriter {
             decorated.localAlbumArtwork?.let(staleUrls::add)
             updatedList.add(decorated)
         }
-        LocalArtwork.invalidateCoversFor(appContext, staleUrls)
-        LocalLibraryIndex.updateSongsInPlace(appContext, updatedList)
-        LocalGroups.clearCaches()
+        withContext(NonCancellable) {
+            LocalArtwork.invalidateCoversFor(appContext, staleUrls)
+            LocalLibraryIndex.updateSongsInPlace(appContext, updatedList)
+            Downloads.updateSavedSongsMetadata(updatedList, includeArtwork = true)
+            OfflinePlaylists.updateSongsMetadata(updatedList, includeArtwork = true)
+            LocalGroups.clearCaches()
+        }
         BatchArtworkResult.Saved(updatedSongs = updatedList, embeddedCount = 0, appOnlyCount = updatedList.size)
     }
 
@@ -387,9 +391,13 @@ object LocalTagWriter {
         if (scanPaths.isNotEmpty()) {
             MediaScannerConnection.scanFile(appContext, scanPaths.toTypedArray(), null, null)
         }
-        LocalArtwork.invalidateCoversFor(appContext, staleUrls)
-        LocalLibraryIndex.updateSongsInPlace(appContext, updatedList, modifiedByKey, sizeByKey)
-        LocalGroups.clearCaches()
+        withContext(NonCancellable) {
+            LocalArtwork.invalidateCoversFor(appContext, staleUrls)
+            LocalLibraryIndex.updateSongsInPlace(appContext, updatedList, modifiedByKey, sizeByKey)
+            Downloads.updateSavedSongsMetadata(updatedList, includeArtwork = true)
+            OfflinePlaylists.updateSongsMetadata(updatedList, includeArtwork = true)
+            LocalGroups.clearCaches()
+        }
 
         BatchArtworkResult.Saved(
             updatedSongs = updatedList,

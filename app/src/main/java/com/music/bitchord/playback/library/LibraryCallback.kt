@@ -23,6 +23,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.music.bitchord.R
+import com.music.bitchord.auth.SignedIn
 import com.music.bitchord.data.LikeState
 import com.music.bitchord.data.LocalMediaRepository
 import com.music.bitchord.data.OfflinePlaylists
@@ -33,7 +34,10 @@ import com.music.bitchord.data.model.QueueTier
 import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.TrackMutationTarget
 import com.music.bitchord.data.model.isUnresolvedSpotify
+import com.music.bitchord.data.model.resolveMutationTarget
+import com.music.bitchord.data.settings.AppMode
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.playback.ACTION_BEGIN_RADIO_QUEUE
@@ -374,12 +378,14 @@ internal class LibraryCallback(
                 ?.takeIf(host::canLike)
                 ?.let { item ->
                     val song = item.toSong()
-                    if (song.localUri != null) {
-                        // On the device and nowhere else: nothing to
-                        // reconcile, and the button follows [OfflinePlaylists.liked].
-                        OfflinePlaylists.toggleLike(song)
-                    } else {
-                        host.toggleFavorite(item.mediaId)
+                    val target = song.resolveMutationTarget(
+                        signedIn = SignedIn.state(context).value,
+                        localOnlyMode = AppSettings.appMode.value == AppMode.LOCAL_ONLY,
+                    )
+                    when (target) {
+                        TrackMutationTarget.OFFLINE -> OfflinePlaylists.toggleLike(song)
+                        TrackMutationTarget.YOUTUBE -> host.toggleFavorite(item.mediaId)
+                        TrackMutationTarget.NONE -> Unit
                     }
                 }
             else -> return Futures.immediateFuture(

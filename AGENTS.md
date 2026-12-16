@@ -20,6 +20,7 @@ Delegate Gradle/CI to `flash_lite` (`gradle-ci-scout`) with `--console=plain --q
 - **Visible Emulator Rule (Hard):** Test full user-facing features live on `rechord_api36` (online + offline) in a **visible window** (never `-no-window` unless explicitly asked); state what was not tested on physical hardware.
 - **Safety & Plain Chat:** Fail closed or recover safely; never lose user data or quality. Add no unrequested popups/copy. Keep chat in plain, non-technical English. Follow the Release Notes Standard in [RECHORD-STANDARDS.md](docs/RECHORD-STANDARDS.md).
 - **Gap Audit:** Before every `/plan`, run the 5-check Gap Audit in [tiered-subagent-workflow](.agents/skills/tiered-subagent-workflow/SKILL.md) and include `Gap Audit: passed (5/5 checks)`.
+- **Graphify Index:** Keep `graphify-out/` synced to `HEAD` (check `graph_stats`; run `graphify update .` when behind `HEAD`, after pulls/merges, or after commits) and query `graphify-local` (`affected`, `query_graph`, `import_cycles`) before every `/plan` and Gap Audit so no cross-module callers are missed. Never stage/commit `graphify-out/`.
 - **No Attribution & Clean Naming:** Never add AI author/co-author trailers to commits or PRs. Never mention `BitChord`/`bitchord` (any case) in Git branches, commits, or PR titles—credits stay in `README.md`, `NOTICE`, and `docs/UPSTREAM-SYNC-POLICY.md`.
 - **Context Hygiene:** Recommend `/compact` after verified milestones, 2+ UI screenshots, or ~15 turns / ~150k tokens.
 

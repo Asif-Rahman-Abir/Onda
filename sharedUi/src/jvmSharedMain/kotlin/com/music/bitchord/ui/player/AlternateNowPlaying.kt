@@ -207,6 +207,7 @@ internal fun AlternateNowPlaying(
     isPlaying: Boolean,
     isLoading: Boolean,
     liked: Boolean,
+    canLike: Boolean = true,
     previousEnabled: Boolean,
     nextEnabled: Boolean,
     canSeek: Boolean,
@@ -266,6 +267,7 @@ internal fun AlternateNowPlaying(
             isPlaying = isPlaying,
             isLoading = isLoading,
             liked = liked,
+            canLike = canLike,
             previousEnabled = previousEnabled,
             nextEnabled = nextEnabled,
             canSeek = canSeek,
@@ -327,6 +329,7 @@ private class AlternateNowPlayingArgs(
     val isPlaying: Boolean,
     val isLoading: Boolean,
     val liked: Boolean,
+    val canLike: Boolean,
     val previousEnabled: Boolean,
     val nextEnabled: Boolean,
     val canSeek: Boolean,
@@ -662,6 +665,7 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
                         PlaybackPill(
                             icon = if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             description = stringResource(if (liked) Res.string.remove_from_liked else Res.string.like),
+                            enabled = canLike,
                             reduced = reduceAnimation,
                             extraScale = heartPop.value,
                             onClick = { haptics.play(Haptic.Tap); onFavorite() },
@@ -1573,14 +1577,20 @@ private fun PlaybackPill(
     icon: ImageVector,
     description: String,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     reduced: Boolean = false,
     extraScale: Float = 1f,
     extraOffsetX: Dp = 0.dp,
     onClick: () -> Unit,
 ) {
     val iconSize = if (LocalPlaybackPillWidth.current < 44.dp) 20.dp else 23.dp
-    PlaybackPillFrame(onClick, true, modifier, reduced = reduced, extraScale = extraScale, extraOffsetX = extraOffsetX) {
-        Icon(icon, description, tint = LocalPlayerAccent.current, modifier = Modifier.size(iconSize))
+    PlaybackPillFrame(onClick, enabled, modifier, reduced = reduced, extraScale = extraScale, extraOffsetX = extraOffsetX) {
+        Icon(
+            icon,
+            description,
+            tint = LocalPlayerAccent.current.copy(alpha = if (enabled) 1f else 0.32f),
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 

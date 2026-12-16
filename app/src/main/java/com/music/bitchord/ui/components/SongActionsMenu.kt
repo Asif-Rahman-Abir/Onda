@@ -65,7 +65,10 @@ import coil3.compose.AsyncImage
 import com.music.bitchord.data.model.LikeStatus
 import com.music.bitchord.data.model.ROW_ART_PX
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.TrackMutationTarget
 import com.music.bitchord.data.model.artworkAt
+import com.music.bitchord.data.model.hasYouTubeIdentity
+import com.music.bitchord.data.model.resolveMutationTarget
 import com.music.bitchord.data.webdav.WebDavUploads
 import com.music.bitchord.download.DownloadState
 import com.music.bitchord.download.Downloads
@@ -205,6 +208,7 @@ fun SongActionsMenu(
     fromQueue: Boolean = false,
     /** Enters multi-select mode in the queue with this row checked. */
     onSelectSongs: (() -> Unit)? = null,
+    localOnly: Boolean = false,
 ) {
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
     var pickingSleepTimer by remember { mutableStateOf(false) }
@@ -216,8 +220,8 @@ fun SongActionsMenu(
     val palette = neutralMenuPalette()
     val liked = likeStatus == LikeStatus.LIKE
     val disliked = likeStatus == LikeStatus.DISLIKE
-    // A local file or a finished download has no YouTube identity behind it to
-    // rate, save, queue into a playlist, fetch again, or share a link for.
+    val mutationTarget = song.resolveMutationTarget(signedIn = signedIn, localOnlyMode = localOnly)
+    // Pure local-file presence check for DownloadRow, WebDavUploadRow, and Share.
     val isOffline = song.localUri != null
 
     val rows: @Composable ColumnScope.() -> Unit = {
@@ -226,8 +230,8 @@ fun SongActionsMenu(
         // group is empty doesn't end on a stray line.
         var drawnAny = false
         fun startsGroup(): Boolean = drawnAny.also { drawnAny = true }
-        val canRate = isOffline || signedIn
-        val shareAction = onShare?.takeIf { !isOffline }
+        val canRate = mutationTarget != TrackMutationTarget.NONE
+        val shareAction = onShare?.takeIf { song.hasYouTubeIdentity() && song.localUri == null }
 
         if (fromQueue && onSelectSongs != null) {
             if (startsGroup()) IosMenuSeparator()
@@ -264,7 +268,7 @@ fun SongActionsMenu(
                 }
                 // No dislike for a device file: there is no recommendation
                 // feed on the device for one to steer.
-                if (signedIn && !isOffline) {
+                if (mutationTarget == TrackMutationTarget.YOUTUBE) {
                     IosMenuQuickAction(
                         icon = if (disliked) BrokenHeart.Fill else BrokenHeart.Outline,
                         label = stringResource(R.string.dislike),

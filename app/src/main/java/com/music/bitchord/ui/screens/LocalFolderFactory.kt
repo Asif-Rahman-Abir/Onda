@@ -164,7 +164,7 @@ internal fun rememberLocalFolderConfig(
         onDelete = if (isDownloads) {
             { selected ->
                 scope.launch {
-                    selected.forEach { song -> Downloads.delete(context, song.videoId) }
+                    Downloads.deleteBatch(context, selected.map { it.videoId })
                 }
             }
         } else {

@@ -36,8 +36,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
-import com.music.bitchord.data.LikeState
+import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.model.LikeStatus
+import com.music.bitchord.data.model.TrackMutationTarget
+import com.music.bitchord.data.model.resolveMutationTarget
+import com.music.bitchord.data.settings.AppMode
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.TvSettings
 import com.music.bitchord.playback.PlayerState
@@ -101,8 +104,23 @@ fun TvNowPlayingScreen(
 
     val lyrics by viewModel.lyrics.collectAsState()
     val lyricsChecked by viewModel.lyricsChecked.collectAsState()
-    val likeOverrides by LikeState.overrides.collectAsState()
-    val isLiked = likeOverrides[song.videoId] == LikeStatus.LIKE
+    val likeStatuses by viewModel.likeStatuses.collectAsState()
+    val offlineLiked by OfflinePlaylists.liked.collectAsState()
+    val signedIn by viewModel.signedIn.collectAsState()
+    val appMode by AppSettings.appMode.collectAsState()
+    val likeTarget = song.resolveMutationTarget(signedIn = signedIn, localOnlyMode = appMode == AppMode.LOCAL_ONLY)
+    val isLiked = when (likeTarget) {
+        TrackMutationTarget.OFFLINE -> OfflinePlaylists.likeKey(song)?.let { it in offlineLiked } == true
+        TrackMutationTarget.YOUTUBE -> likeStatuses[song.videoId] == LikeStatus.LIKE
+        TrackMutationTarget.NONE -> false
+    }
+    val toggleLike: () -> Unit = {
+        when (likeTarget) {
+            TrackMutationTarget.OFFLINE -> OfflinePlaylists.toggleLike(song)
+            TrackMutationTarget.YOUTUBE -> viewModel.toggleLike(song.videoId, song)
+            TrackMutationTarget.NONE -> Unit
+        }
+    }
     val shuffle by com.music.bitchord.playback.QueueShuffle.enabled.collectAsState()
     val autoplay by AppSettings.autoplay.collectAsState()
     val playerStyle by TvSettings.tvPlayerStyle.collectAsState()
@@ -272,6 +290,7 @@ fun TvNowPlayingScreen(
                 durationMs = durationMs,
                 scrubTarget = scrubTarget,
                 isLiked = isLiked,
+                canLike = likeTarget != TrackMutationTarget.NONE,
                 lyricsAvailable = hasLyrics,
                 lyricsOn = showLyrics,
                 upNextOpen = upNextOpen,
@@ -281,7 +300,7 @@ fun TvNowPlayingScreen(
                     if (scrubTarget != null) commitScrub() else togglePlay()
                 },
                 onOpenUpNext = { upNextOpen = true },
-                onToggleLike = { viewModel.toggleLike(song.videoId) },
+                onToggleLike = toggleLike,
                 onToggleLyrics = { lyricsHidden = !lyricsHidden },
                 onToggleUpNext = { upNextOpen = !upNextOpen },
                 onMore = { sheet = PlayerSheet.Menu },
@@ -328,7 +347,7 @@ fun TvNowPlayingScreen(
             isLiked = isLiked,
             viewModel = viewModel,
             mediaController = mediaController,
-            onToggleLike = { viewModel.toggleLike(song.videoId) },
+            onToggleLike = toggleLike,
             onDismiss = { sheet = null },
         )
         null -> Unit

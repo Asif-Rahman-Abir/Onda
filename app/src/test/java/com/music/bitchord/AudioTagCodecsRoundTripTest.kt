@@ -519,6 +519,41 @@ class AudioTagCodecsRoundTripTest {
         assertEquals("New Artist", stored.artist)
         assertEquals("New Album", stored.albumName)
         assertEquals("Jazz", stored.localGenre)
+
+        val withArt = edited.copy(
+            thumbnailUrl = "file:///cache/custom_cover.jpg",
+            localAlbumArtwork = "file:///cache/custom_cover.jpg",
+        )
+        OfflinePlaylists.updateSongsMetadata(listOf(withArt), includeArtwork = true)
+        val storedArt = OfflinePlaylists.playlists.value
+            .first { it.id == OfflinePlaylists.LIKED_ID }
+            .songs
+            .first { it.videoId == original.videoId }
+        assertEquals("file:///cache/custom_cover.jpg", storedArt.thumbnailUrl)
+        assertEquals("file:///cache/custom_cover.jpg", storedArt.localAlbumArtwork)
+
+        // Text-only tag edits (includeArtwork = false) must preserve existing artwork.
+        OfflinePlaylists.updateSongMetadata(withArt.copy(title = "Retitled", thumbnailUrl = null, localAlbumArtwork = null))
+        val preservedArt = OfflinePlaylists.playlists.value
+            .first { it.id == OfflinePlaylists.LIKED_ID }
+            .songs
+            .first { it.videoId == original.videoId }
+        assertEquals("Retitled", preservedArt.title)
+        assertEquals("file:///cache/custom_cover.jpg", preservedArt.thumbnailUrl)
+        assertEquals("file:///cache/custom_cover.jpg", preservedArt.localAlbumArtwork)
+
+        // Explicit artwork clearing (includeArtwork = true) must propagate back to null.
+        OfflinePlaylists.updateSongsMetadata(
+            listOf(withArt.copy(thumbnailUrl = null, localAlbumArtwork = null)),
+            includeArtwork = true,
+        )
+        val clearedArt = OfflinePlaylists.playlists.value
+            .first { it.id == OfflinePlaylists.LIKED_ID }
+            .songs
+            .first { it.videoId == original.videoId }
+        assertEquals(null, clearedArt.thumbnailUrl)
+        assertEquals(null, clearedArt.localAlbumArtwork)
+
         OfflinePlaylists.remove(OfflinePlaylists.LIKED_ID, edited)
     }
 

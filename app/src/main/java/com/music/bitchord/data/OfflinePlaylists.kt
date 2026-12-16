@@ -258,10 +258,12 @@ object OfflinePlaylists {
         return targetLiked
     }
 
+    private val idSequence = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** A new, empty playlist — or one holding [songs], when it was made to take them. */
     fun create(title: String, songs: List<Song> = emptyList()): OfflinePlaylist {
         val playlist = OfflinePlaylist(
-            id = "p" + System.currentTimeMillis().toString(36),
+            id = "p" + System.currentTimeMillis().toString(36) + "_" + idSequence.incrementAndGet().toString(36),
             title = title.trim(),
             songs = distinctPlaylistSongs(songs),
         )
@@ -546,23 +548,36 @@ object OfflinePlaylists {
     }
 
     /** Updates matching track metadata across all offline playlists (including Local Liked). */
-    fun updateSongMetadata(updated: Song) {
-        val targetUri = updated.localUri
-        val targetId = updated.videoId
+    fun updateSongMetadata(updated: Song, includeArtwork: Boolean = false) =
+        updateSongsMetadata(listOf(updated), includeArtwork = includeArtwork)
+
+    /** Batch-updates matching track metadata (and optionally artwork) across all offline playlists in one write. */
+    fun updateSongsMetadata(updatedSongs: Collection<Song>, includeArtwork: Boolean = false) {
+        if (updatedSongs.isEmpty()) return
+        val byVideoId = HashMap<String, Song>(updatedSongs.size)
+        val byLocalUri = HashMap<String, Song>(updatedSongs.size)
+        for (song in updatedSongs) {
+            byVideoId[song.videoId] = song
+            if (song.clipStartMs == null && !song.localUri.isNullOrBlank()) {
+                byLocalUri[song.localUri!!] = song
+            }
+        }
         mutate { list ->
             list.map { playlist ->
                 var changed = false
                 val nextSongs = playlist.songs.map { s ->
-                    val matches = if (updated.clipStartMs != null || s.clipStartMs != null) {
-                        s.videoId == targetId
+                    val updated = if (s.clipStartMs != null) {
+                        byVideoId[s.videoId]
                     } else {
-                        s.videoId == targetId || (targetUri != null && s.localUri == targetUri)
+                        byVideoId[s.videoId] ?: s.localUri?.let { byLocalUri[it] }
                     }
-                    if (matches) {
+                    if (updated != null) {
                         val patched = s.copy(
                             title = updated.title,
                             artist = updated.artist,
                             albumName = updated.albumName,
+                            thumbnailUrl = if (includeArtwork) updated.thumbnailUrl else s.thumbnailUrl,
+                            localAlbumArtwork = if (includeArtwork) updated.localAlbumArtwork else s.localAlbumArtwork,
                             localAlbumArtist = updated.localAlbumArtist,
                             trackNumber = updated.trackNumber,
                             localDiscNumber = updated.localDiscNumber,
