@@ -368,6 +368,19 @@ private val CREDIT_SEPARATOR = Regex(""",\s|\s&\s|\s(?:x|and|feat\.?|ft\.?|with)
 /** Whether this reads as several artists credited together rather than one name. */
 private fun String.looksLikeCredit() = CREDIT_SEPARATOR.containsMatchIn(this)
 
+@Composable
+private fun rememberIsPlaylistSyncing(browseId: String, enabled: Boolean): Boolean {
+    if (!enabled) return false
+    val syncingFlow = remember(browseId) {
+        kotlinx.coroutines.flow.combine(
+            com.music.bitchord.data.PlaylistSnapshotCache.syncingBrowseIds,
+            com.music.bitchord.data.spotify.SpotifySnapshotCache.syncingBrowseIds,
+        ) { yt, sp -> browseId in yt || browseId in sp }
+    }
+    val syncing by syncingFlow.collectAsStateWithLifecycle(initialValue = false)
+    return syncing
+}
+
 /**
  * Album / artist / playlist page. Rendered inside the main content area
  * rather than as a sheet, so the tab bar and mini player stay visible.
@@ -463,8 +476,7 @@ fun DetailScreen(
      */
     reorder: (@Composable (ArtworkPalette) -> Unit)? = null,
 ) {
-    val syncingPlaylistIds by com.music.bitchord.data.PlaylistSnapshotCache.syncingBrowseIds.collectAsStateWithLifecycle()
-    val isPlaylistSyncing = onRefreshPlaylist != null && page.browseId in syncingPlaylistIds
+    val isPlaylistSyncing = rememberIsPlaylistSyncing(page.browseId, onRefreshPlaylist != null)
     var manualPlaylistRefreshing by remember(page.browseId) { mutableStateOf(false) }
     LaunchedEffect(manualPlaylistRefreshing, isPlaylistSyncing) {
         if (!manualPlaylistRefreshing) return@LaunchedEffect

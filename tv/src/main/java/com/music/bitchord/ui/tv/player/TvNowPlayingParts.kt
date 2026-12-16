@@ -328,6 +328,7 @@ internal fun TvTransport(
     durationMs: Long,
     scrubTarget: Long?,
     isLiked: Boolean,
+    canLike: Boolean = true,
     lyricsAvailable: Boolean,
     lyricsOn: Boolean,
     upNextOpen: Boolean,
@@ -370,6 +371,7 @@ internal fun TvTransport(
                 TvTransportButton(
                     icon = if (isLiked) BitChordIcons.StarFilled else BitChordIcons.Star,
                     contentDescription = if (isLiked) "Unfavorite" else "Favorite",
+                    enabled = canLike,
                     onClick = onToggleLike,
                 )
                 TvTransportButton(

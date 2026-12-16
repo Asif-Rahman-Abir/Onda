@@ -176,8 +176,10 @@ object LocalPlaylistStore {
         return updated
     }
 
+    private val idSequence = java.util.concurrent.atomic.AtomicInteger(0)
+
     fun savePlaylist(title: String, songs: List<Song>): LocalPlaylist {
-        val id = "sp_local_" + System.currentTimeMillis()
+        val id = "sp_local_${System.currentTimeMillis()}_${idSequence.incrementAndGet()}"
         val playlist = LocalPlaylist(id = id, title = title, songs = songs)
         mutate { list -> listOf(playlist) + list.filterNot { it.id == id } }
         return playlist
@@ -206,9 +208,12 @@ object LocalPlaylistStore {
      * to say which copy was picked, and they play the same either way.
      */
     fun removeSong(browseId: String, song: Song) {
+        val cleanId = browseId.removePrefix("local:playlist:").removePrefix("VL")
         mutate { list ->
             list.map { playlist ->
-                if (playlist.browseId != browseId) return@map playlist
+                if (playlist.id != cleanId && playlist.id != browseId && playlist.browseId != browseId) {
+                    return@map playlist
+                }
                 val index = playlist.songs.indexOfFirst { it.videoId == song.videoId }
                 if (index < 0) playlist else playlist.copy(songs = playlist.songs.filterIndexed { i, _ -> i != index })
             }

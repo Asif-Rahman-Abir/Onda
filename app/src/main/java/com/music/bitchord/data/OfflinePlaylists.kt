@@ -258,10 +258,12 @@ object OfflinePlaylists {
         return targetLiked
     }
 
+    private val idSequence = java.util.concurrent.atomic.AtomicInteger(0)
+
     /** A new, empty playlist — or one holding [songs], when it was made to take them. */
     fun create(title: String, songs: List<Song> = emptyList()): OfflinePlaylist {
         val playlist = OfflinePlaylist(
-            id = "p" + System.currentTimeMillis().toString(36),
+            id = "p" + System.currentTimeMillis().toString(36) + "_" + idSequence.incrementAndGet().toString(36),
             title = title.trim(),
             songs = distinctPlaylistSongs(songs),
         )

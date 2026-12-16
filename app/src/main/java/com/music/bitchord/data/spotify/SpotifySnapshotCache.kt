@@ -425,11 +425,15 @@ object SpotifySnapshotCache {
     ): Job? {
         val account = accountKey(cookie)
         if (account.isEmpty()) return null
-        if (activeAccountKey.isNotEmpty() && activeAccountKey != account) {
+        val switchedAccount = synchronized(menuLock) {
+            val switched = activeAccountKey.isNotEmpty() && activeAccountKey != account
+            activeAccountKey = account
+            switched
+        }
+        if (switchedAccount) {
             cancelAllPlaylistJobs()
             trimMemory()
         }
-        activeAccountKey = account
         val key = PlaylistKey(account, playlistId)
         val appContext = context.applicationContext
         synchronized(jobs) {
@@ -543,8 +547,12 @@ object SpotifySnapshotCache {
             val checkedAt = System.currentTimeMillis()
             lastProbe[key] = checkedAt
 
-            if (merged.unchanged && cached != null && latestCover == cached.coverUrl) {
-                val refreshed = cached.copy(checkedAt = checkedAt)
+            val metadataUnchanged = cached != null &&
+                latestCover == cached.coverUrl &&
+                resolvedTitle == cached.title &&
+                resolvedSubtitle == cached.subtitle
+            if (merged.unchanged && metadataUnchanged) {
+                val refreshed = cached!!.copy(checkedAt = checkedAt)
                 if (activeAccountKey == key.accountKey) {
                     synchronized(lock(key)) { writePlaylistLocked(dir, key, refreshed) }
                 }

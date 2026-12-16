@@ -173,7 +173,10 @@ import com.music.bitchord.data.model.SearchFilter
 import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.model.ShelfItem
 import com.music.bitchord.data.model.Song
+import com.music.bitchord.data.model.TrackMutationTarget
+import com.music.bitchord.data.model.hasYouTubeIdentity
 import com.music.bitchord.data.model.isUnresolvedSpotify
+import com.music.bitchord.data.model.resolveMutationTarget
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.data.model.withoutVideos
 import com.music.bitchord.data.model.UserPlaylist
@@ -1134,20 +1137,27 @@ private fun BitChordApp(
     val offlinePlaylists by OfflinePlaylists.playlists.collectAsStateWithLifecycle()
     val offlinePlaylistGroups = remember(offlinePlaylists) { offlinePlaylists.map { it.toGroup() } }
     val likeStatusOf: (Song) -> LikeStatus = { song ->
-        val key = OfflinePlaylists.likeKey(song)
-        when {
-            key != null -> if (key in offlineLiked) LikeStatus.LIKE else LikeStatus.INDIFFERENT
-            else -> likeStatuses[song.videoId] ?: LikeStatus.INDIFFERENT
+        when (song.resolveMutationTarget(signedIn = signedIn, localOnlyMode = localOnly)) {
+            TrackMutationTarget.OFFLINE -> {
+                val key = OfflinePlaylists.likeKey(song)
+                if (key != null && key in offlineLiked) LikeStatus.LIKE else LikeStatus.INDIFFERENT
+            }
+            TrackMutationTarget.YOUTUBE -> likeStatuses[song.videoId] ?: LikeStatus.INDIFFERENT
+            TrackMutationTarget.NONE -> LikeStatus.INDIFFERENT
         }
     }
     val toggleLikeOf: (Song) -> Unit = { song ->
-        if (song.localUri != null) OfflinePlaylists.toggleLike(song) else viewModel.toggleLike(song.videoId, song)
+        when (song.resolveMutationTarget(signedIn = signedIn, localOnlyMode = localOnly)) {
+            TrackMutationTarget.OFFLINE -> OfflinePlaylists.toggleLike(song)
+            TrackMutationTarget.YOUTUBE -> viewModel.toggleLike(song.videoId, song)
+            TrackMutationTarget.NONE -> Unit
+        }
     }
     // Which tracks are being held on YouTube's own upload, so the player's menu
     // offers the way back out of a revert rather than the revert again.
     val pinnedToOriginal by OriginalVersion.pinned.collectAsStateWithLifecycle()
     val qualityUpgradesInFlight by NerdStats.racingLossless.collectAsStateWithLifecycle()
-    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val playlists by viewModel.editablePickerPlaylists.collectAsStateWithLifecycle()
     val playlistsLoading by viewModel.playlistsLoading.collectAsStateWithLifecycle()
 
     // The Downloads page is a snapshot of the folder, taken when it was opened.
@@ -3407,7 +3417,10 @@ private fun BitChordApp(
                                 folder = folder,
                                 contentPadding = listPadding,
                                 floatingBarsHeightPx = { railBarsPx(windowWidth, windowHeight, floatingBarsHeight.intValue) },
-                                onRefreshPlaylist = if (com.music.bitchord.data.PlaylistSnapshotCache.isPlaylist(page.browseId)) {
+                                onRefreshPlaylist = if (
+                                    com.music.bitchord.data.PlaylistSnapshotCache.isPlaylist(page.browseId) ||
+                                    com.music.bitchord.data.spotify.SpotifySnapshotCache.isSpotifyPlaylist(page.browseId)
+                                ) {
                                     { viewModel.refreshPlaylist(page.browseId) }
                                 } else null,
                                 onOpenLocalGroup = { group ->
@@ -4429,7 +4442,7 @@ private fun BitChordApp(
             // backfills its own track — the player's copy is already kept in
             // sync above, so it is left alone here.
             val needsLinks = (!fromPlayer || fromQueue) && heldSong.localUri == null &&
-                heldSong.videoId.isNotBlank() &&
+                heldSong.hasYouTubeIdentity() && !localOnly &&
                 (heldSong.albumId == null || heldSong.artistId == null)
             var menuLinks by remember(heldSong.videoId) { mutableStateOf<Song?>(null) }
             var menuLinksLoading by remember(heldSong.videoId) { mutableStateOf(needsLinks) }
@@ -4537,6 +4550,7 @@ private fun BitChordApp(
                     }
                 } else null,
                 signedIn = signedIn,
+                localOnly = localOnly,
                 likeStatus = likeStatusOf(song),
                 onPlayNext = { playNext(song); songActions = null },
                 onAddToQueue = { addToQueue(song); songActions = null },
@@ -4589,11 +4603,13 @@ private fun BitChordApp(
                 },
                 onAddToPlaylist = {
                     songActions = null
-                    if (song.localUri != null && (song.videoId.startsWith("content://") || song.videoId.startsWith("file://"))) {
-                        offlinePlaylistTarget = listOf(song)
-                    } else {
-                        viewModel.loadPlaylists()
-                        playlistTarget = song
+                    when (song.resolveMutationTarget(signedIn = signedIn, localOnlyMode = localOnly)) {
+                        TrackMutationTarget.OFFLINE -> offlinePlaylistTarget = listOf(song)
+                        TrackMutationTarget.YOUTUBE -> {
+                            viewModel.loadPlaylists()
+                            playlistTarget = song
+                        }
+                        TrackMutationTarget.NONE -> Unit
                     }
                 },
                 onRemoveFromPlaylist = editable?.let {
