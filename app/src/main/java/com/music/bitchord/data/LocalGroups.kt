@@ -826,9 +826,10 @@ object LocalGroups {
             .mapKeys { it.key!! }
         if (byDir.isEmpty()) return emptyList()
 
-        // Group directories by their storage volume root so internal and SD/USB stay separate.
+        // Group directories by their storage volume root so internal, SAF, and SD/USB stay separate.
         fun volumeRootOf(dir: String): String {
             if (dir == "/storage/emulated/0" || dir.startsWith("/storage/emulated/0/")) return "/storage/emulated/0"
+            dir.safRoot()?.let { return it.first }
             dir.externalRoot(volumeLabels, externalFallback)?.let { return it.first }
             return "/"
         }
@@ -938,7 +939,9 @@ object LocalGroups {
         val (volRoot, volLabel) = when {
             dirPath == "/storage/emulated/0" || dirPath.startsWith("/storage/emulated/0/") ->
                 "/storage/emulated/0" to internalLabel
-            else -> dirPath.externalRoot(volumeLabels, externalFallback) ?: ("/" to "/")
+            else -> dirPath.safRoot()
+                ?: dirPath.externalRoot(volumeLabels, externalFallback)
+                ?: ("/" to "/")
         }
         crumbs += volRoot to volLabel
         val rel = dirPath.removePrefix(volRoot).trim('/')
@@ -973,10 +976,21 @@ object LocalGroups {
      */
     private fun String.readablePath(volumeLabels: Map<String, String>, externalFallback: String): String {
         if (startsWith("/storage/emulated/0")) return removePrefix("/storage/emulated/0").trimStart('/')
+        safRoot()?.let { (root, label) ->
+            return listOf(label, removePrefix(root).trimStart('/')).filter { it.isNotBlank() }.joinToString(" / ")
+        }
         externalRoot(volumeLabels, externalFallback)?.let { (root, label) ->
             return listOf(label, removePrefix(root).trimStart('/')).filter { it.isNotBlank() }.joinToString(" / ")
         }
         return if (startsWith("/storage/")) removePrefix("/storage/") else trimStart('/')
+    }
+
+    /** Virtual SAF mount root (`/saf/<label>`) for non-POSIX DocumentProviders. */
+    private fun String.safRoot(): Pair<String, String>? {
+        if (!startsWith("/saf/")) return null
+        val rootName = removePrefix("/saf/").substringBefore('/').trim()
+        if (rootName.isEmpty()) return null
+        return "/saf/$rootName" to rootName
     }
 
     /** Only the presentation changes; page IDs and song paths retain the actual volume root. */

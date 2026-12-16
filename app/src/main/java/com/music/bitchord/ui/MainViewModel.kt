@@ -2281,7 +2281,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val updatedStack = withContext(Dispatchers.Default) {
                         currentStack.map { page ->
                             when {
-                                isLocalRootPage(page.browseId) -> page.copy(songs = UiState.Success(songs))
+                                isLocalRootPage(page.browseId) -> page.copy(songs = rootSongsState)
                                 LocalGroups.folderOf(page.browseId) == "local:all" -> {
                                     val groupSongs = LocalGroups.songsOf(page.browseId, songs, useCachedGroup = false)
                                     val nextCover = if (LocalGroups.isAlbum(page.browseId)) {
@@ -4314,13 +4314,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (current.isNotEmpty() || com.music.bitchord.data.LocalLibraryIndex.progress.value.isActive) {
                         UiState.Success(current)
                     } else {
-                        val useLegacy = com.music.bitchord.data.LocalStorageVolumes.shouldUseLegacyScan(
-                            context,
-                            AppSettings.localLegacyScanMode.value,
-                        )
                         val hasSaf = mode == com.music.bitchord.data.settings.LocalMusicScanMode.SPECIFIC_FOLDERS &&
                             AppSettings.localMusicFolders.value.any { it.isTreeUri }
-                        if (LocalMediaRepository.hasStoragePermission(context) || hasSaf || useLegacy) {
+                        // Only treat non-primary external SD/USB volumes (or All-Files access) as
+                        // permission-free: /storage/emulated/0 top-level dirs are listable on FUSE
+                        // even when READ_MEDIA_AUDIO is denied, so checking all volumes would hide
+                        // the storage-permission prompt on fresh Android 11+ TV & phone installs.
+                        val hasExternalUsbOrAllFiles = com.music.bitchord.data.LocalFileOps.hasAllFilesAccess() ||
+                            withContext(Dispatchers.IO) {
+                                com.music.bitchord.data.LocalStorageVolumes.readableExternalVolumes(context).isNotEmpty()
+                            }
+                        if (LocalMediaRepository.hasStoragePermission(context) || hasSaf || hasExternalUsbOrAllFiles) {
                             UiState.Success(emptyList())
                         } else {
                             UiState.Error(text(R.string.storage_required_read))

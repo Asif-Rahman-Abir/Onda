@@ -31,6 +31,11 @@ object RemoteArtworkStore {
 
     private const val MAX_DIR_BYTES = 100L * 1024 * 1024
     private const val MAX_MEMORY_ENTRIES = 1_024
+    private const val MAX_ABSENT_ENTRIES = 4_096
+
+    @Volatile
+    internal var pictureFetcher: suspend (url: String, isSmb: Boolean) -> RemoteArtReader.PictureResult =
+        RemoteArtReader::fetchPicture
 
     private data class DiskEntry(
         val stem: String,
@@ -42,6 +47,10 @@ object RemoteArtworkStore {
     private val memory = object : LinkedHashMap<String, String>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
             size > MAX_MEMORY_ENTRIES
+    }
+    private val absentArt = object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean =
+            size > MAX_ABSENT_ENTRIES
     }
 
     private val diskLock = Any()
@@ -59,16 +68,31 @@ object RemoteArtworkStore {
         return hit
     }
 
+    private fun absentKey(song: Song): String =
+        "${song.videoId}:${song.localFileSizeBytes ?: 0L}"
+
     private fun rememberPath(key: String, path: String) {
         synchronized(memoryLock) {
+            absentArt.entries.removeIf { it.key == key || it.key.startsWith("$key:") }
             memory[key] = path
         }
     }
 
-    /** Clears in-memory path cache under memory pressure; disk files remain intact. */
+    private fun isKnownAbsent(absentCacheKey: String): Boolean = synchronized(memoryLock) {
+        absentArt[absentCacheKey] == true
+    }
+
+    private fun markAbsent(absentCacheKey: String) {
+        synchronized(memoryLock) {
+            absentArt[absentCacheKey] = true
+        }
+    }
+
+    /** Clears in-memory path and absent-art caches under memory pressure; disk files remain intact. */
     internal fun trimMemory() {
         synchronized(memoryLock) {
             memory.clear()
+            absentArt.clear()
         }
     }
 
@@ -83,7 +107,9 @@ object RemoteArtworkStore {
     suspend fun resolveArt(context: Context, song: Song): String? {
         song.thumbnailUrl?.let { return it }
         val key = song.videoId
+        val negKey = absentKey(song)
         peekMemory(key)?.let { return it }
+        if (isKnownAbsent(negKey)) return null
         val appContext = context.applicationContext
         val cachedOnDisk = withContext(Dispatchers.IO) { diskHit(appContext, key) }
         cachedOnDisk?.let {
@@ -113,8 +139,14 @@ object RemoteArtworkStore {
         withContext(Dispatchers.IO) {
             val url = song.localUri?.takeIf { it.startsWith("http") || it.startsWith("smb://") }
                 ?: return@withContext null
-            val picture = RemoteArtReader.picture(url, url.startsWith("smb://"))
-                ?: return@withContext null
+            val picture = when (val fetched = pictureFetcher(url, url.startsWith("smb://"))) {
+                is RemoteArtReader.PictureResult.Found -> fetched.picture
+                RemoteArtReader.PictureResult.Absent -> {
+                    markAbsent(absentKey(song))
+                    return@withContext null
+                }
+                RemoteArtReader.PictureResult.Failed -> return@withContext null
+            }
             val dir = File(context.cacheDir, "remote_art").apply { mkdirs() }
             val stem = cacheKey(key)
             val file = File(dir, "$stem.${extensionFor(picture.mime)}")
@@ -132,7 +164,7 @@ object RemoteArtworkStore {
                 runCatching { tmp.delete() }
             }.getOrDefault(false)
             if (!written) return@withContext null
-            Uri.fromFile(file).toString()
+            fileUri(file)
         }
 
     private fun diskHit(context: Context, key: String): String? {
@@ -227,7 +259,11 @@ object RemoteArtworkStore {
     }
 
     internal fun resetForTesting() {
-        synchronized(memoryLock) { memory.clear() }
+        pictureFetcher = RemoteArtReader::fetchPicture
+        synchronized(memoryLock) {
+            memory.clear()
+            absentArt.clear()
+        }
         synchronized(diskLock) {
             diskIndexDir = null
             diskIndex.clear()
@@ -236,6 +272,12 @@ object RemoteArtworkStore {
     }
 
     internal fun memorySizeForTesting(): Int = synchronized(memoryLock) { memory.size }
+
+    internal fun absentSizeForTesting(): Int = synchronized(memoryLock) { absentArt.size }
+
+    internal fun isKnownAbsentForTesting(key: String): Boolean = isKnownAbsent(key)
+
+    internal fun markAbsentForTesting(key: String) = markAbsent(key)
 
     internal fun rememberPathForTesting(key: String, path: String) = rememberPath(key, path)
 

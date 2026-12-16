@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.FileObserver
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
@@ -72,9 +73,15 @@ internal object LocalLibraryWatcher {
                         stopTreeObserversLocked()
                         if (closed) return@synchronized
                         treeUris.forEach { rawUri ->
+                            val parsedTree = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return@forEach
+                            val watchUri = runCatching {
+                                val rootDocId = DocumentsContract.getTreeDocumentId(parsedTree)
+                                DocumentsContract.buildChildDocumentsUriUsingTree(parsedTree, rootDocId)
+                            }.getOrNull() ?: parsedTree
+                            // Keep IMAGE_CHANGED so silent refreshes also re-verify SAF cover.jpg edits.
                             val treeObserver = observer(LocalLibraryIndex.RefreshReason.IMAGE_CHANGED)
                             val registered = runCatching {
-                                resolver.registerContentObserver(Uri.parse(rawUri), true, treeObserver)
+                                resolver.registerContentObserver(watchUri, true, treeObserver)
                                 true
                             }.getOrDefault(false)
                             if (registered) treeObservers += treeObserver
@@ -141,9 +148,15 @@ internal object LocalLibraryWatcher {
                 }
             }
         }
+        val volumeWatcherJob = launch(Dispatchers.IO) {
+            LocalStorageVolumes.volumeChanges(context).collect {
+                trySend(LocalLibraryIndex.MediaChange(LocalLibraryIndex.RefreshReason.SETTINGS_OR_PERMISSION, null))
+            }
+        }
         awaitClose {
             treeWatcherJob.cancel()
             directoryWatcherJob.cancel()
+            volumeWatcherJob.cancel()
             synchronized(dynamicLock) {
                 closed = true
                 stopTreeObserversLocked()

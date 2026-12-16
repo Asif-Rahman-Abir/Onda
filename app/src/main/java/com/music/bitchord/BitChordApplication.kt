@@ -148,6 +148,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             // seconds of video from the network on every loop.
             CanvasCache.init(this)
             com.music.bitchord.data.smb.SmbTagCache.init(this)
+            com.music.bitchord.data.webdav.WebDavTagCache.init(this)
             com.music.bitchord.data.LocalArtwork.warmAbsentCovers(this)
         }
         // Migration-safe: an old single cookie becomes the first encrypted
@@ -313,6 +314,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         com.music.bitchord.data.LocalLibraryIndex.trimMemory()
         com.music.bitchord.data.remote.RemoteArtworkStore.trimMemory()
         com.music.bitchord.data.smb.SmbTagCache.trimMemory()
+        com.music.bitchord.data.webdav.WebDavTagCache.trimMemory()
         com.music.bitchord.data.discord.DiscordArtworkLookup.trimMemory()
         com.my.kizzy.rpc.KizzyRPC.trimArtworkCache()
         com.music.bitchord.data.PlaylistSnapshotCache.trimMemory()

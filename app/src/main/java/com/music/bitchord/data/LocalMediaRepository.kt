@@ -484,6 +484,8 @@ object LocalMediaRepository {
                                 onFile = ::addDiscovered,
                                 onPlaylistFile = ::addPlaylistFile,
                                 onCueFile = ::addCueFile,
+                                onDirectoryCovers = ::recordDirectoryCovers,
+                                onUnavailable = { unavailableVolumes = true },
                             )
                         }
                     } else {
@@ -1017,9 +1019,17 @@ object LocalMediaRepository {
         onFile: (DiscoveredAudioFile) -> Unit,
         onPlaylistFile: (DiscoveredPlaylistFile) -> Unit = {},
         onCueFile: (DiscoveredPlaylistFile) -> Unit = {},
+        onDirectoryCovers: (String, String, List<LocalArtwork.SidecarCover>) -> Unit = { _, _, _ -> },
+        onUnavailable: () -> Unit = {},
     ) {
-        val treeUri = runCatching { Uri.parse(folder.id) }.getOrNull() ?: return
-        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
+        val treeUri = runCatching { Uri.parse(folder.id) }.getOrNull() ?: run {
+            onUnavailable()
+            return
+        }
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: run {
+            onUnavailable()
+            return
+        }
         val rootVirtualPath = treeDocumentIdToPath(rootDocId) ?: "/saf/${folder.label}"
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -1044,8 +1054,12 @@ object LocalMediaRepository {
             val coverDocs = mutableListOf<Pair<String, LocalArtwork.SidecarCover>>()
             var hasNomedia = false
 
+            var queryFailed = false
             try {
-                context.contentResolver.query(childrenUri, projection, null, null, null, cancelSignal)?.use { c ->
+                val cursor = context.contentResolver.query(childrenUri, projection, null, null, null, cancelSignal)
+                if (cursor == null) {
+                    queryFailed = true
+                } else cursor.use { c ->
                     val idCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                     val nameCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -1133,8 +1147,13 @@ object LocalMediaRepository {
             } catch (oce: android.os.OperationCanceledException) {
                 throw kotlinx.coroutines.CancellationException(oce.message)
             } catch (_: Exception) {
+                queryFailed = true
             }
 
+            if (queryFailed && depth == 0) {
+                onUnavailable()
+                continue
+            }
             if (hasNomedia) continue
             val sortedCovers = coverDocs
                 .sortedWith(
@@ -1143,6 +1162,9 @@ object LocalMediaRepository {
                         .thenBy { it.first.lowercase(Locale.ROOT) },
                 )
                 .map { it.second }
+            if (sortedCovers.isNotEmpty()) {
+                onDirectoryCovers(dirPath, dirPath, sortedCovers)
+            }
 
             for (doc in audioDocs) {
                 if (isCancelled()) throw kotlinx.coroutines.CancellationException()
@@ -1444,8 +1466,12 @@ object LocalMediaRepository {
     }
 
     private fun folderComparablePath(folder: LocalScanFolder): String? =
-        if (folder.isTreeUri) selectedFolder(folder.id)?.absolutePath
-        else folder.id.normalizedPath()
+        if (folder.isTreeUri) {
+            selectedFolder(folder.id)?.absolutePath
+                ?: folder.label.trim().takeIf { it.isNotEmpty() }?.let { "/saf/$it".normalizedPath() }
+        } else {
+            folder.id.normalizedPath()
+        }
 
     private fun isInFolder(path: String?, folder: SelectedFolder?, includeSubfolders: Boolean): Boolean {
         if (folder == null) return false

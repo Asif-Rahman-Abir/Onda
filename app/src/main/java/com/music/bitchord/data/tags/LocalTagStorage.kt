@@ -168,7 +168,9 @@ internal object LocalTagStorage {
                             if (directFile != null) {
                                 MediaScannerConnection.scanFile(appContext, arrayOf(directFile.path), null, null)
                             }
-                            val mtime = directFile?.lastModified()?.takeIf { it > 0L } ?: System.currentTimeMillis()
+                            val mtime = directFile?.lastModified()?.takeIf { it > 0L }
+                                ?: com.music.bitchord.data.LocalSafSupport.queryDocumentLastModified(appContext, safUri)
+                                ?: System.currentTimeMillis()
                             return CommitResult.Committed(lastModifiedMs = mtime, sizeBytes = outcome.bytesWritten)
                         }
                         is ContentWriteOutcome.SecurityDenied -> {
@@ -401,6 +403,12 @@ internal object LocalTagStorage {
         if (LocalFileOps.allFilesSettingsIntent(appContext) == null) return false
         val file = song.localPath?.let(::File)
         if (file != null && isAppOwnedFile(appContext, file) && file.canWrite()) return false
+        val safUri = song.localUri
+            ?.takeIf { com.music.bitchord.data.LocalSafSupport.isSafDocumentUri(it) }
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        if (safUri != null && com.music.bitchord.data.LocalSafSupport.hasWritableSafGrantFor(appContext, safUri)) {
+            return false
+        }
         val mediaUri = LocalFileOps.resolveMediaStoreUri(appContext, song)
         if (mediaUri != null && isOwnedByThisApp(appContext, mediaUri)) return false
         return true

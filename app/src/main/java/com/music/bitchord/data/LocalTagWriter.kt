@@ -268,7 +268,7 @@ object LocalTagWriter {
             val needUris = songs.mapNotNull { song ->
                 val ext = songExtension(song)
                 val directSupported = song.clipStartMs == null && ext in ARTWORK_EMBED_EXTS
-                val isSaf = song.localUri?.startsWith("content://com.android.externalstorage") == true
+                val isSaf = LocalSafSupport.isSafDocumentUri(song.localUri)
                 if (!directSupported || isSaf) null else LocalFileOps.resolveMediaStoreUri(appContext, song)
             }.distinct()
             if (needUris.isNotEmpty()) {
@@ -325,7 +325,7 @@ object LocalTagWriter {
                 }
                 if (!embedded) {
                     val safUri = song.localUri
-                        ?.takeIf { it.startsWith("content://com.android.externalstorage") }
+                        ?.takeIf { LocalSafSupport.isSafDocumentUri(it) }
                         ?.let { runCatching { Uri.parse(it) }.getOrNull() }
                     val targetUri = safUri ?: LocalFileOps.resolveMediaStoreUri(appContext, song)
                     if (targetUri != null) {
@@ -334,7 +334,9 @@ object LocalTagWriter {
                         }.getOrNull()
                         if (writtenSize != null && writtenSize > 0L) {
                             embedded = true
-                            newModMs = file?.lastModified()?.takeIf { it > 0L } ?: System.currentTimeMillis()
+                            newModMs = file?.lastModified()?.takeIf { it > 0L }
+                                ?: safUri?.let { LocalSafSupport.queryDocumentLastModified(appContext, it) }
+                                ?: System.currentTimeMillis()
                             newSizeBytes = writtenSize
                             file?.path?.let(scanPaths::add)
                         }
@@ -403,7 +405,12 @@ object LocalTagWriter {
         preferEmbedded: Boolean,
     ): Song {
         val folder = song.localPath?.let { File(it).parentFile }
-        val sidecars = folder?.let(LocalArtwork::scanDirectoryCovers).orEmpty()
+        val posixSidecars = folder?.let(LocalArtwork::scanDirectoryCovers).orEmpty()
+        val sidecars = if (posixSidecars.isNotEmpty() || !LocalSafSupport.isSafDocumentUri(song.localUri)) {
+            posixSidecars
+        } else {
+            LocalSafSupport.extractExistingSidecarCovers(song)
+        }
         val decorated = LocalArtwork.decorateOne(
             song = song,
             sidecars = sidecars,

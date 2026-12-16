@@ -57,24 +57,8 @@ internal object LocalLibraryScanner {
             .joinToString("\n")
     }
 
-    internal fun isPathOnUnmountedExternalVolume(path: String?): Boolean {
-        if (path.isNullOrBlank()) return false
-        return when {
-            path.startsWith("/storage/") -> {
-                val volume = path.removePrefix("/storage/").substringBefore('/')
-                volume !in setOf("emulated", "self") && !File("/storage/$volume").canRead()
-            }
-            path.startsWith("/mnt/media_rw/") -> {
-                val volume = path.removePrefix("/mnt/media_rw/").substringBefore('/')
-                !File("/mnt/media_rw/$volume").canRead()
-            }
-            path.startsWith("/mnt/usb_storage/") -> {
-                val volume = path.removePrefix("/mnt/usb_storage/").substringBefore('/')
-                !File("/mnt/usb_storage/$volume").canRead()
-            }
-            else -> false
-        }
-    }
+    internal fun isPathOnUnmountedExternalVolume(path: String?): Boolean =
+        LocalStorageVolumes.isPathOnUnmountedExternalVolume(path)
 
     suspend fun runScan(
         context: Context,

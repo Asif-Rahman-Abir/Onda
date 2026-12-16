@@ -119,7 +119,7 @@ object LocalFileOps {
         }
 
         // Scoped storage (API 30+ without All-Files access): try SAF first, else batch MediaStore.createDeleteRequest
-        val safSongs = deletable.filter { it.localUri?.startsWith("content://com.android.externalstorage") == true }
+        val safSongs = deletable.filter { LocalSafSupport.isSafDocumentUri(it.localUri) }
         val deletedSaf = ArrayList<Song>()
         for (song in safSongs) {
             val ok = runCatching {

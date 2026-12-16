@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +87,7 @@ fun TvDetailScreen(
     val detailStack by viewModel.detailStack.collectAsState()
     val page = detailStack.lastOrNull { it.browseId == browseId }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var menuSong by remember { mutableStateOf<Song?>(null) }
 
     val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -94,11 +96,23 @@ fun TvDetailScreen(
         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     }
     val reopen = { viewModel.openDetail(browseId, initialTitle, initialSubtitle, initialThumbnailUrl, type) }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        if (browseId.startsWith("local:") && grants.values.any { it }) {
+            com.music.bitchord.data.LocalLibraryIndex.startScan(context.applicationContext, forceFull = false, silent = false)
+        }
         reopen()
     }
 
-    LaunchedEffect(browseId) { if (page == null) reopen() }
+    LaunchedEffect(browseId) {
+        if (browseId == "local:all" &&
+            com.music.bitchord.data.LocalLibraryIndex.songs.value.isEmpty() &&
+            !com.music.bitchord.data.LocalLibraryIndex.progress.value.isActive &&
+            com.music.bitchord.data.TvUsbMusic.canScanNow(context)
+        ) {
+            com.music.bitchord.data.LocalLibraryIndex.startScan(context.applicationContext, forceFull = false, silent = false)
+        }
+        if (page == null) reopen()
+    }
 
     val play: (List<Song>, Int) -> Unit = { songs, index ->
         scope.launch { mediaController?.playSongs(songs, index) }
