@@ -139,14 +139,22 @@ internal class AccountSessionViewModelDelegate(
         if (!signedInState.value) return
         if (_channelsLoading.value) return
         if (!force && _channels.value.isNotEmpty()) return
+        val identity = listenerKey()
+        _channelsLoading.value = true
         scope.launch {
-            _channelsLoading.value = true
-            YtMusicRepository.accountChannels()
-                .onSuccess {
-                    _channels.value = it
-                    persistDetectedProfiles(it)
+            try {
+                YtMusicRepository.accountChannels()
+                    .onSuccess {
+                        if (signedInState.value && identity == listenerKey()) {
+                            _channels.value = it
+                            persistDetectedProfiles(it)
+                        }
+                    }
+            } finally {
+                if (identity == listenerKey() || !signedInState.value) {
+                    _channelsLoading.value = false
                 }
-            _channelsLoading.value = false
+            }
         }
     }
 
@@ -479,17 +487,20 @@ internal class AccountSessionViewModelDelegate(
         _account.value = null
         Innertube.selectChannel(null, null)
         _channels.value = emptyList()
+        _channelsLoading.value = false
         _selectedChannelKey.value = null
         _selectedChannelName.value = null
         _googleAccounts.value = emptyList()
         _activeAccountId.value = null
         _activeProfileId.value = null
         libraryState.value = UiState.Loading
+        historyState.value = UiState.Loading
         resetFeedsForListenerChange(false)
         cancelLikedSync()
         OnlineLikeCoordinator.resetForListenerChange()
         PlaylistSnapshotCache.clearPendingMutations(null)
         LikeState.clear()
+        playlistsLoadingState.value = false
         playlistsState.value = emptyList()
         playlistOwnedState.value = emptyMap()
         clearOwnershipInFlight()
