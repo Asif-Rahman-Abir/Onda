@@ -1723,7 +1723,7 @@ private fun LocalGroup.albumSubtitle(): String {
  */
 @Composable
 private fun LocalGroup.coverArt(): String? {
-    if (!thumbnailUrl.isNullOrBlank()) return thumbnailUrl
+    thumbnailUrl?.takeIf { it.isNotBlank() && !LocalArtwork.isKnownMissing(it) }?.let { return it }
     val localBest = remember(songs) { LocalGroups.bestCover(songs) }
     if (localBest != null) return localBest
     val first = songs.firstOrNull() ?: return null
@@ -1808,6 +1808,9 @@ private fun AlbumGridCard(
                     covers = collage,
                     decodePx = 192,
                     modifier = Modifier.fillMaxSize(),
+                    fallback = {
+                        CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize())
+                    },
                 )
                 else -> {
                     CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize())
@@ -1900,6 +1903,9 @@ private fun AlbumRow(
                     covers = collage,
                     decodePx = 128,
                     modifier = Modifier.fillMaxSize(),
+                    fallback = {
+                        CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize(), iconFraction = 0.46f)
+                    },
                 )
                 else -> {
                     CoverPlaceholder(group.placeholderIcon(), Modifier.fillMaxSize(), iconFraction = 0.46f)

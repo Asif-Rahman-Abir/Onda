@@ -2460,8 +2460,9 @@ private fun BitChordApp(
             ?.let { AppleArtistArtRepository.cached(it.browseId) }
     }
     val detailFallbackArt = remember(topDetail?.browseId, topDetail?.thumbnailUrl, topDetail?.songs) {
-        topDetail?.thumbnailUrl?.takeIf(String::isNotBlank)
-            ?: (topDetail?.songs as? UiState.Success)?.data?.let(LocalGroups::bestCover)
+        topDetail?.thumbnailUrl?.takeIf {
+            it.isNotBlank() && !com.music.bitchord.data.LocalArtwork.isKnownMissing(it)
+        } ?: (topDetail?.songs as? UiState.Success)?.data?.let(LocalGroups::bestCover)
     }
     val detailPalette = rememberArtworkPalette(
         imageUrl = detailApple?.heroUrl ?: detailFallbackArt,

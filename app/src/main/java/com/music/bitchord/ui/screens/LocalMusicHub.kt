@@ -522,8 +522,12 @@ private fun LocalGroupSearchRow(
     val isArtistGroup = LocalGroups.isArtist(group.browseId)
     val isDirGroup = LocalGroups.isDirectory(group.browseId)
     val isLikedOffline = com.music.bitchord.data.OfflinePlaylists.isLikedPage(group.browseId)
-    val collage = remember(group.browseId, group.songs) {
-        if (group.type == com.music.bitchord.data.model.BrowseType.PLAYLIST || isDirGroup) {
+    val hasCustomPlaylistCover = com.music.bitchord.data.OfflinePlaylists.isOfflinePlaylist(group.browseId) &&
+        com.music.bitchord.data.OfflinePlaylists.get(group.browseId)?.customCoverUrl() != null
+    val collage = remember(group.browseId, group.songs, hasCustomPlaylistCover, isLikedOffline) {
+        val allowCollage = isDirGroup ||
+            (group.type == com.music.bitchord.data.model.BrowseType.PLAYLIST && !isLikedOffline && !hasCustomPlaylistCover)
+        if (allowCollage) {
             LocalGroups.latestUniqueCovers(
                 group.songs,
                 newestFirst = false,
@@ -533,9 +537,19 @@ private fun LocalGroupSearchRow(
         } else emptyList()
     }
     val coverArt = remember(group.browseId, group.thumbnailUrl, group.songs, collage) {
-        collage.firstOrNull() ?: group.thumbnailUrl?.takeIf(String::isNotBlank) ?: LocalGroups.bestCover(group.songs)
+        collage.firstOrNull()?.takeUnless(com.music.bitchord.data.LocalArtwork::isKnownMissing)
+            ?: group.thumbnailUrl?.takeIf {
+                it.isNotBlank() && !com.music.bitchord.data.LocalArtwork.isKnownMissing(it)
+            }
+            ?: LocalGroups.bestCover(group.songs)
     }
     val thumbShape = if (isArtistGroup) CircleShape else RoundedCornerShape(8.dp)
+    val fallbackIcon = when {
+        isArtistGroup -> Icons.Rounded.Person
+        isDirGroup -> Icons.Rounded.Folder
+        group.type == com.music.bitchord.data.model.BrowseType.ALBUM -> Icons.Rounded.Album
+        else -> Icons.Rounded.LibraryMusic
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -569,15 +583,18 @@ private fun LocalGroupSearchRow(
                     covers = collage,
                     decodePx = 96,
                     modifier = Modifier.fillMaxSize(),
+                    fallback = {
+                        Icon(
+                            imageVector = fallbackIcon,
+                            contentDescription = null,
+                            tint = palette.onBackgroundVariant,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    },
                 )
                 else -> {
                     Icon(
-                        imageVector = when {
-                            isArtistGroup -> Icons.Rounded.Person
-                            isDirGroup -> Icons.Rounded.Folder
-                            group.type == com.music.bitchord.data.model.BrowseType.ALBUM -> Icons.Rounded.Album
-                            else -> Icons.Rounded.LibraryMusic
-                        },
+                        imageVector = fallbackIcon,
                         contentDescription = null,
                         tint = palette.onBackgroundVariant,
                         modifier = Modifier.size(22.dp),

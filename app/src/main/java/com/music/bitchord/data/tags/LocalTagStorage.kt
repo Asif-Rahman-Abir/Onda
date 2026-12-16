@@ -388,6 +388,36 @@ internal object LocalTagStorage {
         return null
     }
 
+    /**
+     * Returns true when editing [song] on disk would trigger Android's per-file Scoped Storage
+     * write prompt because All Files access is not granted and this app does not own the file.
+     * Must be called off the main thread.
+     */
+    fun needsAllFilesAccessForEdit(context: Context, song: Song): Boolean {
+        if (!com.music.bitchord.data.LocalTagWriter.supportsDirectFileWrite(song)) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        if (LocalFileOps.hasAllFilesAccess()) return false
+        val appContext = context.applicationContext
+        if (LocalFileOps.allFilesSettingsIntent(appContext) == null) return false
+        val file = song.localPath?.let(::File)
+        if (file != null && isAppOwnedFile(appContext, file) && file.canWrite()) return false
+        val mediaUri = LocalFileOps.resolveMediaStoreUri(appContext, song)
+        if (mediaUri != null && isOwnedByThisApp(appContext, mediaUri)) return false
+        return true
+    }
+
+    private fun isOwnedByThisApp(context: Context, mediaUri: Uri): Boolean = runCatching {
+        context.contentResolver.query(
+            mediaUri,
+            arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            cursor.moveToFirst() && cursor.getString(0) == context.packageName
+        } ?: false
+    }.getOrDefault(false)
+
     private fun canAttemptDirectFileWrite(context: Context, file: File): Boolean {
         if (isAppOwnedFile(context, file) && file.canWrite()) return true
         if (LocalFileOps.hasAllFilesAccess() && file.canWrite()) return true

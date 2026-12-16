@@ -528,7 +528,7 @@ fun OfflinePlaylist.toGroup(): LocalGroup = LocalGroup(
     browseId = browseId,
     title = title,
     subtitle = "",
-    thumbnailUrl = if (isLiked) null else (customCoverUrl() ?: songs.firstNotNullOfOrNull { it.thumbnailUrl }),
+    thumbnailUrl = if (isLiked) null else (customCoverUrl() ?: LocalGroups.bestCover(songs)),
     type = com.music.bitchord.data.model.BrowseType.PLAYLIST,
     songs = songs,
 )

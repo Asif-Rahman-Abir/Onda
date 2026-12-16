@@ -167,7 +167,9 @@ import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
+import com.music.bitchord.ui.graphics.takeIfKnownArtwork
 import coil3.request.transformations
 import androidx.compose.runtime.mutableIntStateOf
 import kotlinx.coroutines.delay
@@ -493,8 +495,7 @@ fun DetailScreen(
     ) {
         if (localDirectoryPath != null) {
             value = withContext(Dispatchers.IO) {
-                com.music.bitchord.data.LocalStorageVolumes.detectVolumes(context)
-                    .associate { it.canonicalPath to it.label }
+                com.music.bitchord.data.LocalStorageVolumes.externalDisplayLabels(context)
             }
         }
     }
@@ -771,7 +772,8 @@ fun DetailScreen(
     val localArtistFallbackCover = remember(localArtistPage, rawSongs) {
         if (localArtistPage) LocalGroups.bestCover(rawSongs) else null
     }
-    val effectiveLocalArtistHero = localArtistPhoto ?: page.thumbnailUrl ?: localArtistFallbackCover
+    val effectivePageThumbUrl = page.thumbnailUrl.takeIfKnownArtwork()
+    val effectiveLocalArtistHero = localArtistPhoto.takeIfKnownArtwork() ?: effectivePageThumbUrl ?: localArtistFallbackCover
     val isLocalPlaylist = OfflinePlaylists.isOfflinePlaylist(page.browseId) && !OfflinePlaylists.isLikedPage(page.browseId)
     val isLocalDirectory = localDirectoryPath != null
     val hasCustomPlaylistCover = isLocalPlaylist && OfflinePlaylists.get(page.browseId)?.customCoverUrl() != null
@@ -781,13 +783,13 @@ fun DetailScreen(
             LocalGroups.latestUniqueCovers(src, newestFirst = false, byDateAdded = isLocalDirectory, limit = 4)
         } else emptyList()
     }
-    val localBestCover = remember(isLocalDeviceRoot, isLocalCategory, page.thumbnailUrl, rawSongs) {
-        if (isLocalDeviceRoot || isLocalCategory || page.thumbnailUrl != null) null
+    val localBestCover = remember(isLocalDeviceRoot, isLocalCategory, effectivePageThumbUrl, rawSongs) {
+        if (isLocalDeviceRoot || isLocalCategory || effectivePageThumbUrl != null) null
         else LocalGroups.bestCover(rawSongs)
     }
     val detailArtworkUrl = appleArt?.heroUrl
-        ?: if (collageCovers.isNotEmpty()) collageCovers.first()
-        else (effectiveLocalArtistHero ?: page.thumbnailUrl ?: localBestCover)
+        ?: if (collageCovers.isNotEmpty()) collageCovers.first().takeIfKnownArtwork()
+        else (effectiveLocalArtistHero ?: effectivePageThumbUrl ?: localBestCover)
     val paletteState = rememberDetailPalette(
         imageUrl = detailArtworkUrl,
         keyColors = appleArt?.keyColors(),
@@ -2286,10 +2288,22 @@ private fun ReleaseHeader(
     } else {
         artist?.artist?.takeIf { artist.artistId != null } ?: credit
     }
-    var artFailed by remember(page.thumbnailUrl, localArtistPhoto) { mutableStateOf(false) }
+    val effectivePageThumb = page.thumbnailUrl.takeIfKnownArtwork()
+    val effectiveArtistPhoto = localArtistPhoto.takeIfKnownArtwork()
+    val isLikedOffline = OfflinePlaylists.isLikedPage(page.browseId)
+    val fallbackBestCover = remember(effectivePageThumb, collageCovers, songs) {
+        if (collageCovers.isNotEmpty() || effectivePageThumb != null) null
+        else LocalGroups.bestCover(songs)
+    }
+    val singleCoverUrl = if (collageCovers.isNotEmpty()) {
+        collageCovers.first().takeIfKnownArtwork()
+    } else {
+        effectivePageThumb ?: fallbackBestCover
+    }
+    var artFailed by remember(effectivePageThumb, singleCoverUrl, effectiveArtistPhoto) { mutableStateOf(false) }
     // A placeholder is a sleeve or it is nothing, as on the player: blown out
     // to the page's width it would only tint the top of the screen.
-    val bleed = showSleeve && fullBleed && page.thumbnailUrl != null && !artFailed
+    val bleed = showSleeve && fullBleed && effectivePageThumb != null && collageCovers.size < 4 && !artFailed
 
     if (compactLandscape && showSleeve && page.browseId.startsWith("local:")) {
         val sideSleeveSize = 96.dp
@@ -2312,20 +2326,58 @@ private fun ReleaseHeader(
                     .background(palette.elevated)
                     .thumbnailBorder(SLEEVE_SHAPE),
             ) {
-                CoverPlaceholder(
-                    icon = page.placeholderIcon(),
-                    base = palette.elevated,
-                    tint = palette.onBackgroundVariant,
-                    modifier = Modifier.matchParentSize(),
-                )
-                if (page.thumbnailUrl != null) {
-                    AsyncImage(
-                        model = rememberHighResArtRequest(page.thumbnailUrl, maxPx = sleeveMaxPx),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        onState = { artFailed = it is AsyncImagePainter.State.Error },
-                        modifier = Modifier.matchParentSize(),
-                    )
+                when {
+                    isLikedOffline -> {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFFE91E63), Color(0xFF8E24AA)),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(sideSleeveSize * 0.42f),
+                            )
+                        }
+                    }
+                    collageCovers.size >= 4 -> {
+                        ArtworkCollageSleeve(
+                            covers = collageCovers,
+                            decodePx = 192,
+                            modifier = Modifier.matchParentSize(),
+                            fallback = {
+                                CoverPlaceholder(
+                                    icon = page.placeholderIcon(),
+                                    base = palette.elevated,
+                                    tint = palette.onBackgroundVariant,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            },
+                        )
+                    }
+                    else -> {
+                        CoverPlaceholder(
+                            icon = page.placeholderIcon(),
+                            base = palette.elevated,
+                            tint = palette.onBackgroundVariant,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                        if (singleCoverUrl != null) {
+                            AsyncImage(
+                                model = rememberHighResArtRequest(singleCoverUrl, maxPx = sleeveMaxPx),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                onState = { artFailed = it is AsyncImagePainter.State.Error },
+                                modifier = Modifier.matchParentSize(),
+                            )
+                        }
+                    }
                 }
                 canvas?.let { clip ->
                     CanvasArtworkPlayer(
@@ -2471,7 +2523,7 @@ private fun ReleaseHeader(
             ) {
                 var canvasCover by remember(canvas) { mutableStateOf(0f) }
                 AsyncImage(
-                    model = rememberHighResArtRequest(page.thumbnailUrl, maxPx = sleeveMaxPx),
+                    model = rememberHighResArtRequest(effectivePageThumb, maxPx = sleeveMaxPx),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     onState = { artFailed = it is AsyncImagePainter.State.Error },
@@ -2522,16 +2574,6 @@ private fun ReleaseHeader(
                 .background(palette.elevated)
                 .thumbnailBorder(SLEEVE_SHAPE),
         ) {
-            val isLikedOffline = OfflinePlaylists.isLikedPage(page.browseId)
-            val fallbackBestCover = remember(page.thumbnailUrl, collageCovers, songs) {
-                if (collageCovers.isNotEmpty() || !page.thumbnailUrl.isNullOrBlank()) null
-                else LocalGroups.bestCover(songs)
-            }
-            val singleCoverUrl = if (collageCovers.isNotEmpty()) {
-                collageCovers.first()
-            } else {
-                page.thumbnailUrl ?: fallbackBestCover
-            }
             when {
                 isLikedOffline -> {
                     Box(
@@ -2556,6 +2598,14 @@ private fun ReleaseHeader(
                     ArtworkCollageSleeve(
                         covers = collageCovers,
                         modifier = Modifier.matchParentSize(),
+                        fallback = {
+                            CoverPlaceholder(
+                                icon = page.placeholderIcon(),
+                                base = palette.elevated,
+                                tint = palette.onBackgroundVariant,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        },
                     )
                 }
                 else -> {
@@ -2588,9 +2638,9 @@ private fun ReleaseHeader(
             }
         }
 
-        if (!showSleeve && localArtistPhoto != null && !artFailed) {
+        if (!showSleeve && effectiveArtistPhoto != null && !artFailed) {
             AsyncImage(
-                model = rememberHighResArtRequest(localArtistPhoto, maxPx = HEADER_ART_PX),
+                model = rememberHighResArtRequest(effectiveArtistPhoto, maxPx = HEADER_ART_PX),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 onState = { artFailed = it is AsyncImagePainter.State.Error },
@@ -3093,10 +3143,11 @@ private fun rememberDetailPalette(
 ): DetailPaletteState {
     val meshEnabled by AppSettings.detailMeshBackground.collectAsStateWithLifecycle()
     val reduceDynamicBlur by AppSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
-    val useMesh = canUseMesh && meshEnabled && !reduceDynamicBlur && imageUrl != null
+    val effectiveUrl = imageUrl.takeIfKnownArtwork()
+    val useMesh = canUseMesh && meshEnabled && !reduceDynamicBlur && effectiveUrl != null
     val darkScheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val palette = rememberArtworkPalette(
-        imageUrl = imageUrl,
+        imageUrl = effectiveUrl,
         dark = darkScheme || useMesh,
         keyColors = keyColors,
     )
@@ -3784,45 +3835,120 @@ private fun rememberFolderTree(
     return asyncTree
 }
 
-@Composable
-private fun rememberCompactThumbRequest(url: String?, decodePx: Int): ImageRequest? =
-    rememberCompactArtworkRequest(url?.artworkAt(decodePx), decodePx)
+private const val COLLAGE_TILE_LOADING = 0
+private const val COLLAGE_TILE_LOADED = 1
+private const val COLLAGE_TILE_ERROR = -1
 
+@Composable
+private fun rememberCompactThumbRequest(url: String?, decodePx: Int): ImageRequest? {
+    val effectiveUrl = url.takeIfKnownArtwork() ?: return null
+    val isLocalCover = effectiveUrl.startsWith("localcover:")
+    val resolved = if (isLocalCover) effectiveUrl else effectiveUrl.artworkAt(decodePx)
+    return rememberCompactArtworkRequest(resolved, decodePx, opaque = isLocalCover)
+}
+
+/**
+ * 2x2 cover collage expecting 4 distinct cover URLs (all callers guard `covers.size >= 4`).
+ * Keeps [fallback] visible until all 4 tiles load, or falls back deterministically to the first
+ * loaded cover once settled so artless or partial-art folders never render blank quadrants.
+ */
 @Composable
 internal fun ArtworkCollageSleeve(
     covers: List<String>,
     modifier: Modifier = Modifier,
     decodePx: Int = CARD_ART_PX,
+    fallback: @Composable () -> Unit = {},
 ) {
-    Column(modifier = modifier) {
-        Row(Modifier.weight(1f).fillMaxWidth()) {
+    val c0 = covers.getOrNull(0)
+    val c1 = covers.getOrNull(1)
+    val c2 = covers.getOrNull(2)
+    val c3 = covers.getOrNull(3)
+    var s0 by remember(c0, decodePx) {
+        mutableIntStateOf(if (c0.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
+    }
+    var s1 by remember(c1, decodePx) {
+        mutableIntStateOf(if (c1.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
+    }
+    var s2 by remember(c2, decodePx) {
+        mutableIntStateOf(if (c2.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
+    }
+    var s3 by remember(c3, decodePx) {
+        mutableIntStateOf(if (c3.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
+    }
+    val allLoaded = s0 == COLLAGE_TILE_LOADED && s1 == COLLAGE_TILE_LOADED &&
+        s2 == COLLAGE_TILE_LOADED && s3 == COLLAGE_TILE_LOADED
+    val allSettled = s0 != COLLAGE_TILE_LOADING && s1 != COLLAGE_TILE_LOADING &&
+        s2 != COLLAGE_TILE_LOADING && s3 != COLLAGE_TILE_LOADING
+    val singleFallbackCover = if (allSettled && !allLoaded) {
+        when {
+            s0 == COLLAGE_TILE_LOADED -> c0
+            s1 == COLLAGE_TILE_LOADED -> c1
+            s2 == COLLAGE_TILE_LOADED -> c2
+            s3 == COLLAGE_TILE_LOADED -> c3
+            else -> null
+        }
+    } else null
+    var singleFallbackLoaded by remember(singleFallbackCover, decodePx) { mutableStateOf(false) }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (!allLoaded && !singleFallbackLoaded) {
+            fallback()
+        }
+        Column(
+            modifier = Modifier
+                .matchParentSize()
+                .graphicsLayer { alpha = if (allLoaded) 1f else 0f },
+        ) {
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                CollageTile(c0, decodePx, Modifier.weight(1f).fillMaxSize()) { s0 = it }
+                CollageTile(c1, decodePx, Modifier.weight(1f).fillMaxSize()) { s1 = it }
+            }
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                CollageTile(c2, decodePx, Modifier.weight(1f).fillMaxSize()) { s2 = it }
+                CollageTile(c3, decodePx, Modifier.weight(1f).fillMaxSize()) { s3 = it }
+            }
+        }
+        if (singleFallbackCover != null) {
             AsyncImage(
-                model = rememberCompactThumbRequest(covers[0], decodePx),
+                model = rememberCompactThumbRequest(singleFallbackCover, decodePx),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.weight(1f).fillMaxSize(),
-            )
-            AsyncImage(
-                model = rememberCompactThumbRequest(covers[1], decodePx),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.weight(1f).fillMaxSize(),
+                onState = { state ->
+                    if (state is AsyncImagePainter.State.Success) {
+                        singleFallbackLoaded = true
+                    }
+                },
+                modifier = Modifier.matchParentSize(),
             )
         }
-        Row(Modifier.weight(1f).fillMaxWidth()) {
-            AsyncImage(
-                model = rememberCompactThumbRequest(covers[2], decodePx),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.weight(1f).fillMaxSize(),
-            )
-            AsyncImage(
-                model = rememberCompactThumbRequest(covers[3], decodePx),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.weight(1f).fillMaxSize(),
-            )
-        }
+    }
+}
+
+@Composable
+private fun CollageTile(
+    url: String?,
+    decodePx: Int,
+    modifier: Modifier,
+    onTileState: (Int) -> Unit,
+) {
+    val request = rememberCompactThumbRequest(url, decodePx)
+    if (request == null) {
+        SideEffect { onTileState(COLLAGE_TILE_ERROR) }
+        Box(modifier)
+    } else {
+        AsyncImage(
+            model = request,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onState = { state ->
+                when (state) {
+                    is AsyncImagePainter.State.Success -> onTileState(COLLAGE_TILE_LOADED)
+                    is AsyncImagePainter.State.Error -> onTileState(COLLAGE_TILE_ERROR)
+                    is AsyncImagePainter.State.Loading, is AsyncImagePainter.State.Empty -> onTileState(COLLAGE_TILE_LOADING)
+                }
+            },
+            modifier = modifier,
+        )
     }
 }
 
@@ -3881,7 +4007,9 @@ private fun LocalChildFolderRow(
         LocalGroups.latestUniqueCovers(group.songs, newestFirst = false, byDateAdded = true, limit = 4)
     }
     val coverArt = remember(collage, group.thumbnailUrl, group.songs) {
-        collage.firstOrNull() ?: group.thumbnailUrl ?: LocalGroups.bestCover(group.songs)
+        collage.firstOrNull()?.takeIfKnownArtwork()
+            ?: group.thumbnailUrl.takeIfKnownArtwork()
+            ?: LocalGroups.bestCover(group.songs)
     }
     val thumbShape = RoundedCornerShape(10.dp)
     Row(
@@ -3914,6 +4042,14 @@ private fun LocalChildFolderRow(
                     covers = collage,
                     decodePx = 128,
                     modifier = Modifier.fillMaxSize(),
+                    fallback = {
+                        Icon(
+                            imageVector = Icons.Rounded.Folder,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    },
                 )
                 else -> {
                     Icon(
@@ -4428,7 +4564,8 @@ private fun rememberHighResArtRequest(
     maxPx: Int = PLAYER_ART_PX,
 ): ImageRequest? {
     val context = LocalPlatformContext.current
-    val url = rawUrl.artworkAt(maxPx)
+    val effectiveRaw = rawUrl.takeIfKnownArtwork()
+    val url = effectiveRaw.artworkAt(maxPx)
     return remember(context, url, maxPx) {
         url?.let {
             ImageRequest.Builder(context)
@@ -4436,6 +4573,7 @@ private fun rememberHighResArtRequest(
                 .size(maxPx, maxPx)
                 .precision(coil3.size.Precision.INEXACT)
                 .memoryCacheKeyExtra(PLAYER_ART_MEMORY_CACHE_KEY_EXTRA, maxPx.toString())
+                .apply { if (it.startsWith("localcover:")) crossfade(false) }
                 .build()
         }
     }

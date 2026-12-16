@@ -28,11 +28,14 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -94,14 +97,19 @@ internal object LocalArtwork {
     private const val MAX_ABSENT_COVERS = 50_000
     @Volatile private var absentLoaded = false
     @Volatile private var absentDirty = false
+    @Volatile private var absentAppContext: Context? = null
     private val absentWriteLock = Any()
     private val absentCovers = ConcurrentHashMap.newKeySet<String>()
     private val absentOrder = ArrayDeque<String>()
+    private val absentFlushScheduled = AtomicBoolean(false)
+    private val absentReloadScheduled = AtomicBoolean(false)
+    private val absentFlushScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun absentCoversFile(context: Context): File =
         File(File(context.applicationContext.cacheDir, THUMB_CACHE_DIR), ABSENT_COVERS_FILE)
 
     private fun ensureAbsentLoaded(context: Context) {
+        absentAppContext = context.applicationContext
         if (absentLoaded) return
         val file = absentCoversFile(context)
         synchronized(cacheLock) {
@@ -129,6 +137,7 @@ internal object LocalArtwork {
 
     private fun recordAbsentCover(context: Context, url: String) {
         ensureAbsentLoaded(context)
+        var added = false
         synchronized(cacheLock) {
             if (absentCovers.add(url)) {
                 absentOrder.addLast(url)
@@ -145,14 +154,35 @@ internal object LocalArtwork {
                     }
                 }
                 absentDirty = true
+                added = true
+            }
+        }
+        if (added) {
+            scheduleAbsentFlush(context)
+        }
+    }
+
+    private fun scheduleAbsentFlush(context: Context) {
+        val appContext = context.applicationContext
+        if (!absentFlushScheduled.compareAndSet(false, true)) return
+        absentFlushScope.launch {
+            var flushed = false
+            try {
+                delay(1_500L)
+                flushed = flushAbsentCovers(appContext)
+            } finally {
+                absentFlushScheduled.set(false)
+                if (flushed && absentDirty) {
+                    scheduleAbsentFlush(appContext)
+                }
             }
         }
     }
 
-    private fun flushAbsentCovers(context: Context) {
+    private fun flushAbsentCovers(context: Context): Boolean {
         synchronized(absentWriteLock) {
             synchronized(cacheLock) {
-                if (!absentDirty) return
+                if (!absentDirty) return true
                 absentDirty = false
             }
             val written = runCatching {
@@ -182,6 +212,7 @@ internal object LocalArtwork {
             if (!written) {
                 synchronized(cacheLock) { absentDirty = true }
             }
+            return written
         }
     }
 
@@ -356,12 +387,16 @@ internal object LocalArtwork {
         val appContext = context.applicationContext
         val unique = urls.filter { it.isNotBlank() }.toSet()
         if (unique.isEmpty()) return
+        var removed = false
         synchronized(cacheLock) {
-            val removed = absentCovers.removeAll(unique)
+            removed = absentCovers.removeAll(unique)
             if (removed) {
                 absentOrder.removeAll(unique)
                 absentDirty = true
             }
+        }
+        if (removed) {
+            scheduleAbsentFlush(appContext)
         }
         runCatching {
             val disk = thumbnailCache(appContext)
@@ -396,15 +431,28 @@ internal object LocalArtwork {
         }
     }
 
+    private const val TRIM_KEEP_ABSENT_COVERS = 2_048
+
     /**
-     * Releases the in-memory absent-cover set under memory pressure without
-     * doing disk I/O on the main thread (skips clearing if unflushed entries exist).
+     * Trims excess in-memory absent-cover entries under memory pressure without
+     * doing disk I/O on the main thread, while retaining recent entries so returning
+     * to the foreground does not re-trigger folder artwork flicker.
      */
     fun trimMemory() {
         synchronized(cacheLock) {
-            if (absentDirty) return
-            absentCovers.clear()
-            absentOrder.clear()
+            if (absentDirty || absentCovers.size <= TRIM_KEEP_ABSENT_COVERS) return
+            while (absentCovers.size > TRIM_KEEP_ABSENT_COVERS) {
+                val oldest = absentOrder.removeFirstOrNull()
+                if (oldest != null) {
+                    absentCovers.remove(oldest)
+                } else {
+                    val it = absentCovers.iterator()
+                    if (it.hasNext()) {
+                        it.next()
+                        it.remove()
+                    } else break
+                }
+            }
             absentLoaded = false
         }
     }
@@ -415,7 +463,38 @@ internal object LocalArtwork {
     }
 
     /** Lock-free in-memory check (zero disk I/O) for URLs already known to have no decodable art. */
-    fun isKnownMissing(url: String): Boolean = url in absentCovers
+    fun isKnownMissing(url: String): Boolean {
+        if (!absentLoaded) {
+            val ctx = absentAppContext
+            if (ctx != null && absentReloadScheduled.compareAndSet(false, true)) {
+                absentFlushScope.launch {
+                    try {
+                        ensureAbsentLoaded(ctx)
+                    } finally {
+                        absentReloadScheduled.set(false)
+                    }
+                }
+            }
+        }
+        return url in absentCovers
+    }
+
+    internal fun markKnownMissingForTest(url: String) {
+        synchronized(cacheLock) {
+            if (absentCovers.add(url)) {
+                absentOrder.addLast(url)
+            }
+        }
+    }
+
+    internal fun clearKnownMissingForTest() {
+        synchronized(cacheLock) {
+            absentCovers.clear()
+            absentOrder.clear()
+            absentLoaded = false
+            absentDirty = false
+        }
+    }
 
     private fun knownMissing(context: Context, url: String): Boolean {
         ensureAbsentLoaded(context)
@@ -612,7 +691,7 @@ internal object LocalArtwork {
     }
 
     private fun decodeArtwork(context: Context, url: String, thumbnails: DiskCache?): ByteArray? {
-        if (thumbnails != null && knownMissing(context, url)) return null
+        if (knownMissing(context, url)) return null
         var confirmedAbsent = true
         val sources = url.removePrefix(PREFIX).split('|').drop(1)
         val fullRes = thumbnails == null
@@ -623,7 +702,7 @@ internal object LocalArtwork {
             if (result.isFailure || bytes != null) confirmedAbsent = false
             if (bytes != null) decodeCover(bytes, thumbnails != null)?.let { return it }
         }
-        if (confirmedAbsent && thumbnails != null && sources.isNotEmpty()) {
+        if (confirmedAbsent && sources.isNotEmpty()) {
             recordAbsentCover(context, url)
         }
         return null

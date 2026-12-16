@@ -119,6 +119,28 @@ internal fun LocalTagEditorDialog(
     var canOfferAllFiles by remember(song.videoId) { mutableStateOf(false) }
     var canOfferAppOnly by remember(song.videoId) { mutableStateOf(false) }
     var pendingTags by remember { mutableStateOf<LocalTagWriter.EditableTags?>(null) }
+    val mayNeedAllFilesPrompt = remember(song.videoId) {
+        directWrite &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R &&
+            !LocalFileOps.hasAllFilesAccess() &&
+            !AppSettings.localAllFilesPromptShown.value &&
+            LocalFileOps.allFilesSettingsIntent(context) != null
+    }
+    var checkingAllFilesAccess by remember(song.videoId) { mutableStateOf(mayNeedAllFilesPrompt) }
+    var showAllFilesPrompt by remember(song.videoId) { mutableStateOf(false) }
+
+    LaunchedEffect(song.videoId, mayNeedAllFilesPrompt) {
+        if (!mayNeedAllFilesPrompt) return@LaunchedEffect
+        try {
+            showAllFilesPrompt = withContext(Dispatchers.IO) {
+                runCatching {
+                    com.music.bitchord.data.tags.LocalTagStorage.needsAllFilesAccessForEdit(context, song)
+                }.getOrDefault(false)
+            }
+        } finally {
+            checkingAllFilesAccess = false
+        }
+    }
 
     LaunchedEffect(song.videoId) {
         try {
@@ -233,6 +255,27 @@ internal fun LocalTagEditorDialog(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.screenWidthDp >= 560 && configuration.screenWidthDp > configuration.screenHeightDp
 
+    if (checkingAllFilesAccess) return
+    if (showAllFilesPrompt) {
+        LocalAllFilesAccessPromptDialog(
+            onOpenSettings = {
+                showAllFilesPrompt = false
+                AppSettings.markLocalAllFilesPromptShown()
+                LocalFileOps.allFilesSettingsIntent(context)?.let { runCatching { context.startActivity(it) } }
+                onDismiss()
+            },
+            onContinueWithPrompt = {
+                showAllFilesPrompt = false
+                AppSettings.markLocalAllFilesPromptShown()
+            },
+            onDismiss = {
+                showAllFilesPrompt = false
+                onDismiss()
+            },
+        )
+        return
+    }
+
     Dialog(
         onDismissRequest = { if (!saving) onDismiss() },
         properties = DialogProperties(
@@ -328,19 +371,22 @@ internal fun LocalTagEditorDialog(
                                         .background(scheme.surfaceVariant),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (!song.thumbnailUrl.isNullOrBlank()) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Album,
+                                        contentDescription = null,
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                    val thumbModel = com.music.bitchord.ui.graphics.rememberCompactArtworkRequest(
+                                        song.thumbnailUrl,
+                                        com.music.bitchord.data.model.ROW_ART_PX,
+                                    )
+                                    if (thumbModel != null) {
                                         coil3.compose.AsyncImage(
-                                            model = song.thumbnailUrl,
+                                            model = thumbModel,
                                             contentDescription = null,
                                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                             modifier = Modifier.fillMaxWidth().height(52.dp),
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Album,
-                                            contentDescription = null,
-                                            tint = scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(24.dp),
                                         )
                                     }
                                 }

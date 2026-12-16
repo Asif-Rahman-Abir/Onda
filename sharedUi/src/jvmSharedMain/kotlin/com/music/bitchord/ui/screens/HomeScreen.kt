@@ -1105,7 +1105,11 @@ fun VideoShelfCard(
             AsyncImage(
                 // Video stills are not resizable googleusercontent art; the
                 // largest the row listed is already about card size.
-                model = item.thumbnailUrl,
+                model = com.music.bitchord.ui.graphics.rememberBrowseArtworkRequest(
+                    item.thumbnailUrl,
+                    com.music.bitchord.data.model.HEADER_ART_PX,
+                    com.music.bitchord.data.model.CARD_ART_PX,
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
