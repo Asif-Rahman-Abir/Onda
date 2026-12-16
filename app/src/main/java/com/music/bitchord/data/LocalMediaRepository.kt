@@ -902,6 +902,19 @@ object LocalMediaRepository {
         }
     }
 
+    private data class FileDirNode(
+        val dir: File,
+        val depth: Int,
+        val inheritedCovers: List<LocalArtwork.SidecarCover> = emptyList(),
+    )
+
+    private data class SafDirNode(
+        val docId: String,
+        val dirPath: String,
+        val depth: Int,
+        val inheritedCovers: List<LocalArtwork.SidecarCover> = emptyList(),
+    )
+
     private suspend fun walkFileFolder(
         root: File,
         includeSubfolders: Boolean,
@@ -915,21 +928,23 @@ object LocalMediaRepository {
         onCueFile: (DiscoveredPlaylistFile) -> Unit = {},
         onDirectoryCovers: (dirPath: String, canonicalPath: String, covers: List<LocalArtwork.SidecarCover>) -> Unit = { _, _, _ -> },
     ) {
-        val stack = ArrayDeque<Pair<File, Int>>()
+        val stack = ArrayDeque<FileDirNode>()
         val visitedDirs = HashSet<String>()
-        stack.addLast(root to 0)
+        stack.addLast(FileDirNode(dir = root, depth = 0))
 
         while (stack.isNotEmpty()) {
             if (isCancelled()) throw kotlinx.coroutines.CancellationException()
             coroutineContext.ensureActive()
-            val (dir, depth) = stack.removeLast()
+            val node = stack.removeLast()
+            val dir = node.dir
+            val depth = node.depth
             val canonical = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
             if (!visitedDirs.add(canonical)) continue
             if (isPathExcluded(canonical, excludedFolders)) continue
             val entries = runCatching { dir.listFiles() }.getOrNull() ?: continue
             if (respectNomedia && entries.any { it.isFile && it.name.equals(".nomedia", ignoreCase = true) }) continue
 
-            val sidecars = entries.asSequence()
+            val directSidecars = entries.asSequence()
                 .filter { it.isFile && LocalArtwork.isCoverFileName(it.name) }
                 .sortedWith(
                     compareBy<File> { LocalArtwork.coverSortOrder(it.name) }
@@ -943,7 +958,47 @@ object LocalMediaRepository {
                     )
                 }
                 .toList()
+            val ownSidecars = if (directSidecars.isNotEmpty()) {
+                directSidecars
+            } else {
+                entries.asSequence()
+                    .filter {
+                        it.isDirectory && !it.name.startsWith(".") &&
+                            LocalArtworkDecoration.isArtworkSubfolderName(it.name)
+                    }
+                    .sortedBy { it.name.lowercase(Locale.ROOT) }
+                    .flatMap { sub ->
+                        val subCanon = runCatching { sub.canonicalPath }.getOrNull() ?: sub.absolutePath
+                        if (isPathExcluded(subCanon, excludedFolders)) return@flatMap emptySequence()
+                        val subEntries = runCatching { sub.listFiles() }.getOrNull() ?: return@flatMap emptySequence()
+                        if (respectNomedia && subEntries.any { it.isFile && it.name.equals(".nomedia", ignoreCase = true) }) {
+                            return@flatMap emptySequence()
+                        }
+                        subEntries.asSequence().filter { it.isFile && LocalArtwork.isCoverFileName(it.name) }
+                    }
+                    .sortedWith(
+                        compareBy<File> { LocalArtwork.coverSortOrder(it.name) }
+                            .thenByDescending { it.length() }
+                            .thenBy { it.name.lowercase(Locale.ROOT) },
+                    )
+                    .map { file ->
+                        LocalArtwork.SidecarCover(
+                            source = "file:${file.path}",
+                            signature = "${file.name}:${file.lastModified()}:${file.length()}",
+                        )
+                    }
+                    .toList()
+            }
+            val sidecars = when {
+                ownSidecars.isNotEmpty() -> ownSidecars
+                LocalArtworkDecoration.isDiscSubfolderName(dir.name) ->
+                    node.inheritedCovers.ifEmpty {
+                        if (depth == 0) LocalArtworkDecoration.scanParentAlbumCovers(dir) else emptyList()
+                    }
+                else -> emptyList()
+            }
             onDirectoryCovers(dir.path, canonical, sidecars)
+            val canPassToDiscChild = sidecars.isNotEmpty() && !LocalArtworkDecoration.isStorageRootDirectory(dir)
 
             for (entry in entries) {
                 if (isCancelled()) throw kotlinx.coroutines.CancellationException()
@@ -958,7 +1013,12 @@ object LocalMediaRepository {
                     val childPath = "${entry.path.replace('\\', '/').lowercase(Locale.ROOT)}/"
                     if (videoPathSegments.any(childPath::contains)) continue
                     if (filterNonMusic && nonMusicPathSegments.any(childPath::contains)) continue
-                    stack.addLast(entry to depth + 1)
+                    val childInherited = if (canPassToDiscChild && LocalArtworkDecoration.isDiscSubfolderName(name)) {
+                        sidecars
+                    } else {
+                        emptyList()
+                    }
+                    stack.addLast(FileDirNode(dir = entry, depth = depth + 1, inheritedCovers = childInherited))
                 } else if (entry.isFile) {
                     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     if (ext == "cue") {
@@ -1039,17 +1099,21 @@ object LocalMediaRepository {
             DocumentsContract.Document.COLUMN_SIZE,
         )
 
-        val stack = ArrayDeque<Triple<String, String, Int>>()
-        stack.addLast(Triple(rootDocId, rootVirtualPath, 0))
+        val stack = ArrayDeque<SafDirNode>()
+        stack.addLast(SafDirNode(docId = rootDocId, dirPath = rootVirtualPath, depth = 0))
 
         while (stack.isNotEmpty()) {
             if (isCancelled()) throw kotlinx.coroutines.CancellationException()
             coroutineContext.ensureActive()
-            val (docId, dirPath, depth) = stack.removeLast()
+            val node = stack.removeLast()
+            val docId = node.docId
+            val dirPath = node.dirPath
+            val depth = node.depth
             if (isPathExcluded(dirPath, excludedFolders)) continue
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
 
-            val subdirs = mutableListOf<Triple<String, String, Int>>()
+            val subdirs = mutableListOf<Triple<String, String, String>>() // (childId, childPath, childName)
+            val artworkSubdirs = mutableListOf<Pair<String, String>>() // (childId, childPath)
             val audioDocs = mutableListOf<DiscoveredAudioFile>()
             val coverDocs = mutableListOf<Pair<String, LocalArtwork.SidecarCover>>()
             var hasNomedia = false
@@ -1081,12 +1145,15 @@ object LocalMediaRepository {
                         if (childId.isNullOrBlank() || name.isNullOrBlank() || name.startsWith(".")) continue
                         val childPath = "$dirPath/$name"
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (LocalArtworkDecoration.isArtworkSubfolderName(name)) {
+                                artworkSubdirs.add(childId to childPath)
+                            }
                             if (!folder.includeSubfolders || depth >= 16) continue
                             if (name.lowercase(Locale.ROOT) in skippedSystemDirs) continue
                             val lowerPath = "${childPath.lowercase(Locale.ROOT)}/"
                             if (videoPathSegments.any(lowerPath::contains)) continue
                             if (filterNonMusic && nonMusicPathSegments.any(lowerPath::contains)) continue
-                            subdirs.add(Triple(childId, childPath, depth + 1))
+                            subdirs.add(Triple(childId, childPath, name))
                         } else if (LocalArtwork.isCoverFileName(name)) {
                             val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId).toString()
                             coverDocs.add(
@@ -1155,13 +1222,76 @@ object LocalMediaRepository {
                 continue
             }
             if (hasNomedia) continue
-            val sortedCovers = coverDocs
+            if (coverDocs.isEmpty() && artworkSubdirs.isNotEmpty()) {
+                for ((artDocId, artPath) in artworkSubdirs.sortedBy { it.second.lowercase(Locale.ROOT) }) {
+                    if (isCancelled()) throw kotlinx.coroutines.CancellationException()
+                    coroutineContext.ensureActive()
+                    if (isPathExcluded(artPath, excludedFolders)) continue
+                    val artChildrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, artDocId)
+                    val subCoverDocs = mutableListOf<Pair<String, LocalArtwork.SidecarCover>>()
+                    var artHasNomedia = false
+                    try {
+                        context.contentResolver.query(artChildrenUri, projection, null, null, null, cancelSignal)?.use { ac ->
+                            val idCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                            val nameCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                            val mimeCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                            val modCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                            val sizeCol = ac.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                            while (ac.moveToNext()) {
+                                if (isCancelled()) throw kotlinx.coroutines.CancellationException()
+                                val artFileId = if (idCol >= 0) ac.getString(idCol) else null
+                                val artFileName = if (nameCol >= 0) ac.getString(nameCol) else null
+                                val artMime = if (mimeCol >= 0) ac.getString(mimeCol) else null
+                                val artMod = if (modCol >= 0) ac.getLong(modCol) else 0L
+                                val artSize = if (sizeCol >= 0) ac.getLong(sizeCol) else 0L
+                                if (respectNomedia && artFileName != null &&
+                                    artFileName.equals(".nomedia", ignoreCase = true) &&
+                                    artMime != DocumentsContract.Document.MIME_TYPE_DIR
+                                ) {
+                                    artHasNomedia = true
+                                    break
+                                }
+                                if (artFileId.isNullOrBlank() || artFileName.isNullOrBlank() ||
+                                    artFileName.startsWith(".") || artMime == DocumentsContract.Document.MIME_TYPE_DIR
+                                ) {
+                                    continue
+                                }
+                                if (LocalArtwork.isCoverFileName(artFileName)) {
+                                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, artFileId).toString()
+                                    subCoverDocs.add(
+                                        artFileName to LocalArtwork.SidecarCover(
+                                            source = docUri,
+                                            signature = "$artFileName:$artMod:$artSize",
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (oce: android.os.OperationCanceledException) {
+                        throw kotlinx.coroutines.CancellationException(oce.message)
+                    } catch (_: Exception) {
+                        // Best-effort artwork subfolder probe
+                    }
+                    if (!artHasNomedia) {
+                        coverDocs.addAll(subCoverDocs)
+                    }
+                }
+            }
+            val ownCovers = coverDocs
                 .sortedWith(
                     compareBy<Pair<String, LocalArtwork.SidecarCover>> { LocalArtwork.coverSortOrder(it.first) }
                         .thenByDescending { it.second.signature.substringAfterLast(':').toLongOrNull() ?: 0L }
                         .thenBy { it.first.lowercase(Locale.ROOT) },
                 )
                 .map { it.second }
+            val dirName = dirPath.trimEnd('/').substringAfterLast('/')
+            val sortedCovers = when {
+                ownCovers.isNotEmpty() -> ownCovers
+                LocalArtworkDecoration.isDiscSubfolderName(dirName) -> node.inheritedCovers
+                else -> emptyList()
+            }
             if (sortedCovers.isNotEmpty()) {
                 onDirectoryCovers(dirPath, dirPath, sortedCovers)
             }
@@ -1171,8 +1301,21 @@ object LocalMediaRepository {
                 coroutineContext.ensureActive()
                 onFile(doc.copy(sidecarCovers = sortedCovers))
             }
-            for (sub in subdirs) {
-                stack.addLast(sub)
+            val canPassToDiscChild = sortedCovers.isNotEmpty() && !LocalArtworkDecoration.isStorageRootPath(dirPath)
+            for ((childId, childPath, childName) in subdirs) {
+                val childInherited = if (canPassToDiscChild && LocalArtworkDecoration.isDiscSubfolderName(childName)) {
+                    sortedCovers
+                } else {
+                    emptyList()
+                }
+                stack.addLast(
+                    SafDirNode(
+                        docId = childId,
+                        dirPath = childPath,
+                        depth = depth + 1,
+                        inheritedCovers = childInherited,
+                    ),
+                )
             }
         }
     }

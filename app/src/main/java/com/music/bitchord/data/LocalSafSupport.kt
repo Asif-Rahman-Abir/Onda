@@ -126,7 +126,7 @@ internal object LocalSafSupport {
     }
 
     private fun parseRevisionSignatures(revDecoded: String): List<String> {
-        // Format: "r3:<modifiedMs>:<sizeBytes>:<sig1>, <sig2>, ..."
+        // Format: "r<version>:<modifiedMs>:<sizeBytes>:<sig1>, <sig2>, ..."
         var colonCount = 0
         var idx = -1
         for (i in revDecoded.indices) {

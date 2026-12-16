@@ -480,7 +480,7 @@ internal fun LocalChildFolderRow(
     val resolvedArt = rememberLocalGroupArtwork(
         group = group,
         allowCollage = true,
-        includeRemoteFallback = false,
+        includeRemoteFallback = true,
     )
     val collage = resolvedArt.collageCovers
     val coverArt = resolvedArt.singleCover

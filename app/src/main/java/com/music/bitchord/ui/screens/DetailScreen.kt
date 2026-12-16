@@ -192,6 +192,8 @@ import com.music.bitchord.data.sortedForLibrary
 import com.music.bitchord.data.sortedLocalGroups
 import com.music.bitchord.data.useTrackTags
 import com.music.bitchord.ui.components.CoverPlaceholder
+import com.music.bitchord.ui.components.rememberRemoteArtworkUrl
+import com.music.bitchord.ui.components.rememberRemoteGroupArtworkUrl
 import com.music.bitchord.data.canvas.AppleArtistArt
 import com.music.bitchord.data.DebugLog as Log
 import com.music.bitchord.data.canvas.AppleArtistArtRepository
@@ -773,7 +775,6 @@ fun DetailScreen(
         if (localArtistPage) LocalGroups.bestCover(rawSongs) else null
     }
     val effectivePageThumbUrl = page.thumbnailUrl.takeIfKnownArtwork()
-    val effectiveLocalArtistHero = localArtistPhoto.takeIfKnownArtwork() ?: effectivePageThumbUrl ?: localArtistFallbackCover
     val isLocalPlaylist = OfflinePlaylists.isOfflinePlaylist(page.browseId) && !OfflinePlaylists.isLikedPage(page.browseId)
     val isLocalDirectory = localDirectoryPath != null
     val hasCustomPlaylistCover = isLocalPlaylist && OfflinePlaylists.get(page.browseId)?.customCoverUrl() != null
@@ -783,10 +784,27 @@ fun DetailScreen(
             LocalGroups.latestUniqueCovers(src, newestFirst = false, byDateAdded = isLocalDirectory, limit = 4)
         } else emptyList()
     }
-    val localBestCover = remember(isLocalDeviceRoot, isLocalCategory, effectivePageThumbUrl, rawSongs) {
-        if (isLocalDeviceRoot || isLocalCategory || effectivePageThumbUrl != null) null
+    val isLocalRootLibrary = isLocalDeviceRoot || isLocalCategory ||
+        page.browseId == "local:smb" || page.browseId == "local:webdav"
+    val isLikedOfflinePage = OfflinePlaylists.isLikedPage(page.browseId)
+    val localBestCoverBase = remember(isLocalRootLibrary, isLikedOfflinePage, effectivePageThumbUrl, rawSongs) {
+        if (isLocalRootLibrary || isLikedOfflinePage || effectivePageThumbUrl != null) null
         else LocalGroups.bestCover(rawSongs)
     }
+    val remoteGroupCover = rememberRemoteGroupArtworkUrl(
+        if (!isLocalRootLibrary && !isLikedOfflinePage &&
+            effectivePageThumbUrl == null && localBestCoverBase == null && collageCovers.isEmpty()
+        ) {
+            folderTree?.allRecursiveSongs ?: rawSongs
+        } else {
+            emptyList()
+        },
+    )
+    val localBestCover = localBestCoverBase ?: remoteGroupCover
+    val effectiveLocalArtistHero = localArtistPhoto.takeIfKnownArtwork()
+        ?: effectivePageThumbUrl
+        ?: localArtistFallbackCover
+        ?: if (localArtistPage) remoteGroupCover else null
     val detailArtworkUrl = appleArt?.heroUrl
         ?: if (collageCovers.isNotEmpty()) collageCovers.first().takeIfKnownArtwork()
         else (effectiveLocalArtistHero ?: effectivePageThumbUrl ?: localBestCover)
@@ -1301,6 +1319,30 @@ fun DetailScreen(
                     }
                 } else {
                     val playlistPullState = rememberPullToRefreshState()
+                    val headerBundle = DetailHeaderBundle(
+                        isArtistLayout = isArtistLayout,
+                        page = page,
+                        palette = palette,
+                        artHeight = artHeight,
+                        appleArt = appleArt,
+                        signature = signature,
+                        sleeveSize = sleeveSize,
+                        fullBleed = fullBleedSleeve,
+                        showSleeve = !isLocalDeviceRoot && !isLocalCategory,
+                        compactLandscape = isCompactLandscape && folder != null,
+                        isSyncing = isPlaylistSyncing,
+                        manualRefreshing = manualPlaylistRefreshing,
+                        collageCovers = collageCovers,
+                        fallbackRemoteCover = remoteGroupCover,
+                        canvas = visibleCanvas,
+                        songs = folderTree?.allRecursiveSongs ?: songs,
+                        onPlay = { onPlay(folderTree?.allRecursiveSongs ?: songs) },
+                        onShuffle = { onShuffle(folderTree?.allRecursiveSongs ?: songs) },
+                        showActions = !(localPage && searching),
+                        onArtistClick = onArtistClick.takeIf { folder == null },
+                        onToggleLibrary = onToggleLibrary,
+                        onDownloadAll = folder?.onDownload?.let { download -> { download(songs) } },
+                    )
                     val listContent: @Composable () -> Unit = {
                         com.music.bitchord.ui.components.ProvideShimmerClock(
                             active = page.songs is UiState.Loading && page.browseId != "local:all",
@@ -1325,40 +1367,7 @@ fun DetailScreen(
                             contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()),
                         ) {
             item(key = "header") {
-                if (isArtistLayout) {
-                    ArtistHeader(
-                        page = page,
-                        palette = palette,
-                        artHeight = artHeight,
-                        appleArt = appleArt,
-                        signature = signature,
-                    )
-                } else {
-                    ReleaseHeader(
-                        page = page,
-                        palette = palette,
-                        sleeveSize = sleeveSize,
-                        fullBleed = fullBleedSleeve,
-                        showSleeve = !isLocalDeviceRoot && !isLocalCategory,
-                        compactLandscape = isCompactLandscape && folder != null,
-                        isSyncing = isPlaylistSyncing,
-                        manualRefreshing = manualPlaylistRefreshing,
-                        localArtistPhoto = null,
-                        collageCovers = collageCovers,
-                        artistAlbumCount = null,
-                        canvas = visibleCanvas,
-                        songs = folderTree?.allRecursiveSongs ?: songs,
-                        onPlay = { onPlay(folderTree?.allRecursiveSongs ?: songs) },
-                        onShuffle = { onShuffle(folderTree?.allRecursiveSongs ?: songs) },
-                        // Searching a local page gives the pills' room back; the
-                        // results bar below the field plays what was found.
-                        showActions = !(localPage && searching),
-                        // A folder's credit says where its tracks live, not who made them.
-                        onArtistClick = onArtistClick.takeIf { folder == null },
-                        onToggleLibrary = onToggleLibrary,
-                        onDownloadAll = folder?.onDownload?.let { download -> { download(songs) } },
-                    )
-                }
+                DetailHeaderSlot(headerBundle)
             }
 
             if (searching) {
@@ -1414,6 +1423,7 @@ fun DetailScreen(
                                 topRelease.browseId?.let { id -> { toggle(id) } }
                             }
                         } else null,
+                        fallbackSongs = topRelease.browseId?.let { localArtistAlbumById[it]?.songs }.orEmpty(),
                     )
                 }
             }
@@ -1816,6 +1826,7 @@ fun DetailScreen(
                                 onClick = { handleSectionItemClick(item) },
                                 onLongPress = handleSectionItemLongPress?.let { { it(item) } },
                                 modifier = Modifier.width(if (item.isVideo) VIDEO_CARD_WIDTH else SHELF_CARD_WIDTH),
+                                fallbackSongs = item.browseId?.let { localArtistAlbumById[it]?.songs }.orEmpty(),
                             )
                         }
                     }
@@ -2112,6 +2123,7 @@ fun DetailScreen(
         onItemClick = handleSectionItemClick,
         onItemLongPress = handleSectionItemLongPress,
         contentPadding = contentPadding,
+        fallbackSongsFor = { item -> item.browseId?.let { localArtistAlbumById[it]?.songs }.orEmpty() },
     )
 }
 }
@@ -2127,6 +2139,67 @@ fun DetailScreen(
  * layer drawn behind the list. Search, sort and the overflow menu are the top
  * bar's, not this header's.
  */
+private class DetailHeaderBundle(
+    val isArtistLayout: Boolean,
+    val page: DetailPage,
+    val palette: ArtworkPalette,
+    val artHeight: Dp,
+    val appleArt: AppleArtistArt?,
+    val signature: ArtistSignature?,
+    val sleeveSize: Dp,
+    val fullBleed: Boolean,
+    val showSleeve: Boolean,
+    val compactLandscape: Boolean,
+    val isSyncing: Boolean,
+    val manualRefreshing: Boolean,
+    val collageCovers: List<String>,
+    val fallbackRemoteCover: String?,
+    val canvas: CanvasArtwork?,
+    val songs: List<Song>,
+    val onPlay: () -> Unit,
+    val onShuffle: () -> Unit,
+    val showActions: Boolean,
+    val onArtistClick: ((String, String) -> Unit)?,
+    val onToggleLibrary: (() -> Unit)?,
+    val onDownloadAll: (() -> Unit)?,
+)
+
+@Composable
+private fun DetailHeaderSlot(bundle: DetailHeaderBundle) {
+    if (bundle.isArtistLayout) {
+        ArtistHeader(
+            page = bundle.page,
+            palette = bundle.palette,
+            artHeight = bundle.artHeight,
+            appleArt = bundle.appleArt,
+            signature = bundle.signature,
+        )
+    } else {
+        ReleaseHeader(
+            page = bundle.page,
+            palette = bundle.palette,
+            sleeveSize = bundle.sleeveSize,
+            fullBleed = bundle.fullBleed,
+            showSleeve = bundle.showSleeve,
+            compactLandscape = bundle.compactLandscape,
+            isSyncing = bundle.isSyncing,
+            manualRefreshing = bundle.manualRefreshing,
+            localArtistPhoto = null,
+            collageCovers = bundle.collageCovers,
+            fallbackRemoteCover = bundle.fallbackRemoteCover,
+            artistAlbumCount = null,
+            canvas = bundle.canvas,
+            songs = bundle.songs,
+            onPlay = bundle.onPlay,
+            onShuffle = bundle.onShuffle,
+            showActions = bundle.showActions,
+            onArtistClick = bundle.onArtistClick,
+            onToggleLibrary = bundle.onToggleLibrary,
+            onDownloadAll = bundle.onDownloadAll,
+        )
+    }
+}
+
 @Composable
 private fun ReleaseHeader(
     page: DetailPage,
@@ -2141,6 +2214,7 @@ private fun ReleaseHeader(
     showSleeve: Boolean,
     localArtistPhoto: String?,
     collageCovers: List<String> = emptyList(),
+    fallbackRemoteCover: String? = null,
     artistAlbumCount: Int?,
     canvas: CanvasArtwork?,
     songs: List<Song>,
@@ -2201,19 +2275,23 @@ private fun ReleaseHeader(
     val effectivePageThumb = page.thumbnailUrl.takeIfKnownArtwork()
     val effectiveArtistPhoto = localArtistPhoto.takeIfKnownArtwork()
     val isLikedOffline = OfflinePlaylists.isLikedPage(page.browseId)
-    val fallbackBestCover = remember(effectivePageThumb, collageCovers, songs) {
-        if (collageCovers.isNotEmpty() || effectivePageThumb != null) null
+    val fallbackBestCover = remember(effectivePageThumb, collageCovers, songs, isLikedOffline) {
+        if (collageCovers.isNotEmpty() || effectivePageThumb != null || isLikedOffline) null
         else LocalGroups.bestCover(songs)
     }
     val singleCoverUrl = if (collageCovers.isNotEmpty()) {
         collageCovers.first().takeIfKnownArtwork()
+    } else if (isLikedOffline) {
+        null
     } else {
-        effectivePageThumb ?: fallbackBestCover
+        effectivePageThumb ?: fallbackBestCover ?: fallbackRemoteCover
     }
     var artFailed by remember(effectivePageThumb, singleCoverUrl, effectiveArtistPhoto) { mutableStateOf(false) }
     // A placeholder is a sleeve or it is nothing, as on the player: blown out
     // to the page's width it would only tint the top of the screen.
-    val bleed = showSleeve && fullBleed && effectivePageThumb != null && collageCovers.size < 4 && !artFailed
+    // Full-bleed stays gated on synchronously known page art (never flipping
+    // asynchronously after Frame 0 or hiding the Liked Songs heart sleeve).
+    val bleed = showSleeve && fullBleed && !isLikedOffline && effectivePageThumb != null && collageCovers.size < 4 && !artFailed
 
     if (compactLandscape && showSleeve && page.browseId.startsWith("local:")) {
         val sideSleeveSize = 96.dp
@@ -3743,8 +3821,18 @@ private fun CompactSongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.trackArtSize(48.dp, song.isVideo)) {
+            val isRemoteFile = song.videoId.startsWith("smb:") || song.videoId.startsWith("webdav:")
+            val artUrl = if (song.localUri != null && !isRemoteFile) {
+                song.localAlbumArtwork?.takeIf(String::isNotBlank) ?: song.thumbnailUrl
+            } else {
+                rememberRemoteArtworkUrl(song)
+            }
             AsyncImage(
-                model = rememberCompactArtworkRequest(song.artworkAt(ROW_ART_PX), ROW_ART_PX),
+                model = rememberCompactArtworkRequest(
+                    artUrl.artworkAt(ROW_ART_PX),
+                    ROW_ART_PX,
+                    opaque = artUrl?.startsWith("localcover:") == true,
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -3807,8 +3895,18 @@ private fun SuggestedSongRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.trackArtSize(52.dp, song.isVideo)) {
+            val isRemoteFile = song.videoId.startsWith("smb:") || song.videoId.startsWith("webdav:")
+            val artUrl = if (song.localUri != null && !isRemoteFile) {
+                song.localAlbumArtwork?.takeIf(String::isNotBlank) ?: song.thumbnailUrl
+            } else {
+                rememberRemoteArtworkUrl(song)
+            }
             AsyncImage(
-                model = rememberCompactArtworkRequest(song.artworkAt(ROW_ART_PX), ROW_ART_PX),
+                model = rememberCompactArtworkRequest(
+                    artUrl.artworkAt(ROW_ART_PX),
+                    ROW_ART_PX,
+                    opaque = artUrl?.startsWith("localcover:") == true,
+                ),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -3912,12 +4010,17 @@ private fun TopReleaseCard(
     saved: Boolean?,
     /** Null hides the button. */
     onToggleSaved: (() -> Unit)?,
+    fallbackSongs: List<Song> = emptyList(),
 ) {
     val shape = remember { RoundedCornerShape(TOP_RELEASE_CORNER).continuous() }
     // Concentric with the panel: its corner less the inset the sleeve sits at.
     val coverShape = remember { RoundedCornerShape(TOP_RELEASE_CORNER - TOP_RELEASE_INSET).continuous() }
     val haptics = rememberHaptics()
     val hasButton = onToggleSaved != null && saved != null
+    val remoteCover = rememberRemoteGroupArtworkUrl(
+        if (item.thumbnailUrl.isNullOrBlank()) fallbackSongs else emptyList(),
+    )
+    val coverUrl = item.thumbnailUrl?.takeIf(String::isNotBlank) ?: remoteCover
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -3939,7 +4042,7 @@ private fun TopReleaseCard(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            model = rememberCompactArtworkRequest(item.thumbnailUrl.artworkAt(CARD_ART_PX), CARD_ART_PX),
+            model = rememberCompactArtworkRequest(coverUrl.artworkAt(CARD_ART_PX), CARD_ART_PX),
             contentDescription = null,
             modifier = Modifier
                 .size(96.dp)
@@ -4032,6 +4135,7 @@ private fun SectionCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier.width(SHELF_CARD_WIDTH),
     onLongPress: (() -> Unit)? = null,
+    fallbackSongs: List<Song> = emptyList(),
 ) {
     // An artist's Videos shelf: widescreen, as on the web player.
     if (item.isVideo) {
@@ -4046,12 +4150,16 @@ private fun SectionCard(
         )
         return
     }
+    val remoteCover = rememberRemoteGroupArtworkUrl(
+        if (item.thumbnailUrl.isNullOrBlank()) fallbackSongs else emptyList(),
+    )
+    val coverUrl = item.thumbnailUrl?.takeIf(String::isNotBlank) ?: remoteCover
     Column(
         modifier = modifier
             .longPressMenuClickable(onClick = onClick, onLongClick = onLongPress),
     ) {
         AsyncImage(
-            model = rememberCompactArtworkRequest(item.thumbnailUrl.artworkAt(CARD_ART_PX), CARD_ART_PX),
+            model = rememberCompactArtworkRequest(coverUrl.artworkAt(CARD_ART_PX), CARD_ART_PX),
             contentDescription = null,
             modifier = Modifier
                 .fillMaxWidth()
@@ -4086,6 +4194,7 @@ private fun ArtistShelfGridPage(
     onItemLongPress: ((ShelfItem) -> Unit)?,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    fallbackSongsFor: (ShelfItem) -> List<Song> = { emptyList() },
 ) {
     val gridState = rememberLazyGridState()
     val cardKeys = remember(shelf.items) { uniqueKeys(shelf.items) { it.browseId ?: it.videoId ?: it.title } }
@@ -4117,6 +4226,7 @@ private fun ArtistShelfGridPage(
                     onClick = { onItemClick(item) },
                     onLongPress = onItemLongPress?.let { { it(item) } },
                     modifier = Modifier.fillMaxWidth(),
+                    fallbackSongs = fallbackSongsFor(item),
                 )
             }
         }

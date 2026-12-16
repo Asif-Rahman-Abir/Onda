@@ -12,9 +12,47 @@ import java.util.Locale
 internal object LocalArtworkDecoration {
     val coverBaseNames = listOf("cover", "folder", "front", "albumart", "album", "artwork")
     val coverExtensions = setOf("jpg", "jpeg", "png", "webp")
+    val artworkSubfolderNames = setOf("artwork", "art", "covers", "cover", "scans")
+    val discSubfolderRegex = Regex(
+        "^(?:cd|disc|disk)[\\s._-]*0*[1-9]\\d?(?:$|\\s*[-–—_:(\\[].*)$",
+        RegexOption.IGNORE_CASE,
+    )
     private val discouragedArtworkNames = listOf(
         "back", "rear", "booklet", "inside", "disc", "disk", "cd", "logo", "artist", "banner",
     )
+
+    fun isDiscSubfolderName(name: String): Boolean = discSubfolderRegex.matches(name.trim())
+
+    fun isArtworkSubfolderName(name: String): Boolean =
+        name.trim().lowercase(Locale.ROOT) in artworkSubfolderNames
+
+    fun isStorageRootDirectory(directory: File): Boolean =
+        directory.parentFile == null || isStorageRootPath(directory.path)
+
+    fun isStorageRootPath(rawPath: String): Boolean {
+        val norm = rawPath.replace('\\', '/').trimEnd('/').lowercase(Locale.ROOT)
+        if (norm.isEmpty() || norm == "/" || norm == "/sdcard" || norm == "/storage" ||
+            norm == "/storage/emulated" || norm == "/storage/emulated/0" ||
+            norm == "/mnt" || norm == "/mnt/media_rw" || norm == "/mnt/usb" ||
+            norm == "/mnt/usb_storage" || norm == "/mnt/usbhost"
+        ) {
+            return true
+        }
+        val mountPrefixes = arrayOf(
+            "/storage/",
+            "/mnt/media_rw/",
+            "/mnt/usb/",
+            "/mnt/usb_storage/",
+            "/mnt/usbhost/",
+        )
+        for (prefix in mountPrefixes) {
+            if (norm.startsWith(prefix)) {
+                val rest = norm.removePrefix(prefix)
+                if ('/' !in rest) return true
+            }
+        }
+        return false
+    }
 
     fun isCoverFileName(name: String): Boolean {
         val dot = name.lastIndexOf('.')
@@ -52,7 +90,7 @@ internal object LocalArtworkDecoration {
             if (dirPath == null || distinctAlbums.size > 1 || mixedLooseUntagged) {
                 emptyList()
             } else {
-                prediscoveredCovers[dirPath] ?: scanDirectoryCovers(File(dirPath))
+                prediscoveredCovers[dirPath] ?: scanDirectoryCoversWithFallback(File(dirPath))
             }
         }
         return songs.map { song ->
@@ -107,7 +145,10 @@ internal object LocalArtworkDecoration {
         )
     }
 
-    fun scanDirectoryCovers(directory: File): List<LocalArtwork.SidecarCover> = runCatching {
+    fun scanDirectoryCovers(directory: File): List<LocalArtwork.SidecarCover> =
+        scanDirectoryCoversWithFallback(directory)
+
+    fun scanDirectoryCoversDirect(directory: File): List<LocalArtwork.SidecarCover> = runCatching {
         if (!directory.isDirectory || !directory.canRead()) return emptyList()
         directory.listFiles()?.filter {
             it.isFile && isCoverFileName(it.name)
@@ -123,9 +164,54 @@ internal object LocalArtworkDecoration {
         }.orEmpty()
     }.getOrDefault(emptyList())
 
+    fun scanArtworkSubfolders(directory: File): List<LocalArtwork.SidecarCover> = runCatching {
+        if (!directory.isDirectory || !directory.canRead()) return emptyList()
+        val artDirs = directory.listFiles()?.filter {
+            it.isDirectory && !it.name.startsWith(".") && it.canRead() && isArtworkSubfolderName(it.name)
+        }?.sortedBy { it.name.lowercase(Locale.ROOT) }.orEmpty()
+        if (artDirs.isEmpty()) return emptyList()
+        artDirs.flatMap { sub ->
+            sub.listFiles()?.filter { it.isFile && isCoverFileName(it.name) }.orEmpty()
+        }.sortedWith(
+            compareBy<File> { coverSortOrder(it.name) }
+                .thenByDescending { it.length() }
+                .thenBy { it.name.lowercase(Locale.ROOT) },
+        ).map { file ->
+            LocalArtwork.SidecarCover(
+                source = "file:${file.path}",
+                signature = "${file.name}:${file.lastModified()}:${file.length()}",
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    fun scanParentAlbumCovers(discDirectory: File): List<LocalArtwork.SidecarCover> {
+        if (!isDiscSubfolderName(discDirectory.name)) return emptyList()
+        val parent = discDirectory.parentFile ?: return emptyList()
+        if (isStorageRootDirectory(parent)) return emptyList()
+        val parentDirect = scanDirectoryCoversDirect(parent)
+        if (parentDirect.isNotEmpty()) return parentDirect
+        return scanArtworkSubfolders(parent)
+    }
+
+    /**
+     * Multi-tier folder cover discovery:
+     * 1. Images directly inside [directory]
+     * 2. Images inside child artwork subfolders (`Artwork`, `Covers`, `Cover`, `Scans`, `Art`)
+     * 3. When [directory] is a multi-disc subfolder (`CD 01`, `Disc 1`, `Disk 02`, ...),
+     *    images inside its parent album folder (and parent artwork subfolders), guarded
+     *    against storage/system roots.
+     */
+    fun scanDirectoryCoversWithFallback(directory: File): List<LocalArtwork.SidecarCover> {
+        val direct = scanDirectoryCoversDirect(directory)
+        if (direct.isNotEmpty()) return direct
+        val childArt = scanArtworkSubfolders(directory)
+        if (childArt.isNotEmpty()) return childArt
+        return scanParentAlbumCovers(directory)
+    }
+
     fun decorateSingle(song: Song): Song {
         val folder = song.localPath?.let { File(it).parentFile }
-        val covers = folder?.let(::scanDirectoryCovers).orEmpty()
+        val covers = folder?.let(::scanDirectoryCoversWithFallback).orEmpty()
             .filter { coverSortOrder(it.signature.substringBefore(':')) < 100 }
         return decorateOne(song, covers)
     }

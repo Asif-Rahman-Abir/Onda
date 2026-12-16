@@ -540,7 +540,7 @@ private fun LocalGroupSearchRow(
     val resolvedArt = rememberLocalGroupArtwork(
         group = group,
         allowCollage = allowCollage,
-        includeRemoteFallback = false,
+        includeRemoteFallback = true,
     )
     val collage = resolvedArt.collageCovers
     val coverArt = resolvedArt.singleCover

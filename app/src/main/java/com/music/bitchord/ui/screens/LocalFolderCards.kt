@@ -59,6 +59,7 @@ import com.music.bitchord.data.LocalArtwork
 import com.music.bitchord.data.LocalGroup
 import com.music.bitchord.data.LocalGroups
 import com.music.bitchord.data.OfflinePlaylists
+import com.music.bitchord.data.remote.RemoteArtworkStore
 import com.music.bitchord.data.model.BrowseType
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.artworkAt
@@ -72,6 +73,7 @@ import com.music.bitchord.ui.components.SearchPlayingBars
 import com.music.bitchord.ui.components.longPressMenuClickable
 import com.music.bitchord.ui.components.menuAnchor
 import com.music.bitchord.ui.components.rememberRemoteArtworkUrl
+import com.music.bitchord.ui.components.rememberRemoteGroupArtworkUrl
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.graphics.rememberCompactArtworkRequest
 import com.music.bitchord.ui.icons.BitChordIcons
@@ -154,10 +156,16 @@ internal fun SongGridCard(
                 .thumbnailBorder(CARD_SHAPE),
             contentAlignment = Alignment.Center,
         ) {
+            val isRemoteFile = RemoteArtworkStore.isRemoteSong(song)
+            val artUrl = if (song.localUri != null && !isRemoteFile) {
+                song.localAlbumArtwork?.takeIf(String::isNotBlank) ?: song.thumbnailUrl
+            } else {
+                rememberRemoteArtworkUrl(song)
+            }
             CoverPlaceholder(Icons.Rounded.MusicNote, Modifier.fillMaxSize())
-            if (song.thumbnailUrl != null) {
+            if (artUrl != null) {
                 AsyncImage(
-                    model = rememberLocalThumbModel(song.thumbnailUrl, 256),
+                    model = rememberLocalThumbModel(artUrl, 256),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -323,9 +331,7 @@ internal fun LocalGroup.coverArt(includeRemoteFallback: Boolean = true): String?
     val localBest = remember(songs) { LocalGroups.bestCover(songs) }
     if (localBest != null) return localBest
     if (!includeRemoteFallback) return null
-    val first = songs.firstOrNull() ?: return null
-    if (first.localUri != null) return null
-    return rememberRemoteArtworkUrl(first)
+    return rememberRemoteGroupArtworkUrl(songs)
 }
 
 internal fun LocalGroup.usesFourTileCollage(): Boolean =

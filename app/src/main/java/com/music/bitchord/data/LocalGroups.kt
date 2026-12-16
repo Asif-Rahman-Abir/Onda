@@ -710,12 +710,11 @@ object LocalGroups {
         )
     }
 
-    private val DISC_DIR_REGEX = Regex("""(?i)(cd|disc|disk)[ _-]*[0-9]+""")
     private val VOLUME_ID_REGEX = Regex("(?i)[0-9a-f]{4}-[0-9a-f]{4}")
 
     private fun Song.albumRoot(): String =
         directory()?.let { path ->
-            if (DISC_DIR_REGEX.matches(path.substringAfterLast('/'))) {
+            if (LocalArtworkDecoration.isDiscSubfolderName(path.substringAfterLast('/'))) {
                 path.substringBeforeLast('/', path)
             } else path
         }.orEmpty()

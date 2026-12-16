@@ -25,7 +25,7 @@ internal fun localArtworkRevisionToken(
     modifiedMs: Long,
     sizeBytes: Long,
     sidecarSignatures: List<String>,
-): String = "r3:$modifiedMs:$sizeBytes:${sidecarSignatures.joinToString()}"
+): String = "r${LocalArtwork.REVISION_VERSION}:$modifiedMs:$sizeBytes:${sidecarSignatures.joinToString()}"
 
 /**
  * Public facade for local album/track artwork. Delegates negative-cache state to
@@ -33,7 +33,7 @@ internal fun localArtworkRevisionToken(
  * and thumbnail/3-tier decoding to [LocalArtworkDecoder].
  */
 internal object LocalArtwork {
-    internal const val REVISION_VERSION = 3
+    internal const val REVISION_VERSION = 4
     internal const val PREFIX = "localcover:"
     internal const val THUMB_CACHE_DIR = "local-thumbnails"
 

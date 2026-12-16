@@ -64,7 +64,10 @@ object WebDavRepository {
         val audio = listing.audio
         if (audio.isEmpty()) return@withContext emptyList()
         val basePath = decodedPathOf(normalizedBase)
-        val artByDir = listing.images.groupBy { dirKey(it.url) }
+        val artByDir = listing.images.groupBy(
+            keySelector = { dirKey(it.url) },
+            valueTransform = { it.url },
+        )
         val results = arrayOfNulls<Song>(audio.size)
         val nextIndex = AtomicInteger(0)
         val newlyCached = AtomicInteger(0)
@@ -106,7 +109,7 @@ object WebDavRepository {
                                 }
                                 result.tags
                             }
-                            val coverUrl = artworkFor(entry.url, artByDir[dirKey(entry.url)].orEmpty())
+                            val coverUrl = RemoteArtwork.pickForTrack(dirKey(entry.url), artByDir)
                             results[idx] = mergeWebDavTags(
                                 basePath = basePath,
                                 entry = entry,
@@ -199,10 +202,12 @@ object WebDavRepository {
     fun artworkFor(fileUrl: String, siblings: List<WebDavClient.Entry>): String? =
         RemoteArtwork.pick(siblings.map { it.url })
 
-    private fun dirKey(fileUrl: String): String = runCatching {
-        val uri = URI(fileUrl)
-        "${uri.host.orEmpty()}${uri.path.orEmpty().trimEnd('/').substringBeforeLast('/', "")}"
-    }.getOrDefault(fileUrl.substringBeforeLast('/'))
+    private fun dirKey(fileUrl: String): String = RemoteArtwork.normalizeDirKey(
+        runCatching {
+            val uri = URI(fileUrl)
+            "${uri.host.orEmpty()}${uri.path.orEmpty().trimEnd('/').substringBeforeLast('/', "")}"
+        }.getOrDefault(fileUrl.substringBeforeLast('/')),
+    )
 
     private fun decodedPathOf(url: String): String = runCatching {
         val rawPath = URI(url).rawPath.orEmpty().trim('/')

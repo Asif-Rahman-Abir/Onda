@@ -51,6 +51,7 @@ import com.music.bitchord.data.model.UiState
 import com.music.bitchord.playback.PlayerState
 import com.music.bitchord.playback.playSongs
 import com.music.bitchord.ui.MainViewModel
+import com.music.bitchord.ui.graphics.takeIfKnownArtwork
 import com.music.bitchord.ui.tv.components.ProvideTvComfortScrolling
 import com.music.bitchord.ui.tv.components.TvActivityIndicator
 import com.music.bitchord.ui.tv.components.TvArtwork
@@ -197,9 +198,19 @@ private fun TvReleaseContent(
     val scope = rememberCoroutineScope()
     TvChromeScrollEffect(listState)
 
+    val knownArtworkUrl = artworkUrl.takeIfKnownArtwork()
+    val isRootLibrary = page?.browseId in setOf("local:all", "local:downloads", "local:smb", "local:webdav")
+    val localBestArtwork = remember(knownArtworkUrl, isRootLibrary, songs) {
+        if (knownArtworkUrl != null || isRootLibrary) null else com.music.bitchord.data.LocalGroups.bestCover(songs)
+    }
+    val remoteGroupArtwork = com.music.bitchord.ui.components.rememberRemoteGroupArtworkUrl(
+        if (knownArtworkUrl == null && !isRootLibrary && localBestArtwork == null) songs else emptyList(),
+    )
+    val effectiveArtworkUrl = knownArtworkUrl ?: localBestArtwork ?: remoteGroupArtwork
+
     // The cover's colour, washed down from the top of the page.
     val tint = animateColorAsState(
-        targetValue = rememberDominantCardColor(artworkUrl, Color.Transparent),
+        targetValue = rememberDominantCardColor(effectiveArtworkUrl, Color.Transparent),
         animationSpec = tween(500),
         label = "releaseTint",
     )
@@ -223,7 +234,7 @@ private fun TvReleaseContent(
                 TvReleaseHeader(
                     title = title,
                     subtitle = subtitle,
-                    artworkUrl = artworkUrl,
+                    artworkUrl = effectiveArtworkUrl,
                     summary = songs.summary(),
                     description = page?.description,
                     canPlay = songs.isNotEmpty(),

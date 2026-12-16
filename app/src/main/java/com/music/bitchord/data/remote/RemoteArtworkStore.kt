@@ -9,7 +9,9 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -58,15 +60,63 @@ object RemoteArtworkStore {
     private val diskIndex = LinkedHashMap<String, DiskEntry>(64, 0.75f, true)
     private var totalDiskBytes: Long = 0L
 
-    private fun peekMemory(key: String): String? {
-        val hit = synchronized(memoryLock) { memory[key] } ?: return null
-        // Keep hot in-memory covers at the MRU end of diskIndex so eviction drops cold covers first.
-        val stem = cacheKey(key)
-        synchronized(diskLock) {
-            if (diskIndexDir != null) diskIndex[stem]
+    internal data class GroupMemorySnapshot(
+        val hasRemote: Boolean,
+        val coverUrl: String?,
+    )
+
+    internal fun isRemoteSong(song: Song): Boolean =
+        song.videoId.startsWith("smb:") || song.videoId.startsWith("webdav:")
+
+    /**
+     * Lock-minimal main-thread-safe memory lookup (never computes SHA-1 and never
+     * acquires [diskLock], preventing contention with IO disk indexing during composition).
+     */
+    internal fun peekMemory(videoId: String): String? =
+        synchronized(memoryLock) { memory[videoId] }
+
+    /**
+     * Single-pass zero-I/O check for remote presence and any already-available cover
+     * across [songs] (either an existing `thumbnailUrl` or an already-extracted cover
+     * in memory), letting album/artist/folder cards render on Frame 0 with zero flicker.
+     */
+    internal fun inspectGroupMemory(songs: List<Song>): GroupMemorySnapshot {
+        var hasRemote = false
+        var firstThumb: String? = null
+        for (song in songs) {
+            if (firstThumb == null) {
+                song.thumbnailUrl?.takeIf(String::isNotBlank)?.let { firstThumb = it }
+            }
+            if (!hasRemote && isRemoteSong(song)) {
+                hasRemote = true
+            }
+            if (firstThumb != null && hasRemote) {
+                return GroupMemorySnapshot(hasRemote = true, coverUrl = firstThumb)
+            }
         }
-        return hit
+        if (firstThumb != null) {
+            return GroupMemorySnapshot(hasRemote = hasRemote, coverUrl = firstThumb)
+        }
+        if (!hasRemote) {
+            return GroupMemorySnapshot(hasRemote = false, coverUrl = null)
+        }
+        val memHit = synchronized(memoryLock) {
+            var found: String? = null
+            for (song in songs) {
+                if (!isRemoteSong(song)) continue
+                val hit = memory[song.videoId]
+                if (hit != null) {
+                    found = hit
+                    break
+                }
+            }
+            found
+        }
+        return GroupMemorySnapshot(hasRemote = true, coverUrl = memHit)
     }
+
+    internal fun peekGroupArtMemory(songs: List<Song>): String? =
+        inspectGroupMemory(songs).coverUrl
 
     private fun absentKey(song: Song): String =
         "${song.videoId}:${song.localFileSizeBytes ?: 0L}"
@@ -99,13 +149,15 @@ object RemoteArtworkStore {
     private val inFlight = ConcurrentHashMap<String, CompletableDeferred<String?>>()
     private val claimed = ConcurrentHashMap.newKeySet<String>()
     private val inFlightLock = Mutex()
+    /** Caps concurrent group fallback probes when scrolling many artless SMB/WebDAV cards. */
+    private val groupResolveSemaphore = Semaphore(permits = 3)
 
     /**
      * A drawable art URI for [song]: its own thumbnail when it has one, else
      * the extracted embedded picture, else null. Never throws.
      */
     suspend fun resolveArt(context: Context, song: Song): String? {
-        song.thumbnailUrl?.let { return it }
+        song.thumbnailUrl?.takeIf(String::isNotBlank)?.let { return it }
         val key = song.videoId
         val negKey = absentKey(song)
         peekMemory(key)?.let { return it }
@@ -133,6 +185,98 @@ object RemoteArtworkStore {
             }
         }
         return runCatching { job.await() }.getOrNull()?.also { rememberPath(key, it) }
+    }
+
+    /**
+     * Resolves a cover for a group of [songs] (album, artist, folder, playlist) with
+     * sibling-track fallback:
+     * 1. Any existing `thumbnailUrl` on a track (instant).
+     * 2. Any already-extracted cover in memory across all tracks (instant).
+     * 3. Any already-extracted cover on disk across all remote tracks (zero network).
+     * 4. Bounded lazy extraction across up to [maxCandidates] remote tracks, prioritizing
+     *    one track per distinct folder/disc first before trying additional tracks.
+     */
+    suspend fun resolveGroupArt(
+        context: Context,
+        songs: List<Song>,
+        maxCandidates: Int = 6,
+    ): String? {
+        if (songs.isEmpty()) return null
+        peekGroupArtMemory(songs)?.let { return it }
+        val remotes = songs.filter(::isRemoteSong)
+        if (remotes.isEmpty()) return null
+        val appContext = context.applicationContext
+        val limit = maxCandidates.coerceAtLeast(1)
+        val diskProbeLimit = maxOf(limit * 4, 24)
+        // Pick one representative per distinct folder/disc first so multi-disc albums
+        // probe Disc 1, Disc 2, ... before spending attempts on repeated tracks of Disc 1.
+        val prioritized = prioritizeRemoteCandidates(remotes, diskProbeLimit)
+        val cachedOnDisk = withContext(Dispatchers.IO) {
+            diskHitFirst(appContext, prioritized)
+        }
+        if (cachedOnDisk != null) return cachedOnDisk
+        val candidates = ArrayList<Song>(minOf(limit, prioritized.size))
+        for (song in prioritized) {
+            if (isKnownAbsent(absentKey(song))) continue
+            candidates.add(song)
+            if (candidates.size >= limit) break
+        }
+        if (candidates.isEmpty()) return null
+        return groupResolveSemaphore.withPermit {
+            // Re-check memory after waiting for a permit in case another card resolved a track.
+            peekGroupArtMemory(songs)?.let { return@withPermit it }
+            for (candidate in candidates) {
+                resolveArt(appContext, candidate)?.let { return@withPermit it }
+            }
+            null
+        }
+    }
+
+    private fun prioritizeRemoteCandidates(remotes: List<Song>, maxCount: Int): List<Song> {
+        val seenIds = HashSet<String>(minOf(remotes.size, maxCount * 2))
+        val seenDirs = HashSet<String>()
+        val primary = ArrayList<Song>(minOf(maxCount, remotes.size))
+        val overflow = ArrayList<Song>()
+        for (song in remotes) {
+            if (!seenIds.add(song.videoId)) continue
+            val dir = (song.localUri ?: song.videoId).substringBeforeLast('/')
+            if (seenDirs.add(dir)) {
+                primary.add(song)
+                if (primary.size >= maxCount) return primary
+            } else if (overflow.size < maxCount) {
+                overflow.add(song)
+            }
+        }
+        for (song in overflow) {
+            primary.add(song)
+            if (primary.size >= maxCount) break
+        }
+        return primary
+    }
+
+    private fun diskHitFirst(context: Context, candidates: List<Song>): String? {
+        if (candidates.isEmpty()) return null
+        val dir = File(context.cacheDir, "remote_art")
+        if (!dir.isDirectory) return null
+        val stems = candidates.map { it.videoId to cacheKey(it.videoId) }
+        val matched: Pair<String, File>? = synchronized(diskLock) {
+            ensureDiskIndexLocked(dir)
+            var found: Pair<String, File>? = null
+            for ((videoId, stem) in stems) {
+                val entry = diskIndex[stem] ?: continue
+                if (!entry.file.isFile || entry.file.length() <= 0L) {
+                    diskIndex.remove(stem)
+                    totalDiskBytes = (totalDiskBytes - entry.sizeBytes).coerceAtLeast(0L)
+                } else {
+                    found = videoId to entry.file
+                    break
+                }
+            }
+            found
+        }
+        return matched?.let { (videoId, file) ->
+            fileUri(file).also { rememberPath(videoId, it) }
+        }
     }
 
     private suspend fun extractAndStore(context: Context, song: Song, key: String): String? =
@@ -182,7 +326,7 @@ object RemoteArtworkStore {
                 found
             }
         }
-        return entry?.let { Uri.fromFile(it.file).toString() }
+        return entry?.let { fileUri(it.file) }
     }
 
     private fun ensureDiskIndexLocked(dir: File) {

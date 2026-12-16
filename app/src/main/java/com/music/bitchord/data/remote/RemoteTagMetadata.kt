@@ -12,7 +12,10 @@ internal object RemoteTagMetadata {
 
     private const val UNKNOWN_ARTIST = "Unknown Artist"
 
-    private val DISC_FOLDER_REGEX = Regex("^(?:disc|cd|disk)\\s*0*(\\d{1,2})$", RegexOption.IGNORE_CASE)
+    private val DISC_FOLDER_REGEX = Regex(
+        "^(?:cd|disc|disk)[\\s._-]*0*([1-9]\\d?)(?:$|\\s*[-–—_:(\\[].*)$",
+        RegexOption.IGNORE_CASE,
+    )
     private val DISC_TRACK_PREFIX_REGEX = Regex("^(\\d{1,2})-(\\d{2})\\s*[-._\\s]+(.+)$")
     // Require either an explicit separator (`.`, `-`, `_`) or a zero-padded 2-digit prefix (`01 Title`)
     // so song titles starting with a number (`21 Guns`, `7 Rings`) are never stripped as track numbers.

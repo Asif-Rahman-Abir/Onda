@@ -44,7 +44,10 @@ object SmbRepository {
         val listing = SmbClient.listLibrary().getOrThrow()
         val audio = listing.audio
         if (audio.isEmpty()) return@withContext emptyList()
-        val artByDir = listing.images.groupBy { dirKey(it.path) }
+        val artByDir = listing.images.groupBy(
+            keySelector = { dirKey(it.path) },
+            valueTransform = { streamUrl(host, share, it.path) },
+        )
         val results = arrayOfNulls<Song>(audio.size)
         val nextIndex = AtomicInteger(0)
         val newlyCached = AtomicInteger(0)
@@ -70,14 +73,13 @@ object SmbRepository {
                                 }
                                 result.tags
                             }
-                            val coverUrls = artByDir[dirKey(entry.path)].orEmpty()
-                                .map { streamUrl(host, share, it.path) }
+                            val coverUrl = RemoteArtwork.pickForTrack(dirKey(entry.path), artByDir)
                             results[idx] = mergeSmbTags(
                                 host = host,
                                 share = share,
                                 basePath = basePath,
                                 entry = entry,
-                                coverUrl = RemoteArtwork.pick(coverUrls),
+                                coverUrl = coverUrl,
                                 fastTags = fastTags,
                             )
                         }
@@ -141,5 +143,5 @@ object SmbRepository {
         "smb://${SmbConfig.normalizeHost(host)}/${share.trim().trim('/')}/${path.trim('/')}"
 
     private fun dirKey(path: String): String =
-        path.trim('/').substringBeforeLast('/', "").lowercase(Locale.ROOT)
+        RemoteArtwork.normalizeDirKey(path.replace('\\', '/').trim('/').substringBeforeLast('/', ""))
 }
