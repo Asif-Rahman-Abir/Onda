@@ -208,6 +208,8 @@ fun SongActionsMenu(
     fromQueue: Boolean = false,
     /** Enters multi-select mode in the queue with this row checked. */
     onSelectSongs: (() -> Unit)? = null,
+    /** Removes this single row from the active queue (with Undo). */
+    onRemoveFromQueue: (() -> Unit)? = null,
     localOnly: Boolean = false,
 ) {
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
@@ -233,14 +235,24 @@ fun SongActionsMenu(
         val canRate = mutationTarget != TrackMutationTarget.NONE
         val shareAction = onShare?.takeIf { song.hasYouTubeIdentity() && song.localUri == null }
 
-        if (fromQueue && onSelectSongs != null) {
+        if (fromQueue && (onSelectSongs != null || onRemoveFromQueue != null)) {
             if (startsGroup()) IosMenuSeparator()
-            ActionRow(
-                SfIcons.Downloaded,
-                stringResource(R.string.select_songs),
-                accent = palette.accent,
-                onClick = onSelectSongs,
-            )
+            onSelectSongs?.let {
+                ActionRow(
+                    SfIcons.Downloaded,
+                    stringResource(R.string.select_songs),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
+            onRemoveFromQueue?.let {
+                ActionRow(
+                    SfIcons.Trash,
+                    stringResource(R.string.remove_from_queue),
+                    accent = palette.accent,
+                    onClick = it,
+                )
+            }
         }
 
         if (onNowPlayingLayout != null || onVideoMode != null) {

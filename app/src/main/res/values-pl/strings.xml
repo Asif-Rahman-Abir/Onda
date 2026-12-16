@@ -2034,4 +2034,5 @@
     <string name="drive_over_cellular">Synchronizuj przez dane komórkowe</string>
     <string name="drive_over_cellular_subtitle">Gdy wyłączone, automatyczne synchronizacje czekają na Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Usuń z kolejki</string>
 </resources>

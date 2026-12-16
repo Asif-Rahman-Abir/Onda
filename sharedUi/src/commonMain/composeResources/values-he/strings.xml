@@ -98,6 +98,7 @@
     <string name="more">עוד</string>
     <string name="next_from">הבא מתוך: %1$s</string>
     <string name="next_in_queue">הבא בתור</string>
+    <string name="added_to_queue">נוסף לתור</string>
     <string name="no_lyrics_for_track">אין מילים לרצועה זו</string>
     <string name="no_lyrics_found">לא נמצאו מילים</string>
     <string name="now_playing">מתנגן כעת</string>

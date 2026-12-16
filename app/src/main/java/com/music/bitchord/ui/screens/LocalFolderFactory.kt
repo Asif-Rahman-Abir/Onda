@@ -87,8 +87,8 @@ internal data class LocalFolderHostCallbacks(
     val importLocalPlaylist: () -> Unit,
     val onRequestAllFoldersScanPermission: () -> Unit,
     val onOpenFolderPicker: () -> Unit,
-    val playNext: (Song) -> Unit,
-    val addToQueue: (Song) -> Unit,
+    val playSongsNext: (List<Song>) -> Unit,
+    val addSongsToQueue: (List<Song>) -> Unit,
     val onOpenOfflinePlaylistPicker: (List<Song>) -> Unit,
     val playFrom: (List<Song>, Int, QueueSource) -> Unit,
     val showQueueNotice: (String) -> Unit,
@@ -197,8 +197,8 @@ internal fun rememberLocalFolderConfig(
         onSearchSpecificFolders = if (isDevice) callbacks.onOpenFolderPicker else null,
         onCancelScan = if (isDevice) viewModel::cancelLocalScan else null,
         onManageFolders = if (isDevice) callbacks.onOpenFolderPicker else null,
-        onPlayNext = if (isDevice) { sel -> sel.asReversed().forEach(callbacks.playNext) } else null,
-        onAddToQueue = if (isDevice) { sel -> sel.forEach(callbacks.addToQueue) } else null,
+        onPlayNext = if (isDevice) callbacks.playSongsNext else null,
+        onAddToQueue = if (isDevice) callbacks.addSongsToQueue else null,
         onAddToPlaylist = if (isDevice) callbacks.onOpenOfflinePlaylistPicker else null,
         onFavoriteSelected = if (isDevice) {
             { sel ->

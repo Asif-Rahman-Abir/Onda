@@ -98,6 +98,7 @@
     <string name="more">Lainnya</string>
     <string name="next_from">Berikutnya dari: %1$s</string>
     <string name="next_in_queue">Berikutnya di antrean</string>
+    <string name="added_to_queue">Ditambahkan ke antrean</string>
     <string name="no_lyrics_for_track">Tidak ada lirik untuk trek ini</string>
     <string name="no_lyrics_found">Lirik tidak ditemukan</string>
     <string name="now_playing">Sedang diputar</string>

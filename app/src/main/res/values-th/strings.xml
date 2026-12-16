@@ -1949,4 +1949,5 @@
     <string name="drive_over_cellular">ซิงค์ผ่านอินเทอร์เน็ตมือถือ</string>
     <string name="drive_over_cellular_subtitle">เมื่อปิด การซิงค์อัตโนมัติจะรอ Wi-Fi</string>
     <string name="radio">วิทยุ</string>
+    <string name="remove_from_queue">นำออกจากคิว</string>
 </resources>

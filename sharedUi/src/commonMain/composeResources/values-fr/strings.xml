@@ -98,6 +98,7 @@
     <string name="more">Plus</string>
     <string name="next_from">À suivre depuis : %1$s</string>
     <string name="next_in_queue">Suivant dans la file d\'attente</string>
+    <string name="added_to_queue">Ajouté à la file d\'attente</string>
     <string name="no_lyrics_for_track">Aucune parole pour ce titre</string>
     <string name="no_lyrics_found">Aucune parole trouvée</string>
     <string name="now_playing">Lecture en cours</string>

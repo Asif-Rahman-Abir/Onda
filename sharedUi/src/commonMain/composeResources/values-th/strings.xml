@@ -98,6 +98,7 @@
     <string name="more">เพิ่มเติม</string>
     <string name="next_from">ถัดไปจาก: %1$s</string>
     <string name="next_in_queue">ถัดไปในคิว</string>
+    <string name="added_to_queue">เพิ่มลงในคิวแล้ว</string>
     <string name="no_lyrics_for_track">ไม่มีเนื้อเพลงสำหรับแทร็กนี้</string>
     <string name="no_lyrics_found">ไม่พบเนื้อเพลง</string>
     <string name="now_playing">กำลังเล่น</string>

@@ -1542,7 +1542,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Drops [song] from the playlist page it is being read on, and takes the
      * row out from under the reader rather than waiting for a re-fetch.
      */
-    fun removeFromPlaylist(browseId: String, song: Song) {
+    fun removeFromPlaylist(browseId: String, song: Song, onRemoved: () -> Unit = {}) {
         if (!requireSignIn()) return
         val guardKey = song.setVideoId ?: song.videoId
         if (!PlaylistMutationCoordinator.tryBeginRemove(browseId, guardKey)) return
@@ -1627,6 +1627,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 )
                             }
                         }
+                        onRemoved()
                     },
                     onFailure = { showPlaylistEditFailure() },
                 )
@@ -2004,7 +2005,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deletePlaylist(playlist: UserPlaylist) {
+    fun deletePlaylist(playlist: UserPlaylist, onDeleted: () -> Unit = {}) {
         if (!requireSignIn()) return
         if (!PlaylistMutationCoordinator.tryBeginDelete(playlist.browseId)) return
         viewModelScope.launch {
@@ -2030,6 +2031,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             .filterNot { it.browseId == playlist.browseId }
                         navigator.onDetailStackShrunk(_detailStack.value.size)
                         libraryStale = true
+                        onDeleted()
                     },
                     onFailure = { showPlaylistEditFailure() },
                 )

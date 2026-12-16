@@ -50,6 +50,7 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.model.UiState
 import com.music.bitchord.playback.PlayerState
 import com.music.bitchord.playback.playSongs
+import com.music.bitchord.playback.toSong
 import com.music.bitchord.ui.MainViewModel
 import com.music.bitchord.ui.graphics.takeIfKnownArtwork
 import com.music.bitchord.ui.tv.components.ProvideTvComfortScrolling
@@ -115,11 +116,36 @@ fun TvDetailScreen(
         if (page == null) reopen()
     }
 
-    val play: (List<Song>, Int) -> Unit = { songs, index ->
-        scope.launch { mediaController?.playSongs(songs, index) }
+    val playWithShuffle: (List<Song>, Int, Boolean) -> Unit = { songs, index, enableShuffle ->
+        scope.launch {
+            val c = mediaController ?: return@launch
+            if (songs.isEmpty()) return@launch
+            val currentTimeline = (0 until c.mediaItemCount).map { idx ->
+                c.getMediaItemAt(idx).toSong()
+            }
+            val sourceTitle = page?.title?.ifBlank { initialTitle } ?: initialTitle
+            val built = com.music.bitchord.playback.QueueCoordinator.buildContextQueue(
+                currentTimeline = currentTimeline,
+                currentIndex = c.currentMediaItemIndex,
+                newContextSongs = songs,
+                selectedIndex = index,
+                contextSource = com.music.bitchord.playback.QueueSource(
+                    title = sourceTitle,
+                    type = com.music.bitchord.data.model.PlaybackSourceType.BROWSE,
+                    id = browseId,
+                ),
+            )
+            if (built.timeline.isNotEmpty()) {
+                if (enableShuffle) com.music.bitchord.playback.QueueShuffle.enableForNextQueue()
+                c.playSongs(built.timeline, built.startIndex)
+            }
+        }
         onNavigateToNowPlaying()
     }
-    val shuffle: (List<Song>) -> Unit = { songs -> if (songs.isNotEmpty()) play(songs.shuffled(), 0) }
+    val play: (List<Song>, Int) -> Unit = { songs, index -> playWithShuffle(songs, index, false) }
+    val shuffle: (List<Song>) -> Unit = { songs ->
+        if (songs.isNotEmpty()) playWithShuffle(songs, songs.indices.random(), true)
+    }
 
     if ((page?.type ?: type) == BrowseType.ARTIST) {
         TvArtistContent(

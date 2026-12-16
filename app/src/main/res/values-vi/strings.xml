@@ -1883,4 +1883,5 @@
     <string name="drive_over_cellular">Đồng bộ qua dữ liệu di động</string>
     <string name="drive_over_cellular_subtitle">Khi tắt, đồng bộ tự động sẽ chờ Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Xóa khỏi hàng đợi</string>
 </resources>

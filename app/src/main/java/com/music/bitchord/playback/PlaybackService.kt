@@ -81,6 +81,7 @@ import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.BitPerfectMode
 import com.music.bitchord.data.settings.permits
 import com.music.bitchord.data.sources.SourceKind
+import com.music.bitchord.playback.queue.clearBoundedContext
 import com.music.bitchord.ui.player.discardBlockedAutoMixAmbient
 import com.music.bitchord.ui.player.prefetchAutoMixArtwork
 import com.music.bitchord.widget.MediaWidget
@@ -1703,6 +1704,7 @@ class PlaybackService : MediaLibraryService() {
         onShuffleRequest = queue::toggleShuffleFromSession,
         onPlayIntent = { playing -> playerRebuilder.onPlayIntent(playing) },
         stoppedByOutput = ::stoppedByOutput,
+        onStationPivot = { queue.clearBoundedContext() },
     ) { lyrics.subtitle }
 
     /**
