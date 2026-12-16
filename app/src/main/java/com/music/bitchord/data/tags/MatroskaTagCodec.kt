@@ -1,5 +1,6 @@
 package com.music.bitchord.data.tags
 
+import com.music.bitchord.data.lyrics.WORD_LYRICS_FIELD
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -30,6 +31,7 @@ internal object MatroskaTagCodec : AudioTagCodec {
     private const val ID_TAGNAME = 0x45A3L
     private const val ID_TAGSTRING = 0x4487L
     private const val ID_VOID = 0xECL
+    private const val ID_ATTACHMENTS = 0x1941A469L
 
     private val BYTES_TAGS = byteArrayOf(0x12, 0x54, 0xC3.toByte(), 0x67)
     private val BYTES_TAG = byteArrayOf(0x73, 0x73)
@@ -37,6 +39,13 @@ internal object MatroskaTagCodec : AudioTagCodec {
     private val BYTES_SIMPLETAG = byteArrayOf(0x67, 0xC8.toByte())
     private val BYTES_TAGNAME = byteArrayOf(0x45, 0xA3.toByte())
     private val BYTES_TAGSTRING = byteArrayOf(0x44, 0x87.toByte())
+    private val BYTES_ATTACHMENTS = byteArrayOf(0x19, 0x41, 0xA4.toByte(), 0x69)
+    private val BYTES_ATTACHEDFILE = byteArrayOf(0x61, 0xA7.toByte())
+    private val BYTES_FILENAME = byteArrayOf(0x46, 0x6E)
+    private val BYTES_FILEDESCRIPTION = byteArrayOf(0x46, 0x7E)
+    private val BYTES_FILEMIMETYPE = byteArrayOf(0x46, 0x60)
+    private val BYTES_FILEDATA = byteArrayOf(0x46, 0x5C)
+    private val BYTES_FILEUID = byteArrayOf(0x46, 0xAE.toByte())
 
     private val REPLACED_NAMES = setOf(
         "TITLE", "ARTIST", "ALBUM", "ALBUM_ARTIST", "ALBUMARTIST",
@@ -46,7 +55,19 @@ internal object MatroskaTagCodec : AudioTagCodec {
     private data class Vint(val value: Long, val width: Int, val isUnknown: Boolean = false)
     private data class ElementSpan(val offset: Long, val totalSize: Long, val id: Long)
 
-    override fun rewrite(inputFile: File, outputFile: File, tags: EditableTags): Boolean {
+    override fun rewrite(inputFile: File, outputFile: File, tags: EditableTags): Boolean =
+        rewriteWithExtras(inputFile, outputFile, tags, ExtraTagPayload())
+
+    /**
+     * Streaming Matroska/WebM rewriter supporting editable tags, lyrics (`LYRICS` + [WORD_LYRICS_FIELD]),
+     * and cover art (`Attachments`) without loading audio `Cluster`s into memory.
+     */
+    fun rewriteWithExtras(
+        inputFile: File,
+        outputFile: File,
+        tags: EditableTags?,
+        extras: ExtraTagPayload,
+    ): Boolean {
         val fileLen = inputFile.length()
         if (fileLen < 16L) return false
 
@@ -104,17 +125,23 @@ internal object MatroskaTagCodec : AudioTagCodec {
             if (pos != segEnd) return false
         }
 
-        // Strip any trailing Tags/Void elements cleanly; void any inline Tags elements in place.
+        val replaceAttachments = extras.replaceCover || (extras.coverArt != null && extras.coverArt.bytes.isNotEmpty())
+        val stripIds = if (replaceAttachments) setOf(ID_TAGS, ID_VOID, ID_ATTACHMENTS) else setOf(ID_TAGS, ID_VOID)
+        val voidIds = if (replaceAttachments) setOf(ID_TAGS, ID_ATTACHMENTS) else setOf(ID_TAGS)
+
+        // Strip trailing Tags/Void (and Attachments when replacing cover); void inline occurrences in place.
         var stripCount = 0
         for (i in spans.lastIndex downTo 0) {
-            if (spans[i].id == ID_TAGS || spans[i].id == ID_VOID) stripCount++ else break
+            if (spans[i].id in stripIds) stripCount++ else break
         }
         val keptSpans = spans.subList(0, spans.size - stripCount)
         val copyEnd = if (keptSpans.isEmpty()) segmentContentStart else keptSpans.last().let { it.offset + it.totalSize }
-        val inlineVoidRanges = keptSpans.filter { it.id == ID_TAGS }
+        val inlineVoidRanges = keptSpans.filter { it.id in voidIds }
 
-        val newTagsElem = buildTagsElement(existingTags, tags)
-        val newSegmentSize = (copyEnd - segmentContentStart) + newTagsElem.size.toLong()
+        val newTagsElem = buildTagsElement(existingTags, tags, extras)
+        val newAttachElem = extras.coverArt?.takeIf { it.bytes.isNotEmpty() }?.let { buildCoverAttachment(it) }
+        val appendedBytes = (newTagsElem?.size ?: 0).toLong() + (newAttachElem?.size ?: 0).toLong()
+        val newSegmentSize = (copyEnd - segmentContentStart) + appendedBytes
         if (!segmentSize.isUnknown) {
             val maxForWidth = (1L shl (7 * segmentSize.width)) - 2L
             if (newSegmentSize > maxForWidth) return false
@@ -133,7 +160,8 @@ internal object MatroskaTagCodec : AudioTagCodec {
                 }
                 val remain = copyEnd - cursor
                 if (remain > 0L && !TagIo.copyExact(input, output, remain)) return false
-                output.write(newTagsElem)
+                if (newTagsElem != null) output.write(newTagsElem)
+                if (newAttachElem != null) output.write(newAttachElem)
                 output.flush()
             }
         }
@@ -218,10 +246,45 @@ internal object MatroskaTagCodec : AudioTagCodec {
         return if (!name.isNullOrBlank() && value != null) name to value else null
     }
 
-    private fun buildTagsElement(existing: List<Pair<String, String>>, tags: EditableTags): ByteArray {
+    private fun buildTagsElement(
+        existing: List<Pair<String, String>>,
+        tags: EditableTags?,
+        extras: ExtraTagPayload,
+    ): ByteArray? {
+        val dropped = HashSet<String>()
+        if (tags != null) {
+            if (!extras.preserveBlankTags) {
+                dropped.addAll(REPLACED_NAMES)
+            } else {
+                if (tags.title.isNotBlank()) dropped.add("TITLE")
+                if (tags.artist.isNotBlank()) dropped.add("ARTIST")
+                if (tags.album.isNotBlank()) dropped.add("ALBUM")
+                if (tags.albumArtist.isNotBlank()) {
+                    dropped.add("ALBUM_ARTIST")
+                    dropped.add("ALBUMARTIST")
+                }
+                if (tags.trackNumber != null) {
+                    dropped.add("PART_NUMBER")
+                    dropped.add("TRACK")
+                }
+                if (tags.discNumber != null) {
+                    dropped.add("DISCNUMBER")
+                    dropped.add("DISC")
+                }
+                if (tags.genre.isNotBlank()) dropped.add("GENRE")
+                if (tags.year.isNotBlank()) {
+                    dropped.add("DATE_RELEASED")
+                    dropped.add("DATE")
+                    dropped.add("YEAR")
+                }
+            }
+        }
+        if (!extras.plainLyrics.isNullOrBlank()) dropped.add("LYRICS")
+        if (!extras.wordLyrics.isNullOrBlank()) dropped.add(WORD_LYRICS_FIELD.uppercase(Locale.ROOT))
+
         val simpleElems = ArrayList<ByteArray>()
         for ((k, v) in existing) {
-            if (k.uppercase(Locale.ROOT) !in REPLACED_NAMES) {
+            if (k.uppercase(Locale.ROOT) !in dropped) {
                 simpleElems.add(simpleTag(k, v))
             }
         }
@@ -229,19 +292,35 @@ internal object MatroskaTagCodec : AudioTagCodec {
             val v = value?.trim()?.takeIf { it.isNotEmpty() } ?: return
             simpleElems.add(simpleTag(name, v))
         }
-        add("TITLE", tags.title)
-        add("ARTIST", tags.artist)
-        add("ALBUM", tags.album)
-        add("ALBUM_ARTIST", tags.albumArtist)
-        add("PART_NUMBER", tags.trackNumber?.toString())
-        add("DISCNUMBER", tags.discNumber?.toString())
-        add("GENRE", tags.genre)
-        add("DATE_RELEASED", tags.year)
+        if (tags != null) {
+            add("TITLE", tags.title)
+            add("ARTIST", tags.artist)
+            add("ALBUM", tags.album)
+            add("ALBUM_ARTIST", tags.albumArtist)
+            add("PART_NUMBER", tags.trackNumber?.toString())
+            add("DISCNUMBER", tags.discNumber?.toString())
+            add("GENRE", tags.genre)
+            add("DATE_RELEASED", tags.year)
+        }
+        if (!extras.plainLyrics.isNullOrBlank()) simpleElems.add(simpleTag("LYRICS", extras.plainLyrics))
+        if (!extras.wordLyrics.isNullOrBlank()) simpleElems.add(simpleTag(WORD_LYRICS_FIELD, extras.wordLyrics))
+        if (simpleElems.isEmpty()) return null
 
         val payload = ByteArrayOutputStream()
         payload.write(elem(BYTES_TARGETS, ByteArray(0)))
         for (s in simpleElems) payload.write(s)
         return elem(BYTES_TAGS, elem(BYTES_TAG, payload.toByteArray()))
+    }
+
+    private fun buildCoverAttachment(cover: CoverArtSpec): ByteArray {
+        val fileName = if (cover.isPng) "cover.png" else "cover.jpg"
+        val nameElem = elem(BYTES_FILENAME, fileName.toByteArray(Charsets.UTF_8))
+        val descElem = elem(BYTES_FILEDESCRIPTION, "Cover (front)".toByteArray(Charsets.UTF_8))
+        val mimeElem = elem(BYTES_FILEMIMETYPE, cover.mimeType.toByteArray(Charsets.US_ASCII))
+        val uidElem = elem(BYTES_FILEUID, byteArrayOf(0, 0, 0, 0, 0, 0, 0, 1))
+        val dataElem = elem(BYTES_FILEDATA, cover.bytes)
+        val attached = elem(BYTES_ATTACHEDFILE, nameElem + descElem + mimeElem + uidElem + dataElem)
+        return elem(BYTES_ATTACHMENTS, attached)
     }
 
     private fun simpleTag(name: String, value: String): ByteArray {

@@ -789,8 +789,14 @@ fun TvSongRow(
         horizontalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         if (showArtwork) {
+            val isRemoteFile = song.videoId.startsWith("smb:") || song.videoId.startsWith("webdav:")
+            val artUrl = if (song.localUri != null && !isRemoteFile) {
+                song.localAlbumArtwork?.takeIf(String::isNotBlank) ?: song.thumbnailUrl
+            } else {
+                com.music.bitchord.ui.components.rememberRemoteArtworkUrl(song)
+            }
             TvArtwork(
-                url = song.thumbnailUrl,
+                url = artUrl,
                 px = 160,
                 shape = RoundedCornerShape(5.dp),
                 modifier = Modifier.size(34.dp),

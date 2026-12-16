@@ -1,5 +1,7 @@
 package com.music.bitchord.data.tags
 
+import com.music.bitchord.data.lyrics.WORD_LYRICS_FIELD
+import com.music.bitchord.download.Mp4Sidx
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
@@ -20,6 +22,7 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
 
     private val CONTAINERS = setOf("moov", "trak", "mdia", "minf", "stbl")
     private val EDITABLE_TAG_ATOMS = setOf("©nam", "©ART", "©alb", "aART", "trkn", "disk", "©gen", "gnre", "©day")
+    private const val FREEFORM_MEAN = "com.music.bitchord"
 
     private data class FileBoxRef(
         val offset: Long,
@@ -42,7 +45,31 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
         val end: Int get() = offset + size
     }
 
-    override fun rewrite(inputFile: File, outputFile: File, tags: EditableTags): Boolean {
+    override fun rewrite(inputFile: File, outputFile: File, tags: EditableTags): Boolean =
+        rewriteWithExtras(inputFile, outputFile, tags, ExtraTagPayload())
+
+    /**
+     * Replaces or removes only the `covr` artwork atom while streaming `mdat` file-to-file.
+     * Preserves all text, numeric, lyrics, and custom atoms verbatim.
+     */
+    fun replaceCoverStreaming(inputFile: File, outputFile: File, cover: CoverArtSpec?): Boolean =
+        rewriteWithExtras(
+            inputFile = inputFile,
+            outputFile = outputFile,
+            tags = null,
+            extras = ExtraTagPayload(coverArt = cover, replaceCover = true),
+        )
+
+    /**
+     * Streaming MP4/M4A metadata rewriter supporting text tags, lyrics (`©lyr` + [WORD_LYRICS_FIELD]),
+     * cover art (`covr`), and optional fragmented-MP4 `sidx` insertion in a single streaming copy.
+     */
+    fun rewriteWithExtras(
+        inputFile: File,
+        outputFile: File,
+        tags: EditableTags?,
+        extras: ExtraTagPayload,
+    ): Boolean {
         val fileLen = inputFile.length()
         if (fileLen < 16L) return false
 
@@ -55,11 +82,19 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
             raf.readFully(originalMoov)
         }
 
+        val sidxBytes = if (extras.ensureSidx) {
+            Mp4Sidx.buildSidxForFile(inputFile, originalMoov, moovBox.end)
+        } else {
+            null
+        }
+
         val rewrittenMoov = rewriteMoovBytes(
             moovBytes = originalMoov,
             moovFileOffset = moovBox.offset,
             originalMoovFileEnd = moovBox.end,
             tags = tags,
+            extras = extras,
+            extraPostMoovBytes = sidxBytes?.size?.toLong() ?: 0L,
         ) ?: return false
 
         BufferedInputStream(FileInputStream(inputFile), TagCodecLimits.COPY_BUFFER_BYTES).use { input ->
@@ -67,6 +102,7 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
                 if (!TagIo.copyExact(input, output, moovBox.offset)) return false
                 if (!TagIo.skipExact(input, moovBox.size)) return false
                 output.write(rewrittenMoov)
+                if (sidxBytes != null) output.write(sidxBytes)
                 val trailing = fileLen - moovBox.end
                 if (!TagIo.copyExact(input, output, trailing)) return false
                 output.flush()
@@ -112,13 +148,49 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
         moovBytes: ByteArray,
         moovFileOffset: Long,
         originalMoovFileEnd: Long,
-        tags: EditableTags,
+        tags: EditableTags?,
+        extras: ExtraTagPayload = ExtraTagPayload(),
+        extraPostMoovBytes: Long = 0L,
     ): ByteArray? {
         val initialMoov = parseBoxes(moovBytes, 0, moovBytes.size).firstOrNull { it.type == "moov" }
             ?: return null
-        val existingTrackTotal = readExistingPairTotal(moovBytes, initialMoov, "trkn")
-        val existingDiscTotal = readExistingPairTotal(moovBytes, initialMoov, "disk")
-        val newItems = buildEditableItems(tags, existingTrackTotal, existingDiscTotal)
+        val removeAtomTypes = HashSet<String>()
+        val newItems = ArrayList<ByteArray>(12)
+        if (tags != null) {
+            if (!extras.preserveBlankTags) {
+                removeAtomTypes.addAll(EDITABLE_TAG_ATOMS)
+            } else {
+                if (tags.title.isNotBlank()) removeAtomTypes.add("©nam")
+                if (tags.artist.isNotBlank()) removeAtomTypes.add("©ART")
+                if (tags.album.isNotBlank()) removeAtomTypes.add("©alb")
+                if (tags.albumArtist.isNotBlank()) removeAtomTypes.add("aART")
+                if (tags.trackNumber != null && tags.trackNumber in 1..65535) removeAtomTypes.add("trkn")
+                if (tags.discNumber != null && tags.discNumber in 1..65535) removeAtomTypes.add("disk")
+                if (tags.genre.isNotBlank()) {
+                    removeAtomTypes.add("©gen")
+                    removeAtomTypes.add("gnre")
+                }
+                if (tags.year.isNotBlank()) removeAtomTypes.add("©day")
+            }
+            val existingTrackTotal = readExistingPairTotal(moovBytes, initialMoov, "trkn")
+            val existingDiscTotal = readExistingPairTotal(moovBytes, initialMoov, "disk")
+            newItems.addAll(buildEditableItems(tags, existingTrackTotal, existingDiscTotal))
+        }
+        if (!extras.plainLyrics.isNullOrBlank()) {
+            removeAtomTypes.add("©lyr")
+            newItems += textItem("©lyr", extras.plainLyrics)
+        }
+        val replaceWordLyrics = !extras.wordLyrics.isNullOrBlank()
+        if (replaceWordLyrics) {
+            newItems += freeformItem(WORD_LYRICS_FIELD, extras.wordLyrics!!)
+        }
+        val replaceCover = extras.replaceCover || (extras.coverArt != null && extras.coverArt.bytes.isNotEmpty())
+        if (replaceCover) {
+            removeAtomTypes.add("covr")
+            extras.coverArt?.takeIf { it.bytes.isNotEmpty() }?.let { art ->
+                newItems += coverItem(art.bytes, art.isPng)
+            }
+        }
 
         return runCatching {
             val udtaTargets = collectIlstLocations(moovBytes, initialMoov)
@@ -151,7 +223,9 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
                     val children = parseBoxes(current, ilst.contentOffset, ilst.end)
                     val kept = ArrayList<ByteArray>(children.size + if (targetIndex == 0) newItems.size else 0)
                     for (child in children) {
-                        if (child.type !in EDITABLE_TAG_ATOMS) {
+                        val dropFreeform = replaceWordLyrics && child.type == "----" &&
+                            isNamedFreeformAtom(current, child, WORD_LYRICS_FIELD)
+                        if (child.type !in removeAtomTypes && !dropFreeform) {
                             kept.add(current.copyOfRange(child.offset, child.end))
                         }
                     }
@@ -170,7 +244,7 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
                 current
             }
 
-            val totalDelta = updatedMoov.size.toLong() - moovBytes.size.toLong()
+            val totalDelta = (updatedMoov.size.toLong() - moovBytes.size.toLong()) + extraPostMoovBytes
             if (totalDelta != 0L) {
                 val parsedMoov = parseBoxes(updatedMoov, 0, updatedMoov.size).firstOrNull { it.type == "moov" }
                     ?: return@runCatching null
@@ -365,6 +439,25 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
 
     private fun textItem(fourCc: String, text: String): ByteArray =
         box(fourCc, dataAtom(1, text.toByteArray(Charsets.UTF_8)))
+
+    private fun coverItem(image: ByteArray, isPng: Boolean): ByteArray =
+        box("covr", dataAtom(if (isPng) 14 else 13, image))
+
+    private fun freeformItem(name: String, text: String): ByteArray {
+        val mean = box("mean", ByteArray(4) + FREEFORM_MEAN.toByteArray(Charsets.UTF_8))
+        val label = box("name", ByteArray(4) + name.toByteArray(Charsets.UTF_8))
+        return box("----", mean + label + dataAtom(1, text.toByteArray(Charsets.UTF_8)))
+    }
+
+    private fun isNamedFreeformAtom(bytes: ByteArray, atom: MemBoxRef, targetName: String): Boolean {
+        for (child in parseBoxes(bytes, atom.contentOffset, atom.end)) {
+            if (child.type == "name" && child.contentOffset + 4 <= child.end) {
+                val n = String(bytes, child.contentOffset + 4, child.end - (child.contentOffset + 4), Charsets.UTF_8)
+                if (n == targetName) return true
+            }
+        }
+        return false
+    }
 
     private fun pairItem(fourCc: String, number: Int, total: Int, payloadBytes: Int): ByteArray {
         val payload = ByteArray(payloadBytes)

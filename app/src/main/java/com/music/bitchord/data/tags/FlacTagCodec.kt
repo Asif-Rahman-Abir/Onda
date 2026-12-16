@@ -1,5 +1,6 @@
 package com.music.bitchord.data.tags
 
+import com.music.bitchord.data.lyrics.WORD_LYRICS_FIELD
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -26,15 +27,31 @@ internal object FlacTagCodec : AudioTagCodec {
         "TRACKNUMBER", "DISCNUMBER", "GENRE", "DATE", "YEAR",
     )
 
-    override fun rewrite(inputFile: File, outputFile: File, tags: EditableTags): Boolean {
+    override fun rewrite(inputFile: File, outputFile: File, tags: EditableTags): Boolean =
+        rewriteWithExtras(inputFile, outputFile, tags, ExtraTagPayload())
+
+    fun rewriteWithExtras(
+        inputFile: File,
+        outputFile: File,
+        tags: EditableTags?,
+        extras: ExtraTagPayload,
+    ): Boolean {
         return BufferedInputStream(FileInputStream(inputFile), TagCodecLimits.COPY_BUFFER_BYTES).use { input ->
             BufferedOutputStream(FileOutputStream(outputFile), TagCodecLimits.COPY_BUFFER_BYTES).use { output ->
-                rewriteStream(input, output, tags)
+                rewriteStreamWithExtras(input, output, tags, extras)
             }
         }
     }
 
-    fun rewriteStream(input: InputStream, output: OutputStream, tags: EditableTags): Boolean {
+    fun rewriteStream(input: InputStream, output: OutputStream, tags: EditableTags): Boolean =
+        rewriteStreamWithExtras(input, output, tags, ExtraTagPayload())
+
+    fun rewriteStreamWithExtras(
+        input: InputStream,
+        output: OutputStream,
+        tags: EditableTags?,
+        extras: ExtraTagPayload,
+    ): Boolean {
         val magic = TagIo.readExact(input, 4) ?: return false
         if (String(magic, Charsets.ISO_8859_1) != "fLaC") return false
 
@@ -42,6 +59,12 @@ internal object FlacTagCodec : AudioTagCodec {
         var vendor = "ReChord"
         val existingComments = ArrayList<Pair<String, String>>()
         var totalBlockBytes = 0
+        val newPicturePayload = extras.coverArt?.takeIf { it.bytes.isNotEmpty() }?.let { cover ->
+            val encoded = encodeFlacPicture(cover)
+            if (encoded.size <= MAX_FLAC_BLOCK_BYTES) encoded else null
+        }
+        // Only drop existing PICTURE blocks when explicitly clearing cover or when the new cover fits.
+        val replacePicture = (extras.replaceCover && extras.coverArt == null) || newPicturePayload != null
 
         while (true) {
             val hdr = TagIo.readExact(input, 4) ?: return false
@@ -53,21 +76,25 @@ internal object FlacTagCodec : AudioTagCodec {
             totalBlockBytes += len
             if (len < 0 || totalBlockBytes > TagCodecLimits.MAX_METADATA_BYTES) return false
             val payload = TagIo.readExact(input, len) ?: return false
-            if (type == 4) {
-                parseVorbisCommentsPreserving(payload, existingComments)?.let { vendor = it }
-            } else {
-                blocks.add(type to payload)
+            when (type) {
+                4 -> parseVorbisCommentsPreserving(payload, existingComments)?.let { vendor = it }
+                6 -> if (!replacePicture) blocks.add(type to payload)
+                else -> blocks.add(type to payload)
             }
             if (isLast) break
         }
         if (blocks.isEmpty() || blocks[0].first != 0) return false
 
-        val updatedComments = mergeVorbisComments(existingComments, tags)
+        val updatedComments = mergeVorbisComments(existingComments, tags, extras)
         val vorbisPayload = encodeVorbisComments(vendor, updatedComments)
         if (vorbisPayload.size > MAX_FLAC_BLOCK_BYTES) return false
 
         // Insert VORBIS_COMMENT right after STREAMINFO (index 1).
         blocks.add(1, 4 to vorbisPayload)
+
+        if (newPicturePayload != null) {
+            blocks.add(6 to newPicturePayload)
+        }
 
         output.write(magic)
         for (i in blocks.indices) {
@@ -118,26 +145,72 @@ internal object FlacTagCodec : AudioTagCodec {
 
     internal fun mergeVorbisComments(
         existing: List<Pair<String, String>>,
-        tags: EditableTags,
+        tags: EditableTags?,
+        extras: ExtraTagPayload = ExtraTagPayload(),
     ): List<Pair<String, String>> {
-        val clearYear = tags.year.isBlank()
-        val preserved = existing.filterTo(ArrayList(existing.size + 8)) { (k, _) ->
+        val clearYear = tags != null && !extras.preserveBlankTags && tags.year.isBlank()
+        val dropPlainLyrics = !extras.plainLyrics.isNullOrBlank()
+        val dropWordLyrics = !extras.wordLyrics.isNullOrBlank()
+        val wordKey = WORD_LYRICS_FIELD.uppercase(Locale.ROOT)
+        val droppedBasicKeys: Set<String> = when {
+            tags == null -> emptySet()
+            !extras.preserveBlankTags -> REPLACED_KEYS
+            else -> buildSet {
+                if (tags.title.isNotBlank()) add("TITLE")
+                if (tags.artist.isNotBlank()) add("ARTIST")
+                if (tags.album.isNotBlank()) add("ALBUM")
+                if (tags.albumArtist.isNotBlank()) {
+                    add("ALBUMARTIST")
+                    add("ALBUM ARTIST")
+                }
+                if (tags.trackNumber != null) add("TRACKNUMBER")
+                if (tags.discNumber != null) add("DISCNUMBER")
+                if (tags.genre.isNotBlank()) add("GENRE")
+                if (tags.year.isNotBlank()) {
+                    add("DATE")
+                    add("YEAR")
+                }
+            }
+        }
+        val preserved = existing.filterTo(ArrayList(existing.size + 10)) { (k, _) ->
             val upper = k.uppercase(Locale.ROOT)
-            upper !in REPLACED_KEYS && !(clearYear && upper == "ORIGINALDATE")
+            val dropBasic = upper in droppedBasicKeys || (clearYear && upper == "ORIGINALDATE")
+            val dropLyrics = (dropPlainLyrics && upper == "LYRICS") || (dropWordLyrics && upper == wordKey)
+            !dropBasic && !dropLyrics
         }
         fun addIfPresent(key: String, value: String?) {
             val trimmed = value?.trim()
             if (!trimmed.isNullOrEmpty()) preserved.add(key to trimmed)
         }
-        addIfPresent("TITLE", tags.title)
-        addIfPresent("ARTIST", tags.artist)
-        addIfPresent("ALBUM", tags.album)
-        addIfPresent("ALBUMARTIST", tags.albumArtist)
-        addIfPresent("TRACKNUMBER", tags.trackNumber?.toString())
-        addIfPresent("DISCNUMBER", tags.discNumber?.toString())
-        addIfPresent("GENRE", tags.genre)
-        addIfPresent("DATE", tags.year)
+        if (tags != null) {
+            addIfPresent("TITLE", tags.title)
+            addIfPresent("ARTIST", tags.artist)
+            addIfPresent("ALBUM", tags.album)
+            addIfPresent("ALBUMARTIST", tags.albumArtist)
+            addIfPresent("TRACKNUMBER", tags.trackNumber?.toString())
+            addIfPresent("DISCNUMBER", tags.discNumber?.toString())
+            addIfPresent("GENRE", tags.genre)
+            addIfPresent("DATE", tags.year)
+        }
+        if (dropPlainLyrics) preserved.add("LYRICS" to extras.plainLyrics!!)
+        if (dropWordLyrics) preserved.add(WORD_LYRICS_FIELD to extras.wordLyrics!!)
         return preserved
+    }
+
+    private fun encodeFlacPicture(cover: CoverArtSpec): ByteArray {
+        val mime = cover.mimeType.toByteArray(Charsets.US_ASCII)
+        val out = ByteArrayOutputStream(32 + mime.size + cover.bytes.size)
+        TagIo.writeBe32(out, 3) // Cover (front)
+        TagIo.writeBe32(out, mime.size)
+        out.write(mime)
+        TagIo.writeBe32(out, 0) // description length
+        TagIo.writeBe32(out, 0) // width
+        TagIo.writeBe32(out, 0) // height
+        TagIo.writeBe32(out, 0) // color depth
+        TagIo.writeBe32(out, 0) // indexed colors
+        TagIo.writeBe32(out, cover.bytes.size)
+        out.write(cover.bytes)
+        return out.toByteArray()
     }
 
     internal fun encodeVorbisComments(

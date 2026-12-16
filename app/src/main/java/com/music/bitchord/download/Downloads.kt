@@ -803,25 +803,87 @@ object Downloads {
     suspend fun delete(context: Context, videoId: String, uri: String?): Boolean = withContext(Dispatchers.IO) {
         if (uri != null) {
             val shared = isUriSharedWithOtherVideoId(videoId, uri)
+            val resolvedPath = if (!shared) {
+                com.music.bitchord.data.LocalLibraryCoordinator.resolveMediaStorePath(context, uri)
+            } else null
             val deleted = if (shared) true else DownloadStore.delete(context, uri.toUri())
             forgetCopy(videoId, uri, removeAcrossAllIds = !shared)
+            if (deleted && !shared) {
+                com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(
+                    context,
+                    listOfNotNull(uri, resolvedPath),
+                )
+            }
             return@withContext deleted
         }
         val copies = _savedCopies.value[videoId].orEmpty()
         if (copies.isNotEmpty()) {
             var any = false
+            val removedUris = ArrayList<String>(copies.size * 2)
             copies.forEach { copy ->
                 val shared = isUriSharedWithOtherVideoId(videoId, copy.uri)
-                if (shared || DownloadStore.delete(context, copy.uri.toUri())) any = true
+                if (shared) {
+                    any = true
+                } else {
+                    val resolvedPath = com.music.bitchord.data.LocalLibraryCoordinator.resolveMediaStorePath(context, copy.uri)
+                    if (DownloadStore.delete(context, copy.uri.toUri())) {
+                        any = true
+                        removedUris.add(copy.uri)
+                        if (resolvedPath != null) removedUris.add(resolvedPath)
+                    }
+                }
             }
             forget(videoId)
+            if (removedUris.isNotEmpty()) {
+                com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(context, removedUris)
+            }
             return@withContext any
         }
         val singleUriStr = _saved.value[videoId] ?: return@withContext false
         val shared = isUriSharedWithOtherVideoId(videoId, singleUriStr)
+        val resolvedPath = if (!shared) {
+            com.music.bitchord.data.LocalLibraryCoordinator.resolveMediaStorePath(context, singleUriStr)
+        } else null
         val deleted = if (shared) true else DownloadStore.delete(context, singleUriStr.toUri())
         forget(videoId)
+        if (deleted && !shared) {
+            com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(
+                context,
+                listOfNotNull(singleUriStr, resolvedPath),
+            )
+        }
         deleted
+    }
+
+    /**
+     * Forgets saved download copies whose physical files were permanently deleted from Local Music,
+     * keeping Downloads state immediately consistent without waiting for a rescan.
+     */
+    internal fun forgetDeletedLocalUris(uris: Set<String>) {
+        if (uris.isEmpty()) return
+        fun matches(candidateUri: String): Boolean {
+            if (candidateUri in uris) return true
+            if (candidateUri.startsWith("file://")) {
+                val parsed = runCatching { Uri.parse(candidateUri)?.path }.getOrNull()
+                    ?: runCatching { java.net.URI(candidateUri).path }.getOrNull()
+                    ?: candidateUri.removePrefix("file://")
+                if (parsed in uris || "file://$parsed" in uris) return true
+            }
+            return false
+        }
+        val matched = LinkedHashSet<Pair<String, String>>()
+        _savedCopies.value.forEach { (videoId, copies) ->
+            copies.forEach { copy ->
+                if (matches(copy.uri)) matched.add(videoId to copy.uri)
+            }
+        }
+        _saved.value.forEach { (videoId, savedUri) ->
+            if (matches(savedUri)) matched.add(videoId to savedUri)
+        }
+        if (matched.isEmpty()) return
+        matched.forEach { (videoId, uri) ->
+            forgetCopy(videoId, uri, removeAcrossAllIds = true)
+        }
     }
 
     private fun forget(videoId: String) {

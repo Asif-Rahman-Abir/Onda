@@ -7,13 +7,14 @@ import com.music.bitchord.data.model.Song
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.LocalTagOverride
 import com.music.bitchord.data.tags.AudioTagCodecRegistry
+import com.music.bitchord.data.tags.CoverArtSpec
 import com.music.bitchord.data.tags.FlacTagCodec
 import com.music.bitchord.data.tags.Id3TagCodec
 import com.music.bitchord.data.tags.LocalTagStorage
+import com.music.bitchord.data.tags.Mp4StreamingTagCodec
 import com.music.bitchord.data.tags.TagSaveResult
 import com.music.bitchord.data.tags.TagWriteFailureReason
 import com.music.bitchord.download.Downloads
-import com.music.bitchord.download.Mp4Tagger
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
@@ -55,16 +56,7 @@ object LocalTagWriter {
     }
 
     private val ARTWORK_EMBED_EXTS = setOf("flac", "mp3", "m4a", "mp4")
-    private const val MAX_MP4_ARTWORK_BYTES = 64L * 1024 * 1024
-    private const val MIN_MP4_ARTWORK_BYTES = 16L * 1024 * 1024
     private const val MAX_TAG_REGION_BYTES = 24 * 1024 * 1024
-
-    private fun maxMp4ArtworkBytes(): Long {
-        val rt = Runtime.getRuntime()
-        val used = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
-        val freeHeadroom = (rt.maxMemory() - used).coerceAtLeast(0L)
-        return (freeHeadroom / 4L).coerceIn(MIN_MP4_ARTWORK_BYTES, MAX_MP4_ARTWORK_BYTES)
-    }
 
     /** True when [song] is a standalone audio file in a container that supports embedded tag writing. */
     fun supportsDirectFileWrite(song: Song): Boolean {
@@ -275,10 +267,8 @@ object LocalTagWriter {
         ) {
             val needUris = songs.mapNotNull { song ->
                 val ext = songExtension(song)
-                val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-                val directSupported = song.clipStartMs == null && ext in ARTWORK_EMBED_EXTS &&
-                    (ext !in setOf("m4a", "mp4") || (file == null || file.length() <= maxMp4ArtworkBytes()))
-                val isSaf = song.localUri?.startsWith("content://com.android.externalstorage") == true
+                val directSupported = song.clipStartMs == null && ext in ARTWORK_EMBED_EXTS
+                val isSaf = LocalSafSupport.isSafDocumentUri(song.localUri)
                 if (!directSupported || isSaf) null else LocalFileOps.resolveMediaStoreUri(appContext, song)
             }.distinct()
             if (needUris.isNotEmpty()) {
@@ -314,8 +304,7 @@ object LocalTagWriter {
 
             val ext = songExtension(song)
             val file = song.localPath?.let(::File)?.takeIf { it.exists() && it.isFile }
-            val directSupported = song.clipStartMs == null && ext in ARTWORK_EMBED_EXTS &&
-                (ext !in setOf("m4a", "mp4") || (file == null || file.length() <= maxMp4ArtworkBytes()))
+            val directSupported = song.clipStartMs == null && ext in ARTWORK_EMBED_EXTS
             val key = if (song.clipStartMs != null) song.videoId else (song.localUri ?: song.videoId)
             val existingOverride = AppSettings.localMusicTagOverrides.value[key]
                 ?: AppSettings.localMusicTagOverrides.value[song.videoId]
@@ -336,7 +325,7 @@ object LocalTagWriter {
                 }
                 if (!embedded) {
                     val safUri = song.localUri
-                        ?.takeIf { it.startsWith("content://com.android.externalstorage") }
+                        ?.takeIf { LocalSafSupport.isSafDocumentUri(it) }
                         ?.let { runCatching { Uri.parse(it) }.getOrNull() }
                     val targetUri = safUri ?: LocalFileOps.resolveMediaStoreUri(appContext, song)
                     if (targetUri != null) {
@@ -345,7 +334,9 @@ object LocalTagWriter {
                         }.getOrNull()
                         if (writtenSize != null && writtenSize > 0L) {
                             embedded = true
-                            newModMs = file?.lastModified()?.takeIf { it > 0L } ?: System.currentTimeMillis()
+                            newModMs = file?.lastModified()?.takeIf { it > 0L }
+                                ?: safUri?.let { LocalSafSupport.queryDocumentLastModified(appContext, it) }
+                                ?: System.currentTimeMillis()
                             newSizeBytes = writtenSize
                             file?.path?.let(scanPaths::add)
                         }
@@ -414,7 +405,12 @@ object LocalTagWriter {
         preferEmbedded: Boolean,
     ): Song {
         val folder = song.localPath?.let { File(it).parentFile }
-        val sidecars = folder?.let(LocalArtwork::scanDirectoryCovers).orEmpty()
+        val posixSidecars = folder?.let(LocalArtwork::scanDirectoryCovers).orEmpty()
+        val sidecars = if (posixSidecars.isNotEmpty() || !LocalSafSupport.isSafDocumentUri(song.localUri)) {
+            posixSidecars
+        } else {
+            LocalSafSupport.extractExistingSidecarCovers(song)
+        }
         val decorated = LocalArtwork.decorateOne(
             song = song,
             sidecars = sidecars,
@@ -444,13 +440,14 @@ object LocalTagWriter {
 
     private fun writeArtworkFile(file: File, ext: String, jpeg: NormalizedJpeg?): Boolean {
         if (ext == "m4a" || ext == "mp4") {
-            if (file.length() > maxMp4ArtworkBytes()) return false
-            val original = file.readBytes()
-            val rewritten = Mp4Tagger.replaceCover(original, jpeg?.bytes, coverIsPng = false)
-            if (rewritten === original && jpeg != null) return false
             val tmp = File(file.parentFile ?: return false, ".${file.name}.rechord.tmp")
+            val cover = jpeg?.let { CoverArtSpec(bytes = it.bytes, mimeType = "image/jpeg", isPng = false) }
             return try {
-                tmp.writeBytes(rewritten)
+                val ok = Mp4StreamingTagCodec.replaceCoverStreaming(file, tmp, cover)
+                if (!ok) {
+                    tmp.delete()
+                    return false
+                }
                 replaceAtomically(tmp, file)
             } catch (_: Exception) {
                 runCatching { tmp.delete() }
@@ -495,12 +492,8 @@ object LocalTagWriter {
                 "flac" -> FileInputStream(tmpIn).use { i -> FileOutputStream(tmpOut).use { o -> rewriteFlacArtworkOnly(i, o, jpeg) } }
                 "mp3" -> FileInputStream(tmpIn).use { i -> FileOutputStream(tmpOut).use { o -> rewriteMp3ArtworkOnly(i, o, jpeg) } }
                 "m4a", "mp4" -> {
-                    if (tmpIn.length() > maxMp4ArtworkBytes()) return null
-                    val original = tmpIn.readBytes()
-                    val rewritten = Mp4Tagger.replaceCover(original, jpeg?.bytes, coverIsPng = false)
-                    if (rewritten === original && jpeg != null) return null
-                    tmpOut.writeBytes(rewritten)
-                    true
+                    val cover = jpeg?.let { CoverArtSpec(bytes = it.bytes, mimeType = "image/jpeg", isPng = false) }
+                    Mp4StreamingTagCodec.replaceCoverStreaming(tmpIn, tmpOut, cover)
                 }
                 else -> false
             }

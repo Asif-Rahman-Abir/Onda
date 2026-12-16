@@ -4,12 +4,12 @@ package com.music.bitchord.data.remote
  * Cover pictures embedded in audio files, read through bounded ranged
  * access instead of downloading whole tracks.
  *
- * Only the tag regions are ever touched: an ID3v2 tag, a FLAC metadata
- * chain, an MP4 box walk or the first Ogg pages. Anything unparseable —
- * exotic flags, encryption, a picture bigger than [MAX_PICTURE_BYTES] —
- * reads as absent rather than as an error, because a missing cover must
- * never fail whatever asked for one. WAV is deliberately unsupported: its
- * metadata lives in RIFF chunks a good number of players ignore outright.
+ * Only the tag regions are ever touched: ID3v2 (MP3), FLAC metadata
+ * chains, MP4/M4A/ALAC boxes, Ogg Vorbis/Opus comment pages, DSF trailing
+ * ID3v2, DFF/WAV/AIFF ID3 chunks, and WavPack/APE trailing APEv2 tags.
+ * Anything unparseable — exotic flags, encryption, a picture bigger than
+ * [MAX_PICTURE_BYTES] — reads as absent rather than as an error, because
+ * a missing cover must never fail whatever asked for one.
  */
 object EmbeddedArt {
 
@@ -31,18 +31,27 @@ object EmbeddedArt {
     /** Largest tag region walked before giving up on a file. */
     private const val MAX_WALK_BYTES = 16 * 1024 * 1024
 
+    /** Maximum container chunks or APEv2 items inspected per file. */
+    private const val MAX_CHUNKS = 4_096
+
     fun extract(reader: Reader): Picture? = runCatching {
         val magic = reader.read(0, 12)
         if (magic.size < 12) return null
         when {
             magic[0] == 'I'.code.toByte() && magic[1] == 'D'.code.toByte() && magic[2] == '3'.code.toByte() ->
-                id3(reader, magic)
+                id3(reader, magic, baseOffset = 0L)
             magic[0] == 'f'.code.toByte() && magic[1] == 'L'.code.toByte() &&
                 magic[2] == 'a'.code.toByte() && magic[3] == 'C'.code.toByte() -> flac(reader)
             magic[4] == 'f'.code.toByte() && magic[5] == 't'.code.toByte() &&
                 magic[6] == 'y'.code.toByte() && magic[7] == 'p'.code.toByte() -> mp4(reader)
             magic[0] == 'O'.code.toByte() && magic[1] == 'g'.code.toByte() &&
                 magic[2] == 'g'.code.toByte() && magic[3] == 'S'.code.toByte() -> ogg(reader)
+            matchesAscii(magic, 0, "DSD ") -> dsf(reader)
+            matchesAscii(magic, 0, "FRM8") -> dff(reader, magic)
+            matchesAscii(magic, 0, "RIFF") && matchesAscii(magic, 8, "WAVE") -> wav(reader)
+            matchesAscii(magic, 0, "FORM") &&
+                (matchesAscii(magic, 8, "AIFF") || matchesAscii(magic, 8, "AIFC")) -> aiff(reader)
+            matchesAscii(magic, 0, "wvpk") || matchesAscii(magic, 0, "MAC ") -> apeTag(reader)
             else -> null
         }
     }.getOrNull()
@@ -78,15 +87,22 @@ object EmbeddedArt {
         }
     }
 
-    // ── ID3v2 (MP3) ───────────────────────────────────────────────────────
+    // ── ID3v2 (MP3, DSF, DFF, WAV, AIFF) ──────────────────────────────────
 
-    private fun id3(reader: Reader, magic: ByteArray): Picture? {
+    private fun id3(reader: Reader, magic: ByteArray, baseOffset: Long = 0L): Picture? {
+        if (magic.size < 10 || baseOffset < 0L) return null
+        if (magic[0] != 'I'.code.toByte() || magic[1] != 'D'.code.toByte() || magic[2] != '3'.code.toByte()) {
+            return null
+        }
         val version = magic[3].toInt() and 0xFF
         if (version !in 2..4) return null
         val unsync = magic[5].toInt() and 0x80 != 0
-        var tagSize = syncsafe(magic, 6)
+        val tagSize = syncsafe(magic, 6)
         if (tagSize <= 0 || tagSize > MAX_WALK_BYTES) return null
-        val tag = reader.read(10, tagSize)
+        if (reader.size > 0L && (baseOffset > reader.size - 10L || tagSize.toLong() > reader.size - baseOffset - 10L)) {
+            return null
+        }
+        val tag = reader.read(baseOffset + 10L, tagSize)
         if (tag.size < tagSize) return null
         var pos = 0
         // Extended header: the declared size counts itself on v2.3 and not on
@@ -418,7 +434,195 @@ object EmbeddedArt {
         return picture(payload.copyOfRange(pos, (pos + dataLen).toInt()), mime)
     }
 
+    // ── DSF (DSD Stream File: trailing ID3v2 at metadataOffset) ───────────
+
+    private fun dsf(reader: Reader): Picture? {
+        val head = reader.read(0, 28)
+        if (head.size < 28) return null
+        val metadataOffset = u64le(head, 20)
+        if (metadataOffset <= 28L || metadataOffset > reader.size - 10L) return null
+        val id3Magic = reader.read(metadataOffset, 10)
+        if (id3Magic.size < 10) return null
+        return id3(reader, id3Magic, baseOffset = metadataOffset)
+    }
+
+    // ── DFF / DSDIFF (`FRM8` + `DSD `, chunk walk to `ID3 `) ──────────────
+
+    private fun dff(reader: Reader, magic: ByteArray): Picture? {
+        val formType = reader.read(12, 4)
+        if (formType.size < 4 || !matchesAscii(formType, 0, "DSD ")) return null
+        val formDataSize = u64(magic, 4)
+        val limit = if (formDataSize > 0L && formDataSize <= Long.MAX_VALUE - 12L) {
+            minOf(reader.size, 12L + formDataSize)
+        } else {
+            reader.size
+        }
+        var at = 16L
+        var chunks = 0
+        while (at + 12L <= limit && chunks++ < MAX_CHUNKS) {
+            val head = reader.read(at, 12)
+            if (head.size < 12) return null
+            val id = head.decodeToString(0, 4)
+            val chunkSize = u64(head, 4)
+            if (chunkSize < 0L) return null
+            val payloadStart = at + 12L
+            if ((id == "ID3 " || id == "id3 ") && chunkSize >= 10L && chunkSize <= MAX_WALK_BYTES + 10L) {
+                val id3Magic = reader.read(payloadStart, 10)
+                if (id3Magic.size >= 10) {
+                    id3(reader, id3Magic, baseOffset = payloadStart)?.let { return it }
+                }
+            }
+            val padded = chunkSize + (chunkSize and 1L)
+            if (padded < chunkSize || payloadStart > Long.MAX_VALUE - padded) return null
+            val next = payloadStart + padded
+            if (next <= at || next > limit) break
+            at = next
+        }
+        return null
+    }
+
+    // ── WAV (`RIFF`/`WAVE`, chunk walk to `id3 ` / `ID3 `) ────────────────
+
+    private fun wav(reader: Reader): Picture? =
+        walkFourCcChunks(reader, bigEndianSize = false)
+
+    // ── AIFF / AIFC (`FORM`/`AIFF`|`AIFC`, chunk walk to `ID3 `) ──────────
+
+    private fun aiff(reader: Reader): Picture? =
+        walkFourCcChunks(reader, bigEndianSize = true)
+
+    private fun walkFourCcChunks(reader: Reader, bigEndianSize: Boolean): Picture? {
+        var at = 12L
+        var chunks = 0
+        while (at + 8L <= reader.size && chunks++ < MAX_CHUNKS) {
+            val head = reader.read(at, 8)
+            if (head.size < 8) return null
+            val id = head.decodeToString(0, 4)
+            val chunkSize = if (bigEndianSize) u32beUnsigned(head, 4) else u32leUnsigned(head, 4)
+            if (chunkSize < 0L) return null
+            val payloadStart = at + 8L
+            if ((id == "id3 " || id == "ID3 ") && chunkSize >= 10L && chunkSize <= MAX_WALK_BYTES + 10L) {
+                val id3Magic = reader.read(payloadStart, 10)
+                if (id3Magic.size >= 10) {
+                    id3(reader, id3Magic, baseOffset = payloadStart)?.let { return it }
+                }
+            }
+            val padded = chunkSize + (chunkSize and 1L)
+            if (padded < chunkSize || payloadStart > Long.MAX_VALUE - padded) return null
+            val next = payloadStart + padded
+            if (next <= at || next > reader.size) break
+            at = next
+        }
+        return null
+    }
+
+    // ── WavPack (`wvpk`) & Monkey's Audio (`MAC `) — trailing APEv2 ───────
+
+    private fun apeTag(reader: Reader): Picture? {
+        val fileSize = reader.size
+        if (fileSize < 32L || fileSize == Long.MAX_VALUE) return null
+        val apeEnd = if (fileSize >= 160L) {
+            val id3v1 = reader.read(fileSize - 128L, 3)
+            if (id3v1.size == 3 && matchesAscii(id3v1, 0, "TAG")) fileSize - 128L else fileSize
+        } else {
+            fileSize
+        }
+        if (apeEnd < 32L) return null
+        val footer = reader.read(apeEnd - 32L, 32)
+        if (footer.size < 32 || !matchesAscii(footer, 0, "APETAGEX")) return null
+        val version = u32leUnsigned(footer, 8)
+        if (version != 2000L && version != 1000L) return null
+        val tagSize = u32leUnsigned(footer, 12)
+        val itemCount = u32leUnsigned(footer, 16)
+        if (tagSize < 32L || tagSize > MAX_WALK_BYTES.toLong()) return null
+        if (itemCount <= 0L || itemCount > MAX_CHUNKS.toLong()) return null
+        val itemsSize = tagSize - 32L
+        if (itemsSize <= 0L || itemsSize > apeEnd - 32L) return null
+        val itemsStart = apeEnd - tagSize
+        val body = reader.read(itemsStart, itemsSize.toInt())
+        if (body.size < itemsSize.toInt()) return null
+
+        var pos = 0
+        var fallback: Picture? = null
+        var seen = 0L
+        while (seen++ < itemCount && pos + 8 <= body.size) {
+            val valueLen = u32leUnsigned(body, pos)
+            val flags = u32leUnsigned(body, pos + 4)
+            pos += 8
+            var keyEnd = -1
+            for (k in pos until body.size) {
+                if (body[k] == 0.toByte()) {
+                    keyEnd = k
+                    break
+                }
+            }
+            if (keyEnd < 0) break
+            val key = body.decodeToString(pos, keyEnd)
+            pos = keyEnd + 1
+            if (valueLen < 0L || valueLen > body.size - pos) break
+            val isBinary = ((flags ushr 1) and 3L) == 1L
+            if (isBinary && valueLen > 4L && valueLen <= MAX_PICTURE_BYTES.toLong() + 512L) {
+                val lowerKey = key.lowercase()
+                if (lowerKey == "cover art (front)" || (fallback == null && lowerKey.startsWith("cover art"))) {
+                    val value = body.copyOfRange(pos, pos + valueLen.toInt())
+                    val pic = extractApePicture(value)
+                    if (pic != null) {
+                        if (lowerKey == "cover art (front)") return pic
+                        fallback = pic
+                    }
+                }
+            }
+            pos += valueLen.toInt()
+        }
+        return fallback
+    }
+
+    private fun extractApePicture(value: ByteArray): Picture? {
+        // APEv2 binary cover format: `<description/filename>\0<image bytes>`.
+        val nullIdx = value.indexOf(0.toByte())
+        if (nullIdx >= 0 && nullIdx + 4 < value.size) {
+            val imageBytes = value.copyOfRange(nullIdx + 1, value.size)
+            picture(imageBytes, mime = null)?.let { return it }
+        }
+        // Defensive fallback if a non-standard tagger omitted the NUL description prefix.
+        if (sniffMime(value) != null) {
+            return picture(value, mime = null)
+        }
+        return null
+    }
+
     // ── Small byte readers ────────────────────────────────────────────────
+
+    private fun matchesAscii(bytes: ByteArray, at: Int, literal: String): Boolean {
+        if (at < 0 || at + literal.length > bytes.size) return false
+        for (i in literal.indices) {
+            if (bytes[at + i] != literal[i].code.toByte()) return false
+        }
+        return true
+    }
+
+    private fun u32beUnsigned(bytes: ByteArray, at: Int): Long {
+        if (at + 4 > bytes.size) return -1L
+        return ((bytes[at].toLong() and 0xFF) shl 24) or
+            ((bytes[at + 1].toLong() and 0xFF) shl 16) or
+            ((bytes[at + 2].toLong() and 0xFF) shl 8) or
+            (bytes[at + 3].toLong() and 0xFF)
+    }
+
+    private fun u32leUnsigned(bytes: ByteArray, at: Int): Long {
+        if (at + 4 > bytes.size) return -1L
+        return (bytes[at].toLong() and 0xFF) or
+            ((bytes[at + 1].toLong() and 0xFF) shl 8) or
+            ((bytes[at + 2].toLong() and 0xFF) shl 16) or
+            ((bytes[at + 3].toLong() and 0xFF) shl 24)
+    }
+
+    private fun u64le(bytes: ByteArray, at: Int): Long {
+        if (at + 8 > bytes.size) return -1L
+        var v = 0L
+        for (k in 7 downTo 0) v = (v shl 8) or (bytes[at + k].toLong() and 0xFF)
+        return v
+    }
 
     private fun syncsafe(bytes: ByteArray, at: Int): Int {
         if (at + 4 > bytes.size) return -1
