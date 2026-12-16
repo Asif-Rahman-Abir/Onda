@@ -121,29 +121,54 @@ class LocalTagWriterTest {
     }
 
     @Test
-    fun appOnlyOverrideAppliesToWavSongAcrossRescans() {
-        val wav = Song(
-            videoId = "file:///Music/track.wav",
-            title = "track",
+    fun directWriteCoversAllTaggableFormatsWhileCueSplitsStayAppOnly() {
+        for (ext in listOf("flac", "mp3", "m4a", "mp4", "alac", "m4b", "aac", "ogg", "oga", "opus", "wav", "aiff", "aif", "dsf", "dff", "wv", "ape", "webm", "mka")) {
+            val track = Song(
+                videoId = "file:///Music/track.$ext",
+                title = "track",
+                artist = "Unknown Artist",
+                thumbnailUrl = null,
+                localUri = "file:///Music/track.$ext",
+                localPath = "/Music/track.$ext",
+                localFormat = ext.uppercase(),
+            )
+            assertTrue("Expected $ext to support direct file write", LocalTagWriter.supportsDirectFileWrite(track))
+        }
+
+        val cueSplit = Song(
+            videoId = "file:///Music/SideA.flac#cue=0",
+            title = "Cue Track 1",
             artist = "Unknown Artist",
             thumbnailUrl = null,
-            localUri = "file:///Music/track.wav",
-            localPath = "/Music/track.wav",
-            localFormat = "WAV",
+            localUri = "file:///Music/SideA.flac",
+            localPath = "/Music/SideA.flac",
+            localFormat = "FLAC",
+            albumName = "Old Album",
+            localGenre = "Old Genre",
+            localYear = 1999,
+            clipStartMs = 0L,
+            clipEndMs = 180_000L,
         )
-        assertTrue(!LocalTagWriter.supportsDirectFileWrite(wav))
+        assertTrue(!LocalTagWriter.supportsDirectFileWrite(cueSplit))
         val overrides = mapOf(
-            "file:///Music/track.wav" to LocalTagOverride(
+            cueSplit.videoId to LocalTagOverride(
                 title = "Mastered Track",
                 artist = "Studio Artist",
-                albumName = "Sessions",
+                albumName = null,
                 trackNumber = 1,
+                clearedFields = setOf(
+                    LocalTagOverride.FIELD_ALBUM,
+                    LocalTagOverride.FIELD_GENRE,
+                    LocalTagOverride.FIELD_YEAR,
+                ),
             ),
         )
-        val updated = LocalLibraryIndex.applyTagOverrides(listOf(wav), overrides).single()
+        val updated = LocalLibraryIndex.applyTagOverrides(listOf(cueSplit), overrides).single()
         assertEquals("Mastered Track", updated.title)
         assertEquals("Studio Artist", updated.artist)
-        assertEquals("Sessions", updated.albumName)
+        assertEquals(null, updated.albumName)
+        assertEquals(null, updated.localGenre)
+        assertEquals(null, updated.localYear)
         assertEquals(1, updated.trackNumber)
     }
 }

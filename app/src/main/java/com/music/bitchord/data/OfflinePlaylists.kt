@@ -328,6 +328,41 @@ object OfflinePlaylists {
         return result
     }
 
+    /** Updates matching track metadata across all offline playlists (including Local Liked). */
+    fun updateSongMetadata(updated: Song) {
+        val targetUri = updated.localUri
+        val targetId = updated.videoId
+        mutate { list ->
+            list.map { playlist ->
+                var changed = false
+                val nextSongs = playlist.songs.map { s ->
+                    val matches = if (updated.clipStartMs != null || s.clipStartMs != null) {
+                        s.videoId == targetId
+                    } else {
+                        s.videoId == targetId || (targetUri != null && s.localUri == targetUri)
+                    }
+                    if (matches) {
+                        val patched = s.copy(
+                            title = updated.title,
+                            artist = updated.artist,
+                            albumName = updated.albumName,
+                            localAlbumArtist = updated.localAlbumArtist,
+                            trackNumber = updated.trackNumber,
+                            localDiscNumber = updated.localDiscNumber,
+                            localGenre = updated.localGenre,
+                            localYear = updated.localYear,
+                        )
+                        if (patched != s) changed = true
+                        patched
+                    } else {
+                        s
+                    }
+                }
+                if (changed) playlist.copy(songs = nextSongs) else playlist
+            }
+        }
+    }
+
     private inline fun mutate(change: (List<OfflinePlaylist>) -> List<OfflinePlaylist>) {
         synchronized(lock) { publish(change(_playlists.value)) }
     }

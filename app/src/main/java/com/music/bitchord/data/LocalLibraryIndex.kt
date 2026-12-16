@@ -243,15 +243,16 @@ internal object LocalLibraryIndex {
                     LocalArtwork.promoteEmbeddedCover(song.localAlbumArtwork!!)
                 else -> song.localAlbumArtwork
             }
+            val cleared = ov.clearedFields
             song.copy(
                 title = ov.title?.takeIf { it.isNotBlank() } ?: song.title,
                 artist = ov.artist?.takeIf { it.isNotBlank() } ?: song.artist,
-                albumName = ov.albumName ?: song.albumName,
-                localAlbumArtist = ov.albumArtist ?: song.localAlbumArtist,
-                trackNumber = ov.trackNumber ?: song.trackNumber,
-                localDiscNumber = ov.discNumber ?: song.localDiscNumber,
-                localGenre = ov.genre ?: song.localGenre,
-                localYear = ov.year ?: song.localYear,
+                albumName = if (com.music.bitchord.data.settings.LocalTagOverride.FIELD_ALBUM in cleared) null else (ov.albumName ?: song.albumName),
+                localAlbumArtist = if (com.music.bitchord.data.settings.LocalTagOverride.FIELD_ALBUM_ARTIST in cleared) null else (ov.albumArtist ?: song.localAlbumArtist),
+                trackNumber = if (com.music.bitchord.data.settings.LocalTagOverride.FIELD_TRACK_NUMBER in cleared) null else (ov.trackNumber ?: song.trackNumber),
+                localDiscNumber = if (com.music.bitchord.data.settings.LocalTagOverride.FIELD_DISC_NUMBER in cleared) null else (ov.discNumber ?: song.localDiscNumber),
+                localGenre = if (com.music.bitchord.data.settings.LocalTagOverride.FIELD_GENRE in cleared) null else (ov.genre ?: song.localGenre),
+                localYear = if (com.music.bitchord.data.settings.LocalTagOverride.FIELD_YEAR in cleared) null else (ov.year ?: song.localYear),
                 thumbnailUrl = nextThumb,
                 localAlbumArtwork = nextAlbumArt,
             )
@@ -267,11 +268,16 @@ internal object LocalLibraryIndex {
     }
 
     /** Updates a single edited song immediately in memory and disk index without rescanning. */
-    suspend fun updateSongInPlace(context: Context, updated: Song, newLastModifiedMs: Long? = null) {
-        val modMap = if (newLastModifiedMs != null) {
-            mapOf(songStableKey(updated) to newLastModifiedMs)
-        } else emptyMap()
-        updateSongsInPlace(context, listOf(updated), modMap)
+    suspend fun updateSongInPlace(
+        context: Context,
+        updated: Song,
+        newLastModifiedMs: Long? = null,
+        newSizeBytes: Long? = null,
+    ) {
+        val key = songStableKey(updated)
+        val modMap = if (newLastModifiedMs != null) mapOf(key to newLastModifiedMs) else emptyMap()
+        val sizeMap = if (newSizeBytes != null && newSizeBytes > 0L) mapOf(key to newSizeBytes) else emptyMap()
+        updateSongsInPlace(context, listOf(updated), modMap, sizeMap)
     }
 
     /** Updates one or more edited songs in a single memory update and disk index write. */
@@ -279,6 +285,7 @@ internal object LocalLibraryIndex {
         context: Context,
         updatedSongs: List<Song>,
         modifiedMsByKey: Map<String, Long> = emptyMap(),
+        sizeBytesByKey: Map<String, Long> = emptyMap(),
     ) = withContext(Dispatchers.IO) {
         if (updatedSongs.isEmpty()) return@withContext
         val appContext = context.applicationContext
@@ -316,6 +323,7 @@ internal object LocalLibraryIndex {
                     entry.copy(
                         song = repl,
                         lastModifiedMs = modifiedMsByKey[key] ?: entry.lastModifiedMs,
+                        sizeBytes = sizeBytesByKey[key] ?: entry.sizeBytes,
                     )
                 } else {
                     entry

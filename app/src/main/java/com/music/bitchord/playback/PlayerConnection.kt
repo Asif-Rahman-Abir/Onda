@@ -836,6 +836,33 @@ private fun Song.pickedMixQuery(configId: String): String {
     return "&${SourceResolver.MIX_PARAM}=${SourceResolver.mixOf(sourceQuality)}"
 }
 
+/**
+ * Updates matching queue entries' display [MediaMetadata] in-place (title, artist, album)
+ * after a local tag edit without restarting or interrupting active playback.
+ */
+fun syncEditedSongMetadataInPlayer(
+    controller: androidx.media3.session.MediaController?,
+    updated: Song,
+) {
+    val c = controller ?: return
+    val targetIds = buildSet {
+        add(updated.videoId)
+        updated.localUri?.let(::add)
+    }
+    for (i in 0 until c.mediaItemCount) {
+        val item = c.getMediaItemAt(i)
+        val extraUri = item.mediaMetadata.extras?.getString(EXTRA_LOCAL_URI)
+        if (item.mediaId in targetIds || (extraUri != null && extraUri in targetIds)) {
+            val patchedMeta = item.mediaMetadata.buildUpon()
+                .setTitle(updated.title)
+                .setArtist(updated.artist)
+                .setAlbumTitle(updated.albumName)
+                .build()
+            c.replaceMediaItem(i, item.buildUpon().setMediaMetadata(patchedMeta).build())
+        }
+    }
+}
+
 fun Song.toMediaItem(): MediaItem {
     val sourceTrack = SourceRegistry.parseTrackKey(videoId)
     // A row from search or a playlist carries no file of its own, but the track

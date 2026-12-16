@@ -261,7 +261,7 @@ data class LocalScanFolder(
     val includeSubfolders: Boolean = true,
 )
 
-/** App-only metadata override for formats without safe in-place tag writers (WAV/AIFF/WV/APE/DSF). */
+/** App-only metadata override for split `.cue` tracks or explicit read-only fallbacks. */
 @Serializable
 data class LocalTagOverride(
     val title: String? = null,
@@ -274,7 +274,18 @@ data class LocalTagOverride(
     val year: Int? = null,
     val customArtworkPath: String? = null,
     val preferEmbeddedCover: Boolean = false,
-)
+    /** Explicit field names cleared by the user so optional tags never snap back on rescan. */
+    val clearedFields: Set<String> = emptySet(),
+) {
+    companion object {
+        const val FIELD_ALBUM = "album"
+        const val FIELD_ALBUM_ARTIST = "albumArtist"
+        const val FIELD_TRACK_NUMBER = "trackNumber"
+        const val FIELD_DISC_NUMBER = "discNumber"
+        const val FIELD_GENRE = "genre"
+        const val FIELD_YEAR = "year"
+    }
+}
 
 /**
  * Ordering for the track list on an album or playlist page — the same idea as

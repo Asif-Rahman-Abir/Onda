@@ -1924,6 +1924,44 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Refreshes open detail pages (Downloads, Offline Playlists, Local pages) after a tag edit. */
+    fun onLocalSongMetadataUpdated(updated: Song) {
+        val targetUri = updated.localUri
+        val targetId = updated.videoId
+        _detailStack.update { stack ->
+            stack.map { page ->
+                val state = page.songs as? UiState.Success ?: return@map page
+                var changed = false
+                val nextSongs = state.data.map { s ->
+                    val matches = if (updated.clipStartMs != null || s.clipStartMs != null) {
+                        s.videoId == targetId
+                    } else {
+                        s.videoId == targetId || (targetUri != null && s.localUri == targetUri)
+                    }
+                    if (matches) {
+                        val patched = s.copy(
+                            title = updated.title,
+                            artist = updated.artist,
+                            albumName = updated.albumName,
+                            localAlbumArtist = updated.localAlbumArtist,
+                            trackNumber = updated.trackNumber,
+                            localDiscNumber = updated.localDiscNumber,
+                            localGenre = updated.localGenre,
+                            localYear = updated.localYear,
+                            localFileSizeBytes = updated.localFileSizeBytes ?: s.localFileSizeBytes,
+                            localDateModifiedSeconds = updated.localDateModifiedSeconds ?: s.localDateModifiedSeconds,
+                        )
+                        if (patched != s) changed = true
+                        patched
+                    } else {
+                        s
+                    }
+                }
+                if (changed) page.copy(songs = UiState.Success(nextSongs)) else page
+            }
+        }
+    }
+
     fun deletePlaylist(playlist: UserPlaylist) {
         if (!requireSignIn()) return
         viewModelScope.launch {

@@ -6073,6 +6073,10 @@ private fun BitChordApp(
                     if (c.getMediaItemAt(i).mediaId in ids) c.removeMediaItem(i)
                 }
             },
+            onSongTagsUpdated = { updated ->
+                viewModel.onLocalSongMetadataUpdated(updated)
+                com.music.bitchord.playback.syncEditedSongMetadataInPlayer(controller, updated)
+            },
             onNotice = showQueueNotice,
         )
 
