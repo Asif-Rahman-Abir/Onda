@@ -505,7 +505,7 @@ object LocalTagWriter {
                 else -> false
             }
             if (!ok) return null
-            when (val res = LocalTagStorage.writeTempToContentUri(context, uri, tmpOut)) {
+            when (val res = LocalTagStorage.writeTempToContentUri(context, uri, tmpOut, backup = tmpIn)) {
                 is LocalTagStorage.ContentWriteOutcome.Ok -> res.bytesWritten
                 else -> null
             }

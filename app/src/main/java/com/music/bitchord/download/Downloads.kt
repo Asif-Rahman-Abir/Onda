@@ -1253,28 +1253,35 @@ object Downloads {
     internal fun updateSavedSongMetadata(updated: Song) {
         val targetUri = updated.localUri
         val targetId = updated.videoId
-        val current = _savedMetadata.value
-        val matchingKeys = current.entries.mapNotNull { (k, meta) ->
-            if (k == targetId || (targetUri != null && meta.uri == targetUri)) k else null
-        }
-        if (matchingKeys.isEmpty()) return
-        val keySet = matchingKeys.toHashSet()
-        record(
-            copies = { it },
-            meta = { map ->
-                map.mapValues { (k, meta) ->
-                    if (k in keySet) {
-                        meta.copy(
-                            title = updated.title,
-                            artist = updated.artist,
-                            albumName = updated.albumName,
-                        )
-                    } else {
-                        meta
-                    }
+        var anyChanged = false
+        val updatedMeta = _savedMetadata.updateAndGet { map ->
+            var localChanged = false
+            val next = map.mapValues { (k, meta) ->
+                if (k == targetId || (targetUri != null && meta.uri == targetUri)) {
+                    val patched = meta.copy(
+                        title = updated.title,
+                        artist = updated.artist,
+                        albumName = updated.albumName,
+                    )
+                    if (patched != meta) localChanged = true
+                    patched
+                } else {
+                    meta
                 }
-            },
-        )
+            }
+            if (localChanged) {
+                anyChanged = true
+                next
+            } else {
+                map
+            }
+        }
+        if (!anyChanged || !::prefs.isInitialized) return
+        synchronized(recordLock) {
+            prefs.edit()
+                .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, updatedMeta))
+                .apply()
+        }
     }
 
     /**

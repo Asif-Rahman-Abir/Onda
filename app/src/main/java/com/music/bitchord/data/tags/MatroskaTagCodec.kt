@@ -81,17 +81,14 @@ internal object MatroskaTagCodec : AudioTagCodec {
 
             var pos = segmentContentStart
             var count = 0
-            var reachedUnknownTail = false
             while (pos < segEnd && ++count <= 65_536) {
                 raf.seek(pos)
                 val id = readElementId(raf, segEnd) ?: return false
                 val sz = readVintSize(raf, segEnd) ?: return false
                 if (sz.isUnknown) {
-                    // Unknown-size Cluster running to EOF: cannot safely seek past it unless Segment is unknown.
-                    if (!segmentSize.isUnknown) return false
-                    spans.add(ElementSpan(pos, segEnd - pos, id.value))
-                    reachedUnknownTail = true
-                    break
+                    // An unknown-size Cluster runs to EOF; appending sibling Tags after it is
+                    // invalid Matroska and unreadable by FastAudioTagReader — fail closed.
+                    return false
                 }
                 val contentPos = raf.filePointer
                 val elemEnd = contentPos + sz.value
@@ -104,7 +101,7 @@ internal object MatroskaTagCodec : AudioTagCodec {
                 }
                 pos = elemEnd
             }
-            if (!reachedUnknownTail && pos != segEnd) return false
+            if (pos != segEnd) return false
         }
 
         // Strip any trailing Tags/Void elements cleanly; void any inline Tags elements in place.

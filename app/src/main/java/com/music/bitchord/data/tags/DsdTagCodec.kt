@@ -95,11 +95,8 @@ internal object DffTagCodec : AudioTagCodec {
                     val pad = size and 1L
 
                     if (id == "ID3 " || id == "id3 ") {
-                        if (size <= TagCodecLimits.MAX_METADATA_BYTES) {
-                            existingId3 = TagIo.readExact(input, size.toInt()) ?: return false
-                        } else {
-                            if (!TagIo.skipExact(input, size)) return false
-                        }
+                        if (size > TagCodecLimits.MAX_METADATA_BYTES) return false
+                        existingId3 = TagIo.readExact(input, size.toInt()) ?: return false
                         if (pad == 1L && pos + size < fileLen) TagIo.skipExact(input, 1L)
                     } else {
                         if (id == "DSD " || id == "DST ") sawAudioChunk = true

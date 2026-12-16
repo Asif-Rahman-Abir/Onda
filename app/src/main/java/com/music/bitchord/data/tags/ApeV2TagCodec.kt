@@ -69,22 +69,22 @@ internal object ApeV2TagCodec : AudioTagCodec {
                     val flags = TagIo.le32(footer, 20)
                     val hasHeader = (flags and FLAG_HAS_HEADER) != 0
                     val totalBytes = tagSize + if (hasHeader) 32L else 0L
-                    if ((version == 1000 || version == 2000) &&
-                        tagSize >= 32L &&
-                        totalBytes <= tailEnd &&
-                        tagSize <= TagCodecLimits.MAX_METADATA_BYTES
+                    if ((version != 1000 && version != 2000) ||
+                        tagSize < 32L ||
+                        totalBytes > tailEnd ||
+                        tagSize > TagCodecLimits.MAX_METADATA_BYTES
                     ) {
-                        val itemsLen = (tagSize - 32L).toInt()
-                        if (itemsLen > 0) {
-                            val itemsBuf = ByteArray(itemsLen)
-                            raf.seek(tailEnd - tagSize)
-                            raf.readFully(itemsBuf)
-                            parseApeItems(itemsBuf, itemCount, existingItems)
-                        }
-                        tailEnd - totalBytes
-                    } else {
-                        tailEnd
+                        // Corrupt or oversized APEv2 trailer: fail closed instead of appending a duplicate tag.
+                        return false
                     }
+                    val itemsLen = (tagSize - 32L).toInt()
+                    if (itemsLen > 0) {
+                        val itemsBuf = ByteArray(itemsLen)
+                        raf.seek(tailEnd - tagSize)
+                        raf.readFully(itemsBuf)
+                        parseApeItems(itemsBuf, itemCount, existingItems)
+                    }
+                    tailEnd - totalBytes
                 } else {
                     tailEnd
                 }

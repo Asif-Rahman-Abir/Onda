@@ -984,8 +984,9 @@ internal fun LocalMusicEffectsAndDialogs(
         }
     }
 
+    val currentOnSongTagsUpdated by androidx.compose.runtime.rememberUpdatedState(onSongTagsUpdated)
     LaunchedEffect(Unit) {
-        LocalMusicDialogRequests.songTagsUpdated.collect { onSongTagsUpdated(it) }
+        LocalMusicDialogRequests.songTagsUpdated.collect { currentOnSongTagsUpdated(it) }
     }
     LaunchedEffect(Unit) {
         LocalStorageVolumes.volumeChanges(context).collect {

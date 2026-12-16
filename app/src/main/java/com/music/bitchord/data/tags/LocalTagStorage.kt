@@ -258,7 +258,7 @@ internal object LocalTagStorage {
             // Fall through to "rw" / stream modes for OEM providers that reject "rwt".
         }
 
-        // Attempt 2: ParcelFileDescriptor "rw" with explicit seek(0) + copy + truncate(expectedBytes).
+        // Attempt 2: ParcelFileDescriptor "rw" with explicit seek(0) + copy + mandatory truncate(expectedBytes).
         try {
             resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
                 destinationTouched = true
@@ -266,7 +266,7 @@ internal object LocalTagStorage {
                     fos.channel.position(0L)
                     val written = copyFileToStream(tmpOut, fos)
                     fos.flush()
-                    runCatching { fos.channel.truncate(written) }
+                    fos.channel.truncate(written)
                     runCatching { pfd.fileDescriptor.sync() }
                     if (written == expectedBytes) return ContentWriteOutcome.Ok(written)
                     throw IllegalStateException("Short write ($written != $expectedBytes)")
@@ -275,14 +275,15 @@ internal object LocalTagStorage {
         } catch (sec: SecurityException) {
             return ContentWriteOutcome.SecurityDenied(sec)
         } catch (_: Throwable) {
-            // Fall through to OutputStream modes.
+            // Fall through to truncating OutputStream mode.
         }
 
-        // Attempt 3 & 4: openOutputStream("wt"), then openOutputStream("w").
+        // Attempt 3: truncating openOutputStream("wt"). Never fall back to non-truncating "w",
+        // which leaves stale trailing bytes / old APEv2 trailers when a rewritten file shrinks.
         var lastError: Throwable? = null
-        for (mode in arrayOf("wt", "w")) {
-            try {
-                val out = resolver.openOutputStream(uri, mode) ?: continue
+        try {
+            val out = resolver.openOutputStream(uri, "wt")
+            if (out != null) {
                 destinationTouched = true
                 out.use { stream ->
                     val written = copyFileToStream(tmpOut, stream)
@@ -290,11 +291,11 @@ internal object LocalTagStorage {
                     if (written == expectedBytes) return ContentWriteOutcome.Ok(written)
                     lastError = IllegalStateException("Short write ($written != $expectedBytes)")
                 }
-            } catch (sec: SecurityException) {
-                return ContentWriteOutcome.SecurityDenied(sec)
-            } catch (t: Throwable) {
-                lastError = t
             }
+        } catch (sec: SecurityException) {
+            return ContentWriteOutcome.SecurityDenied(sec)
+        } catch (t: Throwable) {
+            lastError = t
         }
 
         // If any mode opened/truncated the destination before failing, restore original bytes from backup.
@@ -305,19 +306,44 @@ internal object LocalTagStorage {
     }
 
     private fun restoreContentUriFromBackup(context: Context, uri: Uri, backup: File) {
-        runCatching {
-            val resolver = context.contentResolver
+        val resolver = context.contentResolver
+        val expectedBytes = backup.length()
+        if (expectedBytes <= 0L) return
+
+        // Try each mode independently so an OEM throwing on "rwt" still falls through to "rw"/"wt".
+        val restoredRwt = runCatching {
             resolver.openFileDescriptor(uri, "rwt")?.use { pfd ->
                 FileOutputStream(pfd.fileDescriptor).use { fos ->
                     runCatching { fos.channel.truncate(0L) }
-                    copyFileToStream(backup, fos)
+                    val written = copyFileToStream(backup, fos)
                     fos.flush()
                     runCatching { pfd.fileDescriptor.sync() }
+                    written == expectedBytes
                 }
-            } ?: resolver.openOutputStream(uri, "wt")?.use { out ->
-                copyFileToStream(backup, out)
+            } ?: false
+        }.getOrDefault(false)
+        if (restoredRwt) return
+
+        val restoredRw = runCatching {
+            resolver.openFileDescriptor(uri, "rw")?.use { pfd ->
+                FileOutputStream(pfd.fileDescriptor).use { fos ->
+                    fos.channel.position(0L)
+                    val written = copyFileToStream(backup, fos)
+                    fos.flush()
+                    fos.channel.truncate(written)
+                    runCatching { pfd.fileDescriptor.sync() }
+                    written == expectedBytes
+                }
+            } ?: false
+        }.getOrDefault(false)
+        if (restoredRw) return
+
+        runCatching {
+            resolver.openOutputStream(uri, "wt")?.use { out ->
+                val written = copyFileToStream(backup, out)
                 out.flush()
-            }
+                if (written != expectedBytes) error("Short rollback ($written != $expectedBytes)")
+            } ?: error("Could not open $uri for rollback")
         }.onFailure {
             Log.w(TAG, "rollback restore failed for $uri: ${it.message}")
         }

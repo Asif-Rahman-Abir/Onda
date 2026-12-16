@@ -845,14 +845,20 @@ fun syncEditedSongMetadataInPlayer(
     updated: Song,
 ) {
     val c = controller ?: return
-    val targetIds = buildSet {
-        add(updated.videoId)
-        updated.localUri?.let(::add)
-    }
+    val isClip = updated.clipStartMs != null
+    val targetUri = if (isClip) null else updated.localUri
     for (i in 0 until c.mediaItemCount) {
         val item = c.getMediaItemAt(i)
-        val extraUri = item.mediaMetadata.extras?.getString(EXTRA_LOCAL_URI)
-        if (item.mediaId in targetIds || (extraUri != null && extraUri in targetIds)) {
+        val extras = item.mediaMetadata.extras
+        val itemIsClip = extras?.containsKey(EXTRA_CLIP_START_MS) == true
+        val extraUri = extras?.getString(EXTRA_LOCAL_URI)
+        val matches = if (isClip || itemIsClip) {
+            item.mediaId == updated.videoId
+        } else {
+            item.mediaId == updated.videoId ||
+                (targetUri != null && (item.mediaId == targetUri || extraUri == targetUri))
+        }
+        if (matches) {
             val patchedMeta = item.mediaMetadata.buildUpon()
                 .setTitle(updated.title)
                 .setArtist(updated.artist)

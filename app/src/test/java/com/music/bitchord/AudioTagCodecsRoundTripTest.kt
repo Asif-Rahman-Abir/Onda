@@ -480,6 +480,22 @@ class AudioTagCodecsRoundTripTest {
                 sampleTags.copy(title = bigTitle),
             ),
         )
+
+        // 6. Corrupt APEv2 trailer (invalid version / oversized tag) MUST fail closed
+        val badApeFooter = ByteArray(32).apply {
+            "APETAGEX".toByteArray().copyInto(this, 0)
+            TagIo.writeLe32Bytes(this, 8, 9999) // invalid version
+            TagIo.writeLe32Bytes(this, 12, 32)
+        }
+        val badWv = File(dir, "bad_ape.wv").apply { writeBytes("wvpk".toByteArray() + ByteArray(64) + badApeFooter) }
+        assertTrue(!AudioTagCodecRegistry.resolve(badWv)!!.rewrite(badWv, File(dir, "bad_ape_out.wv"), sampleTags))
+
+        // 7. Matroska with unknown-size Cluster MUST fail closed (reader/writer symmetry)
+        val ebml = ebmlElem(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()), ByteArray(8))
+        val unknownSeg = byteArrayOf(0x18, 0x53.toByte(), 0x80.toByte(), 0x67, 0xFF.toByte())
+        val unknownCluster = byteArrayOf(0x1F, 0x43, 0xB6.toByte(), 0x75, 0xFF.toByte()) + ByteArray(64)
+        val unknownWebm = File(dir, "live.webm").apply { writeBytes(ebml + unknownSeg + unknownCluster) }
+        assertTrue(!AudioTagCodecRegistry.resolve(unknownWebm)!!.rewrite(unknownWebm, File(dir, "live_out.webm"), sampleTags))
     }
 
     @Test

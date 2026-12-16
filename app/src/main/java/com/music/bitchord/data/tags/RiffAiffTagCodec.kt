@@ -54,11 +54,8 @@ internal object WavTagCodec : AudioTagCodec {
 
                     when {
                         id == "id3 " || id == "ID3 " -> {
-                            if (size <= TagCodecLimits.MAX_METADATA_BYTES) {
-                                existingId3 = TagIo.readExact(input, size.toInt()) ?: return false
-                            } else {
-                                if (!TagIo.skipExact(input, size)) return false
-                            }
+                            if (size > TagCodecLimits.MAX_METADATA_BYTES) return false
+                            existingId3 = TagIo.readExact(input, size.toInt()) ?: return false
                             if (pad == 1L && pos + size < fileLen) TagIo.skipExact(input, 1L)
                         }
                         id == "LIST" && size >= 4L && size <= TagCodecLimits.MAX_METADATA_BYTES -> {
@@ -209,11 +206,8 @@ internal object AiffTagCodec : AudioTagCodec {
 
                     when (id) {
                         "ID3 ", "id3 " -> {
-                            if (size <= TagCodecLimits.MAX_METADATA_BYTES) {
-                                existingId3 = TagIo.readExact(input, size.toInt()) ?: return false
-                            } else {
-                                if (!TagIo.skipExact(input, size)) return false
-                            }
+                            if (size > TagCodecLimits.MAX_METADATA_BYTES) return false
+                            existingId3 = TagIo.readExact(input, size.toInt()) ?: return false
                             if (pad == 1L && pos + size < fileLen) TagIo.skipExact(input, 1L)
                         }
                         "NAME", "AUTH" -> {
