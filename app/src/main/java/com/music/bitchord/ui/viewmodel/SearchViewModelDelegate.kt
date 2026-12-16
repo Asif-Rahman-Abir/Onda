@@ -480,7 +480,7 @@ internal class SearchViewModelDelegate(
                     return@collectLatest
                 }
                 val result = YtMusicRepository.searchTypeahead(input).getOrNull()
-                if (_query.value != input) {
+                if (_query.value != input || searchSubmitted) {
                     _typeaheadResults.value = emptyList()
                     return@collectLatest
                 }

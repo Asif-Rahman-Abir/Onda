@@ -26,6 +26,7 @@ import com.music.bitchord.data.model.UserPlaylist
 import com.music.bitchord.ui.listenerCacheKey
 import com.music.bitchord.ui.listenerCacheKeysOf
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +63,8 @@ internal class AccountSessionViewModelDelegate(
 
     private val _channelsLoading = MutableStateFlow(false)
     val channelsLoading: StateFlow<Boolean> = _channelsLoading.asStateFlow()
+    private var channelsJob: Job? = null
+    private var channelsGeneration = 0L
 
     private val _selectedChannelKey = MutableStateFlow(
         authStore.activeSession?.activeProfileId ?: authStore.channelPageId ?: authStore.channelDataSyncId,
@@ -137,21 +140,23 @@ internal class AccountSessionViewModelDelegate(
 
     fun loadChannels(force: Boolean = false) {
         if (!signedInState.value) return
-        if (_channelsLoading.value) return
+        if (!force && _channelsLoading.value) return
         if (!force && _channels.value.isNotEmpty()) return
         val identity = listenerKey()
+        val generation = ++channelsGeneration
+        channelsJob?.cancel()
         _channelsLoading.value = true
-        scope.launch {
+        channelsJob = scope.launch {
             try {
                 YtMusicRepository.accountChannels()
                     .onSuccess {
-                        if (signedInState.value && identity == listenerKey()) {
+                        if (generation == channelsGeneration && signedInState.value && identity == listenerKey()) {
                             _channels.value = it
                             persistDetectedProfiles(it)
                         }
                     }
             } finally {
-                if (identity == listenerKey() || !signedInState.value) {
+                if (generation == channelsGeneration) {
                     _channelsLoading.value = false
                 }
             }
@@ -439,6 +444,11 @@ internal class AccountSessionViewModelDelegate(
 
     private fun clearListenerState(restoreCached: Boolean = false) {
         _account.value = null
+        channelsGeneration += 1
+        channelsJob?.cancel()
+        channelsJob = null
+        _channels.value = emptyList()
+        _channelsLoading.value = false
         cancelLikedSync()
         OnlineLikeCoordinator.resetForListenerChange()
         LikeState.clear()
@@ -486,6 +496,9 @@ internal class AccountSessionViewModelDelegate(
         signedInState.value = false
         _account.value = null
         Innertube.selectChannel(null, null)
+        channelsGeneration += 1
+        channelsJob?.cancel()
+        channelsJob = null
         _channels.value = emptyList()
         _channelsLoading.value = false
         _selectedChannelKey.value = null
