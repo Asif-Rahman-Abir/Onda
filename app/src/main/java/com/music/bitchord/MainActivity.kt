@@ -255,6 +255,10 @@ import com.music.bitchord.playback.QueueScreenUndo
 import com.music.bitchord.playback.removeQueueItemWithUndo
 import com.music.bitchord.playback.removeQueueEntriesWithUndo
 import com.music.bitchord.playback.clearUserQueueWithUndo
+import com.music.bitchord.playback.moveQueueItemSynchronized
+import com.music.bitchord.playback.syncPlaylistQueueDeletion
+import com.music.bitchord.playback.syncPlaylistQueueRemoval
+import com.music.bitchord.playback.syncPlaylistQueueReorder
 import com.music.bitchord.playback.undoQueueEdit
 import com.music.bitchord.playback.fromAutoplay
 import com.music.bitchord.playback.hasYouTubeOriginal
@@ -1811,6 +1815,7 @@ private fun BitChordApp(
                 }
                 // Cancel any armed crossfade/AutoPlay work and erase the old
                 // cold-start snapshot before the visible queue is replaced.
+                QueueShuffle.disableForNextQueue(resetsShuffle = true)
                 activeController.beginRadioQueue()
                 val currentIndex = activeController.currentMediaItemIndex
                 val currentItem = activeController.currentMediaItem
@@ -1904,65 +1909,63 @@ private fun BitChordApp(
     val addToQueue: (Song) -> Unit = { song ->
         scope.launch {
             if (refusedByHost()) return@launch
-            // The end of what the user queued, not the end of the queue: a song
-            // asked for by name outranks whatever AutoPlay lined up behind it.
-            controller?.let {
-                if (ListenTogether.state.value.inParty) {
-                    val upcoming = (it.mediaItemCount - (it.currentMediaItemIndex + 1)).coerceAtLeast(0)
-                    if (upcoming >= 25) {
-                        showQueueNotice(context.getString(R.string.party_queue_full, 25))
-                        return@launch
-                    }
-                }
-                val current = it.currentMediaItem?.toSong()
-                val timeline = player.queue.takeIf { q -> q.size == it.mediaItemCount }
-                    ?: (0 until it.mediaItemCount).map { idx -> it.getMediaItemAt(idx).toSong() }
-                val at = QueueCoordinator.findUserQueueInsertionIndex(
-                    timeline = timeline,
-                    currentIndex = it.currentMediaItemIndex,
-                    isNext = false,
-                )
-                val queued = song.copy(
-                    radioName = current?.radioName,
-                    playbackSource = current?.playbackSource ?: queueLabel,
-                    playbackSourceType = current?.playbackSourceType ?: PlaybackSourceType.QUEUE,
-                    playbackSourceId = current?.playbackSourceId,
-                ).asQueueEntry(QueueTier.USER_QUEUE)
-                it.addMediaItem(at, queued.toMediaItem())
-                recordOnlineQueueIntent(song)
-                showQueueNotice(context.getString(R.string.song_added_to_queue))
+            // Placed at the end of the active playlist/album, ahead of AutoPlay.
+            val c = controller
+            if (c == null || c.mediaItemCount == 0) {
+                play(listOf(song), 0)
+                return@launch
             }
+            val inParty = ListenTogether.state.value.inParty
+            if (inParty) {
+                val upcoming = (c.mediaItemCount - (c.currentMediaItemIndex + 1)).coerceAtLeast(0)
+                if (upcoming >= 25) {
+                    showQueueNotice(context.getString(R.string.party_queue_full, 25))
+                    return@launch
+                }
+            }
+            val at = QueueCoordinator.findUserQueueInsertionIndex(c, isNext = false)
+            val queued = song.copy(
+                radioName = null,
+                playbackSource = queueLabel,
+                playbackSourceType = PlaybackSourceType.QUEUE,
+                playbackSourceId = null,
+            ).asQueueEntry(if (inParty) QueueTier.USER_QUEUE else QueueTier.APPEND_QUEUE)
+            c.addMediaItem(at, queued.toMediaItem())
+            recordOnlineQueueIntent(song)
+            showQueueNotice(context.getString(R.string.song_added_to_queue))
         }
     }
     val playNext: (Song) -> Unit = { song ->
         scope.launch {
             if (refusedByHost()) return@launch
-            controller?.let {
-                if (ListenTogether.state.value.inParty) {
-                    val upcoming = (it.mediaItemCount - (it.currentMediaItemIndex + 1)).coerceAtLeast(0)
-                    if (upcoming >= 25) {
-                        showQueueNotice(context.getString(R.string.party_queue_full, 25))
-                        return@launch
-                    }
-                }
-                val current = it.currentMediaItem?.toSong()
-                val timeline = player.queue.takeIf { q -> q.size == it.mediaItemCount }
-                    ?: (0 until it.mediaItemCount).map { idx -> it.getMediaItemAt(idx).toSong() }
-                val at = QueueCoordinator.findUserQueueInsertionIndex(
-                    timeline = timeline,
-                    currentIndex = it.currentMediaItemIndex,
-                    isNext = true,
-                )
-                val queued = song.copy(
-                    radioName = current?.radioName,
-                    playbackSource = current?.playbackSource ?: queueLabel,
-                    playbackSourceType = current?.playbackSourceType ?: PlaybackSourceType.QUEUE,
-                    playbackSourceId = current?.playbackSourceId,
-                ).asQueueEntry(QueueTier.USER_QUEUE)
-                it.addMediaItem(at, queued.toMediaItem())
-                recordOnlineQueueIntent(song)
-                showQueueNotice(context.getString(R.string.song_will_play_next))
+            val c = controller
+            if (c == null || c.mediaItemCount == 0) {
+                play(listOf(song), 0)
+                return@launch
             }
+            if (ListenTogether.state.value.inParty) {
+                val upcoming = (c.mediaItemCount - (c.currentMediaItemIndex + 1)).coerceAtLeast(0)
+                if (upcoming >= 25) {
+                    showQueueNotice(context.getString(R.string.party_queue_full, 25))
+                    return@launch
+                }
+            }
+            val timeline = player.queue.takeIf { q -> q.size == c.mediaItemCount }
+                ?: (0 until c.mediaItemCount).map { idx -> c.getMediaItemAt(idx).toSong() }
+            val at = QueueCoordinator.findUserQueueInsertionIndex(
+                timeline = timeline,
+                currentIndex = c.currentMediaItemIndex,
+                isNext = true,
+            )
+            val queued = song.copy(
+                radioName = null,
+                playbackSource = queueLabel,
+                playbackSourceType = PlaybackSourceType.QUEUE,
+                playbackSourceId = null,
+            ).asQueueEntry(QueueTier.USER_QUEUE)
+            c.addMediaItem(at, queued.toMediaItem())
+            recordOnlineQueueIntent(song)
+            showQueueNotice(context.getString(R.string.song_will_play_next))
         }
     }
     val onSongSwipe: (Song) -> Unit = { song ->
@@ -2054,7 +2057,8 @@ private fun BitChordApp(
                     // never gets round to it.
                     play(songs, 0)
                 } else {
-                    val toAdd = if (ListenTogether.state.value.inParty) {
+                    val inParty = ListenTogether.state.value.inParty
+                    val toAdd = if (inParty) {
                         val upcoming = (c.mediaItemCount - (c.currentMediaItemIndex + 1)).coerceAtLeast(0)
                         val slotsLeft = (25 - upcoming).coerceAtLeast(0)
                         if (slotsLeft <= 0) {
@@ -2065,24 +2069,17 @@ private fun BitChordApp(
                     } else {
                         songs
                     }
-                    val timeline = player.queue.takeIf { q -> q.size == c.mediaItemCount }
-                        ?: (0 until c.mediaItemCount).map { idx -> c.getMediaItemAt(idx).toSong() }
-                    val at = QueueCoordinator.findUserQueueInsertionIndex(
-                        timeline = timeline,
-                        currentIndex = c.currentMediaItemIndex,
-                        isNext = next,
-                    )
-                    val current = c.currentMediaItem?.toSong()
+                    val at = QueueCoordinator.findUserQueueInsertionIndex(c, isNext = next)
+                    val targetTier = if (next || inParty) QueueTier.USER_QUEUE else QueueTier.APPEND_QUEUE
                     c.addMediaItems(
                         at,
                         toAdd.map {
                             it.copy(
-                                radioName = current?.radioName,
-                                playbackSource = current?.playbackSource ?: queueLabel,
-                                playbackSourceType = current?.playbackSourceType
-                                    ?: PlaybackSourceType.QUEUE,
-                                playbackSourceId = current?.playbackSourceId,
-                            ).asQueueEntry(QueueTier.USER_QUEUE).toMediaItem()
+                                radioName = null,
+                                playbackSource = queueLabel,
+                                playbackSourceType = PlaybackSourceType.QUEUE,
+                                playbackSourceId = null,
+                            ).asQueueEntry(targetTier).toMediaItem()
                         },
                     )
                     val message = context.resources.getQuantityString(
@@ -2180,7 +2177,7 @@ private fun BitChordApp(
                     playFrom(
                         listOf(song),
                         0,
-                        QueueSource(openedFileLabel, PlaybackSourceType.SHARED_LINK, song.localUri),
+                        QueueSource(openedFileLabel, PlaybackSourceType.QUEUE, null),
                     )
                     showNowPlaying = true
                 }
@@ -2434,6 +2431,14 @@ private fun BitChordApp(
                     } else startDownload(requested, null)
                     true
                 }
+                QueueBulkAction.PLAY_NEXT -> {
+                    playSongsNext(songs)
+                    true
+                }
+                QueueBulkAction.ADD_TO_QUEUE -> {
+                    addSongsToQueue(songs)
+                    true
+                }
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -2541,7 +2546,10 @@ private fun BitChordApp(
     // stuck without album/artist rows even after the ids come in. Keep it in
     // sync while it's showing this track.
     LaunchedEffect(playerSong) {
-        if (playerSong != null && songActions?.videoId == playerSong.videoId) {
+        if (playerSong != null &&
+            songActions?.videoId == playerSong.videoId &&
+            (!menuFromQueue || menuQueueIndex == player.queueIndex)
+        ) {
             songActions = playerSong
         }
     }
@@ -2739,8 +2747,7 @@ private fun BitChordApp(
             onQueueSwipeToQueue = { index, queueSong -> controller?.moveQueueEntryToUser(index, queueSong) ?: false },
             onQueueBulkAction = performQueueBulkAction,
             onQueueRemoveEntries = { entries ->
-                controller?.removeQueueEntriesWithUndo(entries)
-                Unit
+                controller?.removeQueueEntriesWithUndo(entries) ?: false
             },
             onQueueAddAllToPlaylist = { songs ->
                 scope.launch { performQueueBulkAction(songs, QueueBulkAction.PLAYLIST) }
@@ -2760,7 +2767,9 @@ private fun BitChordApp(
                     },
                 )
             },
-            onMoveInQueue = { from, to -> controller?.moveMediaItem(from, to) },
+            onMoveInQueue = { from, to ->
+                controller?.let { c -> scope.launch { c.moveQueueItemSynchronized(from, to) } }
+            },
             onQueueDragActiveChange = { active -> controller?.setQueueDragActive(active) },
             onQueueSongMenu = { timelineIndex, queueSong ->
                 menuFromQueue = true
@@ -2920,9 +2929,15 @@ private fun BitChordApp(
                 dismissPlayer()
             },
             onClearQueue = {
-                // Keep what's playing and context/autoplay; drop user-queued tracks.
+                // Keep what's playing, context, append queue, and autoplay; drop Play Next tracks.
                 controller?.let { c ->
-                    scope.launch { c.clearUserQueueWithUndo() }
+                    scope.launch { c.clearUserQueueWithUndo(QueueTier.USER_QUEUE) }
+                }
+            },
+            onClearAppendQueue = {
+                // Drop Add to Queue tracks while preserving Play Next, context, and autoplay.
+                controller?.let { c ->
+                    scope.launch { c.clearUserQueueWithUndo(QueueTier.APPEND_QUEUE) }
                 }
             },
         )
@@ -3252,8 +3267,8 @@ private fun BitChordApp(
                                             mediaPermissionLauncher.launch(mediaPermission)
                                         },
                                         onOpenFolderPicker = { showLocalFolderPicker = true },
-                                        playNext = playNext,
-                                        addToQueue = addToQueue,
+                                        playSongsNext = playSongsNext,
+                                        addSongsToQueue = addSongsToQueue,
                                         onOpenOfflinePlaylistPicker = { sel -> offlinePlaylistTarget = sel },
                                         playFrom = { songs, idx, src -> playFrom(songs, idx, src) },
                                         showQueueNotice = showQueueNotice,
@@ -3463,6 +3478,9 @@ private fun BitChordApp(
                                             onClearIfSame = { if (reorderTarget == reordering) reorderTarget = null },
                                             onClose = { reorderTarget = null },
                                             onNotice = showQueueNotice,
+                                            onReordered = { browseId, ordered ->
+                                                controller?.syncPlaylistQueueReorder(browseId, ordered.map { it.videoId })
+                                            },
                                         )
                                     }
                                 } else {
@@ -4550,6 +4568,13 @@ private fun BitChordApp(
                         queueSelectTarget = index to song
                     }
                 } else null,
+                onRemoveFromQueue = if (fromQueue && !controlsLocked && menuQueueIndex >= 0 && menuQueueIndex != player.queueIndex) {
+                    {
+                        val index = menuQueueIndex
+                        songActions = null
+                        controller?.let { c -> scope.launch { c.removeQueueItemWithUndo(index, song) } }
+                    }
+                } else null,
                 signedIn = signedIn,
                 localOnly = localOnly,
                 likeStatus = likeStatusOf(song),
@@ -4616,7 +4641,10 @@ private fun BitChordApp(
                 onRemoveFromPlaylist = editable?.let {
                     {
                         songActions = null
-                        viewModel.removeFromPlaylist(it.browseId, song)
+                        val targetBrowseId = it.browseId
+                        viewModel.removeFromPlaylist(targetBrowseId, song) {
+                            controller?.syncPlaylistQueueRemoval(targetBrowseId, song.videoId, song.setVideoId)
+                        }
                     }
                 } ?: detail?.browseId
                     ?.takeIf { !fromPlayer && song.localUri != null && OfflinePlaylists.isOfflinePlaylist(it) }
@@ -4624,6 +4652,7 @@ private fun BitChordApp(
                         {
                             songActions = null
                             OfflinePlaylists.remove(id, song)
+                            controller?.syncPlaylistQueueRemoval(id, song.videoId, song.setVideoId)
                         }
                     } ?: detail?.browseId
                     ?.takeIf { id -> !fromPlayer && localPlaylists.any { it.browseId == id } }
@@ -4632,6 +4661,7 @@ private fun BitChordApp(
                             songActions = null
                             com.music.bitchord.data.spotify.LocalPlaylistStore.removeSong(id, song)
                             viewModel.reloadLocalDetail(id)
+                            controller?.syncPlaylistQueueRemoval(id, song.videoId, song.setVideoId)
                         }
                     },
                 onRemoveFromCache = if (inCache) {
@@ -5654,7 +5684,9 @@ private fun BitChordApp(
                 onDelete = playlist?.let { p ->
                     {
                         browseActions = null
-                        viewModel.deletePlaylist(p)
+                        viewModel.deletePlaylist(p) {
+                            controller?.syncPlaylistQueueDeletion(p.browseId)
+                        }
                     }
                 } ?: offlineEditable?.let { p ->
                     {
@@ -5662,12 +5694,14 @@ private fun BitChordApp(
                         // Its page has nothing left to show; take it away too.
                         if (detail?.browseId == p.browseId) viewModel.closeDetail()
                         OfflinePlaylists.delete(p.browseId)
+                        controller?.syncPlaylistQueueDeletion(p.browseId)
                     }
                 } ?: importEditable?.let { p ->
                     {
                         browseActions = null
                         if (detail?.browseId == p.browseId) viewModel.closeDetail()
                         com.music.bitchord.data.spotify.LocalPlaylistStore.deletePlaylist(p.browseId)
+                        controller?.syncPlaylistQueueDeletion(p.browseId)
                     }
                 },
                 onDeleteDownload = target.downloadId?.let { id ->
@@ -5983,8 +6017,26 @@ private fun BitChordApp(
             onSongsDeleted = { deleted ->
                 val c = controller ?: return@LocalMusicEffectsAndDialogs
                 val ids = deleted.flatMap { listOfNotNull(it.videoId, it.localUri) }.toSet()
-                for (i in (c.mediaItemCount - 1) downTo 0) {
-                    if (c.getMediaItemAt(i).mediaId in ids) c.removeMediaItem(i)
+                val identities = ArrayList<com.music.bitchord.data.model.QueueEntryIdentity>()
+                val occurrences = HashMap<Pair<String, String?>, Int>()
+                for (i in 0 until c.mediaItemCount) {
+                    val item = c.getMediaItemAt(i)
+                    val entryId = item.mediaMetadata.extras?.getString(com.music.bitchord.playback.EXTRA_QUEUE_ENTRY_ID)
+                    val key = item.mediaId to entryId
+                    val occ = occurrences[key] ?: 0
+                    occurrences[key] = occ + 1
+                    if (item.mediaId in ids) {
+                        identities += com.music.bitchord.data.model.QueueEntryIdentity(item.mediaId, entryId, occ)
+                    }
+                }
+                if (identities.isNotEmpty()) {
+                    scope.launch {
+                        if (!c.removeQueueEntriesWithUndo(identities, recordUndo = false)) {
+                            for (i in (c.mediaItemCount - 1) downTo 0) {
+                                if (c.getMediaItemAt(i).mediaId in ids) c.removeMediaItem(i)
+                            }
+                        }
+                    }
                 }
             },
             onSongTagsUpdated = { updated ->
@@ -7511,6 +7563,7 @@ private fun DetailReorderContent(
     onClearIfSame: () -> Unit,
     onClose: () -> Unit,
     onNotice: (String) -> Unit,
+    onReordered: (String, List<Song>) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -7546,7 +7599,10 @@ private fun DetailReorderContent(
                             if (saved) R.string.playlist_reordered else R.string.reorder_failed,
                         ),
                     )
-                    if (saved) onClearIfSame()
+                    if (saved) {
+                        onReordered(reordering.effectiveBrowseId(), reordered)
+                        onClearIfSame()
+                    }
                 }
             } else if (com.music.bitchord.data.spotify.LocalPlaylistStore.isImportedPlaylist(reordering.playlistId)) {
                 onSetSaving(true)
@@ -7564,7 +7620,10 @@ private fun DetailReorderContent(
                             if (saved) R.string.playlist_reordered else R.string.reorder_failed,
                         ),
                     )
-                    if (saved) onClearIfSame()
+                    if (saved) {
+                        onReordered(reordering.effectiveBrowseId(), reordered)
+                        onClearIfSame()
+                    }
                 }
             } else {
                 onSetSaving(true)
@@ -7575,7 +7634,10 @@ private fun DetailReorderContent(
                             if (saved) R.string.playlist_reordered else R.string.reorder_failed,
                         ),
                     )
-                    if (saved) onClearIfSame()
+                    if (saved) {
+                        onReordered(reordering.effectiveBrowseId(), reordered)
+                        onClearIfSame()
+                    }
                 }
             }
         },

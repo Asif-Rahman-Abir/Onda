@@ -1981,4 +1981,5 @@
     <string name="drive_over_cellular">סנכרון בחבילת גלישה</string>
     <string name="drive_over_cellular_subtitle">כשכבוי, סנכרונים אוטומטיים ממתינים ל-Wi-Fi</string>
     <string name="radio">רדיו</string>
+    <string name="remove_from_queue">הסר מהתור</string>
 </resources>

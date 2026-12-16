@@ -1976,4 +1976,5 @@
     <string name="drive_over_cellular">मोबाइल डेटा पर सिंक करें</string>
     <string name="drive_over_cellular_subtitle">बंद होने पर, ऑटो सिंक Wi-Fi का इंतज़ार करते हैं</string>
     <string name="radio">रेडियो</string>
+    <string name="remove_from_queue">कतार से हटाएं</string>
 </resources>

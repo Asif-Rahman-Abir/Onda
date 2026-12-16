@@ -2028,4 +2028,5 @@
     <string name="drive_over_cellular">Синхронизировать по мобильной сети</string>
     <string name="drive_over_cellular_subtitle">Если выключено, автосинхронизация ждёт Wi-Fi</string>
     <string name="radio">Радио</string>
+    <string name="remove_from_queue">Удалить из очереди</string>
 </resources>

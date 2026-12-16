@@ -1017,11 +1017,12 @@ fun NowPlayingScreen(
      */
     onQueueDragActiveChange: (Boolean) -> Unit = {},
     onClearQueue: () -> Unit,
+    onClearAppendQueue: (() -> Unit)? = null,
     onQueueSongMenu: (Int, Song) -> Unit = { _, _ -> },
     onQueueSwipeToQueue: suspend (Int, Song) -> Boolean = { _, _ -> false },
     queueUndoNotice: @Composable (HazeState) -> Unit = {},
     onQueueBulkAction: suspend (List<Song>, QueueBulkAction) -> Boolean = { _, _ -> false },
-    onQueueRemoveEntries: suspend (List<QueueEntryIdentity>) -> Unit = {},
+    onQueueRemoveEntries: suspend (List<QueueEntryIdentity>) -> Boolean = { false },
     onQueueAddAllToPlaylist: (List<Song>) -> Unit = {},
     queueSelectTarget: Pair<Int, Song>? = null,
     onConsumeQueueSelect: () -> Unit = {},
@@ -1127,6 +1128,7 @@ fun NowPlayingScreen(
             onMoveInQueue = onMoveInQueue,
             onQueueDragActiveChange = onQueueDragActiveChange,
             onClearQueue = onClearQueue,
+            onClearAppendQueue = onClearAppendQueue,
             onQueueSongMenu = onQueueSongMenu,
             onQueueSwipeToQueue = onQueueSwipeToQueue,
             queueUndoNotice = queueUndoNotice,
@@ -1208,11 +1210,12 @@ private class NowPlayingArgs(
     val onMoveInQueue: (Int, Int) -> Unit,
     val onQueueDragActiveChange: (Boolean) -> Unit,
     val onClearQueue: () -> Unit,
+    val onClearAppendQueue: (() -> Unit)?,
     val onQueueSongMenu: (Int, Song) -> Unit,
     val onQueueSwipeToQueue: suspend (Int, Song) -> Boolean,
     val queueUndoNotice: @Composable (HazeState) -> Unit,
     val onQueueBulkAction: suspend (List<Song>, QueueBulkAction) -> Boolean,
-    val onQueueRemoveEntries: suspend (List<QueueEntryIdentity>) -> Unit,
+    val onQueueRemoveEntries: suspend (List<QueueEntryIdentity>) -> Boolean,
     val onQueueAddAllToPlaylist: (List<Song>) -> Unit,
     val queueSelectTarget: Pair<Int, Song>?,
     val onConsumeQueueSelect: () -> Unit,
@@ -2914,6 +2917,14 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                 }
             }
         }
+        val queueScrollAnchor = remember { QueueScrollAnchor() }
+        val activeQueueTrack = queue.getOrNull(queueIndex)
+        LaunchedEffect(activeQueueTrack?.queueEntryId, activeQueueTrack?.videoId, queueIndex) {
+            if (!queueOpen) {
+                queueScrollAnchor.initialized = false
+                queueScrollAnchor.nowPlayingKey = null
+            }
+        }
         val embeddedQueue: @Composable (Boolean, (Boolean) -> Unit) -> Unit = { active, onScroll ->
             InlineQueue(
                 queue = queue,
@@ -2927,10 +2938,12 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                 onRemove = onRemoveFromQueue,
                 onMove = onMoveInQueue,
                 onClear = onClearQueue,
+                onClearAppend = onClearAppendQueue,
                 onSongMenu = onQueueSongMenu,
                 onDragActiveChange = onQueueDragActiveChange,
                 onSwipeToQueue = onQueueSwipeToQueue,
                 gesturesEnabled = active && queueOpen && !lyricsOpen && !queueDragging,
+                scrollAnchor = queueScrollAnchor,
                 undoNotice = queueUndoNotice,
                 selection = queueSelection,
                 onBulkAction = onQueueBulkAction,
@@ -5184,10 +5197,12 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                     onRemove = onRemoveFromQueue,
                                     onMove = onMoveInQueue,
                                     onClear = onClearQueue,
+                                    onClearAppend = onClearAppendQueue,
                                     onSongMenu = onQueueSongMenu,
                                     onScrollingChange = { queueScrolling = it },
                                     onSwipeToQueue = onQueueSwipeToQueue,
                                     gesturesEnabled = queuePanelVisible && queueOpen && !queueDragging,
+                                    scrollAnchor = queueScrollAnchor,
                                     undoNotice = queueUndoNotice,
                                     selection = queueSelection,
                                     onBulkAction = onQueueBulkAction,

@@ -739,10 +739,21 @@ internal fun TvUpNext(
                     .focusable(),
             )
         } else {
-            val indexed = remember(upcoming) { upcoming.withIndex().toList() }
+            val keyed = remember(upcoming) {
+                val seen = HashMap<String, Int>()
+                val usedKeys = HashSet<String>()
+                upcoming.mapIndexed { idx, song ->
+                    val occ = seen.getOrDefault(song.videoId, 0).also { seen[song.videoId] = it + 1 }
+                    val base = song.queueEntryId ?: "${song.videoId}#$occ"
+                    var key = base
+                    var repeat = 1
+                    while (!usedKeys.add(key)) key = "$base~${repeat++}"
+                    Triple(idx, key, song)
+                }
+            }
             TvRow(
-                items = indexed,
-                key = { "${it.value.videoId}#${it.index}" },
+                items = keyed,
+                key = { it.second },
                 leading = 0.dp,
                 trailing = 19.dp,
                 spacing = 16.dp,
@@ -750,9 +761,9 @@ internal fun TvUpNext(
                 bottom = 5.dp,
             ) { i, entry ->
                 TvLockup(
-                    title = entry.value.title,
-                    subtitle = entry.value.artist,
-                    artworkUrl = entry.value.thumbnailUrl,
+                    title = entry.third.title,
+                    subtitle = entry.third.artist,
+                    artworkUrl = entry.third.thumbnailUrl,
                     width = 99.dp,
                     onClick = { onJump(currentIndex + 1 + i) },
                     modifier = if (i == 0) Modifier.focusRequester(firstCardFocus) else Modifier,

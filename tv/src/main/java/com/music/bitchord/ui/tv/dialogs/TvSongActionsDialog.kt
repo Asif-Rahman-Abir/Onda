@@ -58,6 +58,7 @@ import com.music.bitchord.playback.beginRadioQueue
 import com.music.bitchord.playback.commitRadioQueue
 import com.music.bitchord.playback.playSongs
 import com.music.bitchord.playback.toMediaItem
+import com.music.bitchord.playback.toSong
 import com.music.bitchord.ui.MainViewModel
 import com.music.bitchord.ui.tv.components.TvActivityIndicator
 import com.music.bitchord.ui.tv.components.TvArtwork
@@ -177,7 +178,30 @@ fun TvSongActionMenuDialog(
                     trailingIcon = Icons.AutoMirrored.Rounded.QueueMusic,
                     modifier = Modifier.tvInitialFocus(),
                     onClick = {
-                        mediaController?.let { it.addMediaItem(it.currentMediaItemIndex + 1, song.toMediaItem()) }
+                        mediaController?.let { controller ->
+                            scope.launch {
+                                if (controller.mediaItemCount == 0) {
+                                    controller.playSongs(listOf(song), 0)
+                                } else {
+                                    val timeline = (0 until controller.mediaItemCount)
+                                        .map { idx -> controller.getMediaItemAt(idx).toSong() }
+                                    val at = com.music.bitchord.playback.QueueCoordinator.findUserQueueInsertionIndex(
+                                        timeline = timeline,
+                                        currentIndex = controller.currentMediaItemIndex,
+                                        isNext = true,
+                                    )
+                                    val queued = with(com.music.bitchord.playback.QueueCoordinator) {
+                                        song.copy(
+                                            radioName = null,
+                                            playbackSource = "Queue",
+                                            playbackSourceType = com.music.bitchord.data.model.PlaybackSourceType.QUEUE,
+                                            playbackSourceId = null,
+                                        ).asQueueEntry(com.music.bitchord.data.model.QueueTier.USER_QUEUE)
+                                    }
+                                    controller.addMediaItem(at, queued.toMediaItem())
+                                }
+                            }
+                        }
                         onDismiss()
                     },
                 )
@@ -187,7 +211,30 @@ fun TvSongActionMenuDialog(
                     title = "Play Last",
                     trailingIcon = Icons.Rounded.PlaylistPlay,
                     onClick = {
-                        mediaController?.addMediaItem(song.toMediaItem())
+                        mediaController?.let { controller ->
+                            scope.launch {
+                                if (controller.mediaItemCount == 0) {
+                                    controller.playSongs(listOf(song), 0)
+                                } else {
+                                    val timeline = (0 until controller.mediaItemCount)
+                                        .map { idx -> controller.getMediaItemAt(idx).toSong() }
+                                    val at = com.music.bitchord.playback.QueueCoordinator.findUserQueueInsertionIndex(
+                                        timeline = timeline,
+                                        currentIndex = controller.currentMediaItemIndex,
+                                        isNext = false,
+                                    )
+                                    val queued = with(com.music.bitchord.playback.QueueCoordinator) {
+                                        song.copy(
+                                            radioName = null,
+                                            playbackSource = "Queue",
+                                            playbackSourceType = com.music.bitchord.data.model.PlaybackSourceType.QUEUE,
+                                            playbackSourceId = null,
+                                        ).asQueueEntry(com.music.bitchord.data.model.QueueTier.APPEND_QUEUE)
+                                    }
+                                    controller.addMediaItem(at, queued.toMediaItem())
+                                }
+                            }
+                        }
                         onDismiss()
                     },
                 )
@@ -286,12 +333,15 @@ private suspend fun MediaController.startStation(song: Song) {
     val related = YtMusicRepository.radio(song.videoId).getOrNull()
         ?.filterNot { it.videoId == song.videoId }
         ?: return
+    com.music.bitchord.playback.QueueShuffle.disableForNextQueue(resetsShuffle = true)
     beginRadioQueue()
     val index = currentMediaItemIndex
     if (index >= 0 && currentMediaItem?.mediaId == song.videoId) {
-        if (index + 1 < mediaItemCount) removeMediaItems(index + 1, mediaItemCount)
+        // Insert station before removing old tail so AutoPlay doesn't trigger twice on an empty tail.
+        addMediaItems(index + 1, related.map { it.toMediaItem() })
+        val oldTail = index + 1 + related.size
+        if (oldTail < mediaItemCount) removeMediaItems(oldTail, mediaItemCount)
         if (index > 0) removeMediaItems(0, index)
-        addMediaItems(1, related.map { it.toMediaItem() })
     } else {
         playSongs(listOf(song) + related, 0)
     }

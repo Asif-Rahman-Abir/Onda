@@ -31,6 +31,7 @@ import com.music.bitchord.playback.queue.savePlaybackState
 import com.music.bitchord.playback.queue.scheduleBoundedContextTopUp
 import com.music.bitchord.playback.queue.syncBoundedContextCursor
 import com.music.bitchord.playback.queueHistoryTrimCount
+import com.music.bitchord.data.model.isManualQueue
 import com.music.bitchord.playback.queueTier
 import com.music.bitchord.playback.recovery.PlaybackErrorRecovery
 import com.music.bitchord.playback.rotateExpiredHistory
@@ -252,7 +253,7 @@ internal class TrackChangeDispatcher(host: TrackChangeDispatcherHost) : TrackCha
             } else if (
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
                 prevPlayedMs < SessionTasteFeedback.EARLY_SKIP_THRESHOLD_MS &&
-                prevSong.queueTier != com.music.bitchord.data.model.QueueTier.USER_QUEUE
+                !prevSong.queueTier.isManualQueue()
             ) {
                 if (SessionTasteFeedback.recordEarlySkip(prevSong)) {
                     val cooledArtist = SessionTasteFeedback.primaryArtistKey(prevSong)

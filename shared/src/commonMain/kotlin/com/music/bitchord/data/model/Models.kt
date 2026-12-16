@@ -2,13 +2,18 @@ package com.music.bitchord.data.model
 
 /** Tier of an item in the playback queue. */
 enum class QueueTier {
-    /** Explicitly queued by user ("Play Next", "Add to Queue", or preserved user queue). */
+    /** Explicitly queued by user to play next ("Play Next"). */
     USER_QUEUE,
     /** Part of the active Album, Playlist, or Artist collection context. */
     CONTEXT,
-    /** Dynamically generated radio recommendations appended when context/user queue ends. */
+    /** Explicitly added to the end of the current playlist/album ("Add to Queue"), before AutoPlay. */
+    APPEND_QUEUE,
+    /** Dynamically generated radio recommendations appended when context and manual queues end. */
     AUTOPLAY,
 }
+
+/** True when this tier is a listener-queued entry (either Play Next or Add to Queue). */
+fun QueueTier.isManualQueue(): Boolean = this == QueueTier.USER_QUEUE || this == QueueTier.APPEND_QUEUE
 
 /** Identity of one occurrence in a live queue, independent of its timeline index. */
 data class QueueEntryIdentity(

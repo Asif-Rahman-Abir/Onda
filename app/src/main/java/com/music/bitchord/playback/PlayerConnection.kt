@@ -436,19 +436,63 @@ suspend fun MediaController.removeQueueItemWithUndo(index: Int, song: Song): Boo
         ),
     )
 
-suspend fun MediaController.removeQueueEntriesWithUndo(entries: List<QueueEntryIdentity>): Boolean {
+suspend fun MediaController.removeQueueEntriesWithUndo(
+    entries: List<QueueEntryIdentity>,
+    recordUndo: Boolean = true,
+): Boolean {
     if (entries.isEmpty()) return false
     val args = Bundle().apply {
         putStringArrayList(EXTRA_QUEUE_BULK_MEDIA_IDS, ArrayList(entries.map { it.mediaId }))
         putStringArrayList(EXTRA_QUEUE_BULK_ENTRY_IDS, ArrayList(entries.map { it.queueEntryId.orEmpty() }))
         putBooleanArray(EXTRA_QUEUE_BULK_ENTRY_ID_PRESENT, entries.map { it.queueEntryId != null }.toBooleanArray())
         putIntArray(EXTRA_QUEUE_BULK_OCCURRENCES, entries.map { it.occurrence }.toIntArray())
+        if (!recordUndo) putBoolean(EXTRA_QUEUE_NO_UNDO, true)
     }
     return acknowledgedQueueEdit(ACTION_QUEUE_REMOVE_ENTRIES_WITH_UNDO, args)
 }
 
-suspend fun MediaController.clearUserQueueWithUndo(): Boolean =
-    acknowledgedQueueEdit(ACTION_QUEUE_CLEAR_WITH_UNDO, Bundle.EMPTY)
+suspend fun MediaController.clearUserQueueWithUndo(tier: QueueTier? = null): Boolean =
+    acknowledgedQueueEdit(
+        ACTION_QUEUE_CLEAR_WITH_UNDO,
+        if (tier != null) bundleOf(EXTRA_QUEUE_CLEAR_TIER to tier.name) else Bundle.EMPTY,
+    )
+
+suspend fun MediaController.moveQueueItemSynchronized(from: Int, to: Int): Boolean =
+    acknowledgedQueueEdit(
+        ACTION_QUEUE_MOVE_ITEM,
+        bundleOf(EXTRA_QUEUE_MOVE_FROM to from, EXTRA_QUEUE_MOVE_TO to to),
+    )
+
+fun MediaController.syncPlaylistQueueRemoval(browseId: String, videoId: String, setVideoId: String?) {
+    sendCustomCommand(
+        SessionCommand(ACTION_SYNC_PLAYLIST_QUEUE_EDIT, Bundle.EMPTY),
+        bundleOf(
+            EXTRA_PLAYLIST_SYNC_BROWSE_ID to browseId,
+            EXTRA_PLAYLIST_SYNC_KIND to "REMOVE",
+            EXTRA_PLAYLIST_SYNC_REMOVED_VIDEO_ID to videoId,
+            EXTRA_PLAYLIST_SYNC_REMOVED_SET_ID to setVideoId,
+        ),
+    )
+}
+
+fun MediaController.syncPlaylistQueueDeletion(browseId: String) {
+    sendCustomCommand(
+        SessionCommand(ACTION_SYNC_PLAYLIST_QUEUE_EDIT, Bundle.EMPTY),
+        bundleOf(
+            EXTRA_PLAYLIST_SYNC_BROWSE_ID to browseId,
+            EXTRA_PLAYLIST_SYNC_KIND to "DELETE",
+        ),
+    )
+}
+
+fun MediaController.syncPlaylistQueueReorder(browseId: String, orderedVideoIds: List<String>) {
+    val args = Bundle().apply {
+        putString(EXTRA_PLAYLIST_SYNC_BROWSE_ID, browseId)
+        putString(EXTRA_PLAYLIST_SYNC_KIND, "REORDER")
+        putStringArrayList(EXTRA_PLAYLIST_SYNC_ORDERED_IDS, ArrayList(orderedVideoIds))
+    }
+    sendCustomCommand(SessionCommand(ACTION_SYNC_PLAYLIST_QUEUE_EDIT, Bundle.EMPTY), args)
+}
 
 suspend fun MediaController.undoQueueEdit(token: String): Boolean =
     acknowledgedQueueEdit(ACTION_QUEUE_UNDO, bundleOf(EXTRA_QUEUE_UNDO_TOKEN to token))
@@ -649,6 +693,7 @@ fun MediaItem.toSong() = Song(
         ?.let { runCatching { PlaybackSourceType.valueOf(it) }.getOrNull() },
     playbackSourceId = mediaMetadata.extras?.getString(EXTRA_PLAYBACK_SOURCE_ID),
     localUri = mediaMetadata.extras?.getString(EXTRA_LOCAL_URI),
+    downloadFormat = mediaMetadata.extras?.getString(EXTRA_DOWNLOAD_FORMAT),
     localPath = mediaMetadata.extras?.getString(EXTRA_LOCAL_PATH),
     clipStartMs = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_CLIP_START_MS) }?.getLong(EXTRA_CLIP_START_MS),
     clipEndMs = mediaMetadata.extras?.takeIf { it.containsKey(EXTRA_CLIP_END_MS) }?.getLong(EXTRA_CLIP_END_MS),
@@ -668,6 +713,7 @@ val MediaItem.queueTier: QueueTier
         val tierFromExtras = when (mediaMetadata.extras?.getString(EXTRA_QUEUE_TIER)) {
             "USER_QUEUE" -> QueueTier.USER_QUEUE
             "CONTEXT" -> QueueTier.CONTEXT
+            "APPEND_QUEUE" -> QueueTier.APPEND_QUEUE
             "AUTOPLAY" -> QueueTier.AUTOPLAY
             else -> if (mediaMetadata.extras?.getBoolean(EXTRA_FROM_AUTOPLAY) == true) {
                 QueueTier.AUTOPLAY
@@ -710,12 +756,13 @@ val MediaItem.canonicalIndex: Int?
 private const val EXTRA_FROM_AUTOPLAY = "bitchord.fromAutoplay"
 
 /** @see Song.radioName */
-private const val EXTRA_RADIO_NAME = "bitchord.radioName"
+internal const val EXTRA_RADIO_NAME = "bitchord.radioName"
 
 /** @see Song.playbackSource */
-private const val EXTRA_PLAYBACK_SOURCE = "bitchord.playbackSource"
-private const val EXTRA_PLAYBACK_SOURCE_TYPE = "bitchord.playbackSourceType"
-private const val EXTRA_PLAYBACK_SOURCE_ID = "bitchord.playbackSourceId"
+internal const val EXTRA_PLAYBACK_SOURCE = "bitchord.playbackSource"
+internal const val EXTRA_PLAYBACK_SOURCE_TYPE = "bitchord.playbackSourceType"
+internal const val EXTRA_PLAYBACK_SOURCE_ID = "bitchord.playbackSourceId"
+internal const val EXTRA_DOWNLOAD_FORMAT = "bitchord.downloadFormat"
 
 /**
  * The artist and album pages this track hangs under, when they are known.
@@ -1000,10 +1047,10 @@ fun Song.toMediaItem(): MediaItem {
             // depends on.
             .apply {
                 if (queueTier != QueueTier.CONTEXT || queueEntryId != null || fromAutoplay ||
-                    offlineUri != null || durationText != null ||
+                    offlineUri != null || downloadFormat != null || durationText != null ||
                     artistId != null || albumId != null || setVideoId != null ||
                     isExplicit != null || isVideo || isVideoOrigin || radioName != null ||
-                    sourceQuality != null ||
+                    sourceQuality != null || sourceHiRes ||
                     playbackSource != null || playbackSourceType != null || playbackSourceId != null ||
                     clipStartMs != null || clipEndMs != null
                 ) {
@@ -1017,6 +1064,7 @@ fun Song.toMediaItem(): MediaItem {
                             EXTRA_PLAYBACK_SOURCE_TYPE to playbackSourceType?.name,
                             EXTRA_PLAYBACK_SOURCE_ID to playbackSourceId,
                             EXTRA_LOCAL_URI to offlineUri,
+                            EXTRA_DOWNLOAD_FORMAT to downloadFormat,
                             EXTRA_LOCAL_PATH to localPath,
                             EXTRA_DURATION to durationText,
                             EXTRA_ARTIST_ID to artistId,

@@ -1977,4 +1977,5 @@
     <string name="drive_over_cellular">Synchroniser via les données mobiles</string>
     <string name="drive_over_cellular_subtitle">Désactivé, les synchronisations automatiques attendent le Wi-Fi</string>
     <string name="radio">Radio</string>
+    <string name="remove_from_queue">Retirer de la file d\'attente</string>
 </resources>

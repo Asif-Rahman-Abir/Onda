@@ -10,6 +10,7 @@ data class BoundedContextPlan(
     val current: Song,
     val userQueue: List<Song>,
     val contextUpcoming: List<QueueWindowEntry>,
+    val appendQueue: List<Song> = emptyList(),
     val autoplay: List<Song>,
     val contextTrulyExhausted: Boolean,
     val continuationPending: Boolean,
@@ -17,7 +18,7 @@ data class BoundedContextPlan(
     val repeatAll: Boolean,
 ) {
     fun materializedSongs(): List<Song> = buildList(
-        history.size + 1 + userQueue.size + contextUpcoming.size + autoplay.size,
+        history.size + 1 + userQueue.size + contextUpcoming.size + appendQueue.size + autoplay.size,
     ) {
         addAll(history)
         add(current)
@@ -27,6 +28,7 @@ data class BoundedContextPlan(
                 add(if (song.queueTier == QueueTier.CONTEXT) song else song.copy(queueTier = QueueTier.CONTEXT))
             }
         }
+        addAll(appendQueue)
         addAll(autoplay)
     }
 }
@@ -40,6 +42,7 @@ object BoundedQueuePlanner {
         selectedIndex: Int,
         queueWindow: QueueWindow,
         preservedUserQueue: List<Song> = emptyList(),
+        preservedAppendQueue: List<Song> = emptyList(),
         existingAutoplay: List<Song> = emptyList(),
         repeatAll: Boolean = false,
     ): BoundedContextPlan {
@@ -71,6 +74,7 @@ object BoundedQueuePlanner {
             current = canonical[selectedIndex].asContext(),
             userQueue = preservedUserQueue.map { it.asUserQueue() },
             contextUpcoming = upcoming,
+            appendQueue = preservedAppendQueue.map { it.asAppendQueue() },
             autoplay = existingAutoplay.map { it.asAutoplay() },
             contextTrulyExhausted = upcoming.isEmpty() && state.isTerminal() && !repeatAll,
             continuationPending = state.isPending(),
@@ -155,6 +159,9 @@ object BoundedQueuePlanner {
 
     private fun Song.asUserQueue(): Song =
         if (queueTier == QueueTier.USER_QUEUE) this else copy(queueTier = QueueTier.USER_QUEUE)
+
+    private fun Song.asAppendQueue(): Song =
+        if (queueTier == QueueTier.APPEND_QUEUE) this else copy(queueTier = QueueTier.APPEND_QUEUE)
 
     private fun Song.asAutoplay(): Song =
         if (queueTier == QueueTier.AUTOPLAY) this else copy(queueTier = QueueTier.AUTOPLAY)

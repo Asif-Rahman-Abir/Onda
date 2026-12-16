@@ -1981,4 +1981,5 @@
     <string name="drive_over_cellular">Sincronizar usando dados móveis</string>
     <string name="drive_over_cellular_subtitle">Quando desativado, as sincronizações automáticas aguardam o Wi-Fi</string>
     <string name="radio">Rádio</string>
+    <string name="remove_from_queue">Remover da fila</string>
 </resources>

@@ -1943,4 +1943,5 @@
     <string name="drive_over_cellular">使用移动数据同步</string>
     <string name="drive_over_cellular_subtitle">关闭时，自动同步会等待 Wi-Fi</string>
     <string name="radio">电台</string>
+    <string name="remove_from_queue">从播放队列中移除</string>
 </resources>

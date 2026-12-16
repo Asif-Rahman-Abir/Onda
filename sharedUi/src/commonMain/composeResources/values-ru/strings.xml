@@ -98,6 +98,7 @@
     <string name="more">Ещё</string>
     <string name="next_from">Далее из: %1$s</string>
     <string name="next_in_queue">Следующая в очереди</string>
+    <string name="added_to_queue">Добавлено в очередь</string>
     <string name="no_lyrics_for_track">Для этого трека нет текста</string>
     <string name="no_lyrics_found">Текст не найден</string>
     <string name="now_playing">Сейчас играет</string>
