@@ -34,6 +34,8 @@ data class ExtraTagPayload(
     val coverArt: CoverArtSpec? = null,
     val replaceCover: Boolean = false,
     val ensureSidx: Boolean = false,
+    /** When true, only non-blank/non-null fields in [EditableTags] replace existing atoms (preserves upstream provider tags). */
+    val preserveBlankTags: Boolean = false,
 )
 
 enum class TagWriteFailureReason {

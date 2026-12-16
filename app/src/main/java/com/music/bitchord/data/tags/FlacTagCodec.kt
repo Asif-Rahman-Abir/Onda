@@ -148,13 +148,33 @@ internal object FlacTagCodec : AudioTagCodec {
         tags: EditableTags?,
         extras: ExtraTagPayload = ExtraTagPayload(),
     ): List<Pair<String, String>> {
-        val clearYear = tags != null && tags.year.isBlank()
+        val clearYear = tags != null && !extras.preserveBlankTags && tags.year.isBlank()
         val dropPlainLyrics = !extras.plainLyrics.isNullOrBlank()
         val dropWordLyrics = !extras.wordLyrics.isNullOrBlank()
         val wordKey = WORD_LYRICS_FIELD.uppercase(Locale.ROOT)
+        val droppedBasicKeys: Set<String> = when {
+            tags == null -> emptySet()
+            !extras.preserveBlankTags -> REPLACED_KEYS
+            else -> buildSet {
+                if (tags.title.isNotBlank()) add("TITLE")
+                if (tags.artist.isNotBlank()) add("ARTIST")
+                if (tags.album.isNotBlank()) add("ALBUM")
+                if (tags.albumArtist.isNotBlank()) {
+                    add("ALBUMARTIST")
+                    add("ALBUM ARTIST")
+                }
+                if (tags.trackNumber != null) add("TRACKNUMBER")
+                if (tags.discNumber != null) add("DISCNUMBER")
+                if (tags.genre.isNotBlank()) add("GENRE")
+                if (tags.year.isNotBlank()) {
+                    add("DATE")
+                    add("YEAR")
+                }
+            }
+        }
         val preserved = existing.filterTo(ArrayList(existing.size + 10)) { (k, _) ->
             val upper = k.uppercase(Locale.ROOT)
-            val dropBasic = tags != null && (upper in REPLACED_KEYS || (clearYear && upper == "ORIGINALDATE"))
+            val dropBasic = upper in droppedBasicKeys || (clearYear && upper == "ORIGINALDATE")
             val dropLyrics = (dropPlainLyrics && upper == "LYRICS") || (dropWordLyrics && upper == wordKey)
             !dropBasic && !dropLyrics
         }

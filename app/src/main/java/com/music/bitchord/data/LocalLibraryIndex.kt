@@ -382,7 +382,8 @@ internal object LocalLibraryIndex {
     suspend fun removeSongsByUris(context: Context, uris: Set<String>): List<String> = withContext(Dispatchers.IO) {
         if (uris.isEmpty()) return@withContext emptyList()
         val appContext = context.applicationContext
-        val removedCovers = ArrayList<String>()
+        val removedCovers = LinkedHashSet<String>()
+        val removedSettingsKeys = LinkedHashSet<String>(uris)
         lock.withLock {
             if (mutableClearing.value) return@withLock
             val before = mutableSongs.value
@@ -393,6 +394,8 @@ internal object LocalLibraryIndex {
                     s.videoId in uris
                 if (hit) {
                     s.thumbnailUrl?.takeIf(String::isNotBlank)?.let(removedCovers::add)
+                    s.localUri?.takeIf(String::isNotBlank)?.let(removedSettingsKeys::add)
+                    s.videoId.takeIf(String::isNotBlank)?.let(removedSettingsKeys::add)
                 } else {
                     after.add(s)
                 }
@@ -402,11 +405,19 @@ internal object LocalLibraryIndex {
                 LocalGroups.clearCaches()
             }
             val saved = read(appContext) ?: return@withLock
-            val nextEntries = saved.entries.filterNot { entry ->
+            val nextEntries = ArrayList<CachedEntry>(saved.entries.size)
+            for (entry in saved.entries) {
                 val s = entry.song
-                (s.localUri != null && s.localUri in uris) ||
+                val hit = (s.localUri != null && s.localUri in uris) ||
                     (s.localPath != null && s.localPath in uris) ||
                     s.videoId in uris
+                if (hit) {
+                    s.thumbnailUrl?.takeIf(String::isNotBlank)?.let(removedCovers::add)
+                    s.localUri?.takeIf(String::isNotBlank)?.let(removedSettingsKeys::add)
+                    s.videoId.takeIf(String::isNotBlank)?.let(removedSettingsKeys::add)
+                } else {
+                    nextEntries.add(entry)
+                }
             }
             if (nextEntries.size == saved.entries.size) return@withLock
             val nextExpansion = saved.cueExpansion?.let { plan ->
@@ -424,7 +435,9 @@ internal object LocalLibraryIndex {
             }
             schedulePersistIndex(appContext, saved.copy(entries = nextEntries, cueExpansion = nextExpansion))
         }
-        removedCovers
+        AppSettings.removeLocalTagOverrides(removedSettingsKeys)
+        removedSettingsKeys.forEach { AppSettings.removeIgnoredLocalSongUri(it) }
+        removedCovers.toList()
     }
 
     /** Hides [songs] from Local Music without deleting audio files; survives rescans. */
@@ -887,7 +900,8 @@ internal object LocalLibraryIndex {
             delay(MUTATION_PERSIST_DEBOUNCE_MS)
             lock.withLock {
                 if (pendingSave !== saved || mutableClearing.value) return@withLock
-                persistIndex(appContext, saved)
+                debouncedPersistJob = null
+                persistIndexInternal(appContext, saved, cancelDebounced = false) { !mutableClearing.value }
             }
         }
     }
@@ -900,7 +914,7 @@ internal object LocalLibraryIndex {
             debouncedPersistJob = null
             val pending = pendingSave ?: return@withLock
             if (!mutableClearing.value) {
-                persistIndex(appContext, pending)
+                persistIndexInternal(appContext, pending, cancelDebounced = false) { !mutableClearing.value }
             }
         }
     }
@@ -913,10 +927,25 @@ internal object LocalLibraryIndex {
     }
 
     /** Called while holding [lock]. Keep the prepared view and retry the write without rescanning. */
-    private fun persistIndex(context: Context, saved: SavedV2, canCommit: () -> Boolean = { !mutableClearing.value }) {
+    private fun persistIndex(
+        context: Context,
+        saved: SavedV2,
+        canCommit: () -> Boolean = { !mutableClearing.value },
+    ) {
+        persistIndexInternal(context, saved, cancelDebounced = true, canCommit = canCommit)
+    }
+
+    private fun persistIndexInternal(
+        context: Context,
+        saved: SavedV2,
+        cancelDebounced: Boolean,
+        canCommit: () -> Boolean,
+    ) {
         if (!canCommit()) return
-        debouncedPersistJob?.cancel()
-        debouncedPersistJob = null
+        if (cancelDebounced) {
+            debouncedPersistJob?.cancel()
+            debouncedPersistJob = null
+        }
         saveRetry?.cancel()
         pendingSave = saved
         if (writeDisk(context, saved, canCommit = canCommit)) {

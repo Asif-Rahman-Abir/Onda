@@ -330,7 +330,20 @@ object EmbeddedLyrics {
         while (pos < segEnd && ++count <= 65_536) {
             val id = readReaderElementId(reader, pos) ?: break
             val sz = readReaderVintSize(reader, pos + id.width) ?: break
-            if (sz.isUnknown) break
+            if (sz.isUnknown) {
+                // Live-remux WebM streams can carry an unknown-size Cluster with Tags appended at
+                // EOF (e.g. WebmTagger fallback). Tail-scan up to 1 MB at EOF so offline lyrics work.
+                val tailLen = minOf(segEnd - pos, MATROSKA_UNKNOWN_CLUSTER_TAIL_BYTES).toInt()
+                if (tailLen > 0) {
+                    val tail = readExact(reader, segEnd - tailLen, tailLen)
+                    if (tail != null) {
+                        val word = matroskaFindTag(tail, WORD_LYRICS_FIELD)
+                        if (word != null) return word
+                        if (plain == null) plain = matroskaFindTag(tail, "LYRICS")
+                    }
+                }
+                break
+            }
             val contentStart = pos + id.width + sz.width
             val elemEnd = contentStart + sz.value
             if (elemEnd > segEnd) break
@@ -376,6 +389,10 @@ object EmbeddedLyrics {
             val hdr = readExact(reader, pos, 27) ?: return null
             if (!hdr.startsWith(OGG_MAGIC)) return null
             val segCount = hdr[26].toInt() and 0xFF
+            if (segCount == 0) {
+                pos += 27L
+                continue
+            }
             val lacing = readExact(reader, pos + 27L, segCount) ?: return null
             var payloadOff = pos + 27L + segCount
             var pageBytes = 0L
@@ -801,6 +818,7 @@ object EmbeddedLyrics {
     }
 
     private const val FLAC_VORBIS_COMMENT = 4
+    private const val MATROSKA_UNKNOWN_CLUSTER_TAIL_BYTES = 1L * 1024 * 1024
     private const val ID_EBML = 0x1A45DFA3L
     private const val ID_SEGMENT = 0x18538067L
     private const val ID_TAGS = 0x1254C367L

@@ -78,8 +78,10 @@ object OfflinePlaylists {
     private var dismissedCollectorJob: Job? = null
     private val pendingMutations = ArrayList<(List<OfflinePlaylist>) -> List<OfflinePlaylist>>()
     private val pendingDismissedAdds = HashSet<String>()
+    private val pendingCoversToDelete = ArrayList<String>()
     private var dismissedSources: Set<String> = emptySet()
     private val _dismissedSourcesFlow = MutableStateFlow<Set<String>>(emptySet())
+    private const val MAX_PENDING_PRELOAD_MUTATIONS = 256
 
     /** Set by [init] to the app's own wording for the built-in playlist. */
     private var likedTitle = "Liked songs"
@@ -110,22 +112,26 @@ object OfflinePlaylists {
             val dismissedBaseline: Set<String>
             val hadPendingMutations: Boolean
             val hadPendingDismissed: Boolean
+            val coversToDelete: List<String>
             synchronized(lock) {
                 if (loadGeneration != gen) return@launch
                 prefs = store
+                var merged = ensureLikedFirst(diskPlaylists)
+                hadPendingMutations = pendingMutations.isNotEmpty()
+                for (op in pendingMutations) merged = op(merged)
+                pendingMutations.clear()
                 hadPendingDismissed = pendingDismissedAdds.isNotEmpty()
                 dismissedSources = diskDismissed + pendingDismissedAdds
                 pendingDismissedAdds.clear()
                 _dismissedSourcesFlow.value = dismissedSources
                 dismissedBaseline = dismissedSources
-                var merged = ensureLikedFirst(diskPlaylists)
-                hadPendingMutations = pendingMutations.isNotEmpty()
-                for (op in pendingMutations) merged = op(merged)
-                pendingMutations.clear()
+                coversToDelete = pendingCoversToDelete.toList()
+                pendingCoversToDelete.clear()
                 loadedFromDisk = true
                 publish(merged)
                 baseline = _playlists.value
             }
+            coversToDelete.forEach { runCatching { java.io.File(it).delete() } }
             if (hadPendingDismissed) persistDismissedSources(store, dismissedBaseline)
             if (hadPendingMutations) persist(store, baseline)
             val collector = io.launch {
@@ -189,22 +195,26 @@ object OfflinePlaylists {
             val dismissedBaseline: Set<String>
             val hadPending: Boolean
             val hadPendingDismissed: Boolean
+            val coversToDelete: List<String>
             synchronized(lock) {
                 if (loadGeneration != gen) return@launch
                 prefs = testPrefs
+                var merged = ensureLikedFirst(diskPlaylists)
+                hadPending = pendingMutations.isNotEmpty()
+                for (op in pendingMutations) merged = op(merged)
+                pendingMutations.clear()
                 hadPendingDismissed = pendingDismissedAdds.isNotEmpty()
                 dismissedSources = diskDismissed + pendingDismissedAdds
                 pendingDismissedAdds.clear()
                 _dismissedSourcesFlow.value = dismissedSources
                 dismissedBaseline = dismissedSources
-                var merged = ensureLikedFirst(diskPlaylists)
-                hadPending = pendingMutations.isNotEmpty()
-                for (op in pendingMutations) merged = op(merged)
-                pendingMutations.clear()
+                coversToDelete = pendingCoversToDelete.toList()
+                pendingCoversToDelete.clear()
                 loadedFromDisk = true
                 publish(merged)
                 baseline = _playlists.value
             }
+            coversToDelete.forEach { runCatching { java.io.File(it).delete() } }
             if (hadPendingDismissed) persistDismissedSources(testPrefs, dismissedBaseline)
             if (hadPending) persist(testPrefs, baseline)
         }
@@ -397,8 +407,22 @@ object OfflinePlaylists {
                     _dismissedSourcesFlow.value = dismissedSources
                 }
             }
-            val op: (List<OfflinePlaylist>) -> List<OfflinePlaylist> = { list -> list.filterNot { it.id == id } }
-            if (initStarted && !loadedFromDisk) pendingMutations.add(op)
+            val op: (List<OfflinePlaylist>) -> List<OfflinePlaylist> = { list ->
+                val victim = list.firstOrNull { it.id == id }
+                // When replayed against disk playlists after cold-start load, also dismiss sourceKey
+                // and schedule orphaned custom cover deletion for playlists that weren't in memory yet.
+                victim?.sourceKey?.takeIf(String::isNotBlank)?.let { s ->
+                    dismissedSources = dismissedSources + s
+                    if (!loadedFromDisk) pendingDismissedAdds.add(s)
+                }
+                victim?.customCoverPath?.takeIf(String::isNotBlank)?.let { path ->
+                    if (!loadedFromDisk && path != coverToDelete) pendingCoversToDelete.add(path)
+                }
+                list.filterNot { it.id == id }
+            }
+            if (!loadedFromDisk && pendingMutations.size < MAX_PENDING_PRELOAD_MUTATIONS) {
+                pendingMutations.add(op)
+            }
             publish(op(_playlists.value))
         }
         if (!coverToDelete.isNullOrBlank()) {
@@ -558,7 +582,9 @@ object OfflinePlaylists {
 
     private fun mutate(change: (List<OfflinePlaylist>) -> List<OfflinePlaylist>) {
         synchronized(lock) {
-            if (initStarted && !loadedFromDisk) pendingMutations.add(change)
+            if (!loadedFromDisk && pendingMutations.size < MAX_PENDING_PRELOAD_MUTATIONS) {
+                pendingMutations.add(change)
+            }
             publish(change(_playlists.value))
         }
     }

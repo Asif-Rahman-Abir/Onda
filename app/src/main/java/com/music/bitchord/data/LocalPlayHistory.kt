@@ -28,7 +28,7 @@ object LocalPlayHistory {
     private const val MAX_COUNT_ENTRIES = 2_000
 
     private val lock = Any()
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private var prefs: SharedPreferences? = null
     private var persistGeneration = 0L
     private var pendingRecent: List<String>? = null
@@ -93,20 +93,17 @@ object LocalPlayHistory {
         diskRecent: List<String>,
         diskCounts: Map<String, Int>,
     ) {
-        val shouldWipeDisk: Boolean
         synchronized(lock) {
             prefs = store
             if (persistGeneration != loadGen) {
-                // clear() ran while cold-start IO load was in flight: wipe disk first, then keep
-                // any post-clear recordings queued for normal coalesced persistence.
-                shouldWipeDisk = pendingDiskClear
-                pendingDiskClear = false
-                if (shouldWipeDisk) {
-                    if (_recentKeys.value.isNotEmpty()) persistRecentLocked(_recentKeys.value)
-                    if (_playCounts.value.isNotEmpty()) persistCountsLocked(_playCounts.value)
+                // clear() ran while cold-start IO load was in flight: keep pendingDiskClear = true
+                // and let scheduleFlushLocked() atomically wipe disk + persist any post-clear plays.
+                if (_recentKeys.value.isNotEmpty()) pendingRecent = _recentKeys.value
+                if (_playCounts.value.isNotEmpty()) pendingCounts = _playCounts.value
+                if (pendingDiskClear || pendingRecent != null || pendingCounts != null) {
+                    scheduleFlushLocked()
                 }
             } else {
-                shouldWipeDisk = false
                 val preInitRecent = _recentKeys.value
                 val mergedRecent = if (preInitRecent.isEmpty()) {
                     diskRecent
@@ -130,9 +127,6 @@ object LocalPlayHistory {
                 _playCounts.value = mergedCounts
                 if (preInitCounts.isNotEmpty()) persistCountsLocked(mergedCounts)
             }
-        }
-        if (shouldWipeDisk) {
-            runCatching { store.edit().remove(KEY_RECENT).remove(KEY_COUNTS).apply() }
         }
     }
 
@@ -159,25 +153,14 @@ object LocalPlayHistory {
 
     /** Clears persisted Recently Played and Most Played history for Local Music. */
     fun clear() {
-        val clearGen: Long
-        val store: SharedPreferences?
         synchronized(lock) {
             persistGeneration++
-            clearGen = persistGeneration
             pendingRecent = null
             pendingCounts = null
+            pendingDiskClear = true
             _recentKeys.value = emptyList()
             _playCounts.value = emptyMap()
-            store = prefs
-            if (store == null) pendingDiskClear = true
-        }
-        if (store != null) {
-            ioScope.launch {
-                synchronized(lock) {
-                    if (persistGeneration != clearGen) return@launch
-                }
-                runCatching { store.edit().remove(KEY_RECENT).remove(KEY_COUNTS).apply() }
-            }
+            if (prefs != null) scheduleFlushLocked()
         }
     }
 
@@ -299,20 +282,26 @@ object LocalPlayHistory {
         flushScheduled = true
         ioScope.launch {
             while (true) {
-                val (store, gen, recent, counts) = synchronized(lock) {
+                val (store, gen, clearDisk, recent, counts) = synchronized(lock) {
+                    val clr = pendingDiskClear
                     val r = pendingRecent
                     val c = pendingCounts
+                    pendingDiskClear = false
                     pendingRecent = null
                     pendingCounts = null
-                    if (r == null && c == null) {
+                    if (!clr && r == null && c == null) {
                         flushScheduled = false
                         return@launch
                     }
-                    Quad(prefs, persistGeneration, r, c)
+                    FlushBatch(prefs, persistGeneration, clr, r, c)
                 }
                 if (store == null) continue
                 runCatching {
                     val editor = store.edit()
+                    if (clearDisk) {
+                        editor.remove(KEY_RECENT)
+                        editor.remove(KEY_COUNTS)
+                    }
                     if (recent != null) {
                         val array = JSONArray()
                         recent.forEach { array.put(it) }
@@ -331,9 +320,10 @@ object LocalPlayHistory {
         }
     }
 
-    private data class Quad(
+    private data class FlushBatch(
         val store: SharedPreferences?,
         val gen: Long,
+        val clearDisk: Boolean,
         val recent: List<String>?,
         val counts: Map<String, Int>?,
     )

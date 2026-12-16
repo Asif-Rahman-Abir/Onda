@@ -288,6 +288,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
     @Suppress("DEPRECATION")
     override fun onLowMemory() {
         super.onLowMemory()
+        com.music.bitchord.data.LocalLibraryIndex.flushPendingPersistAsync(this)
         trimUiCaches(includeVisualSurfaces = true)
     }
 

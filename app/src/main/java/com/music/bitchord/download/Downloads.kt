@@ -803,24 +803,34 @@ object Downloads {
     suspend fun delete(context: Context, videoId: String, uri: String?): Boolean = withContext(Dispatchers.IO) {
         if (uri != null) {
             val shared = isUriSharedWithOtherVideoId(videoId, uri)
+            val resolvedPath = if (!shared) {
+                com.music.bitchord.data.LocalLibraryCoordinator.resolveMediaStorePath(context, uri)
+            } else null
             val deleted = if (shared) true else DownloadStore.delete(context, uri.toUri())
             forgetCopy(videoId, uri, removeAcrossAllIds = !shared)
             if (deleted && !shared) {
-                com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(context, listOf(uri))
+                com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(
+                    context,
+                    listOfNotNull(uri, resolvedPath),
+                )
             }
             return@withContext deleted
         }
         val copies = _savedCopies.value[videoId].orEmpty()
         if (copies.isNotEmpty()) {
             var any = false
-            val removedUris = ArrayList<String>(copies.size)
+            val removedUris = ArrayList<String>(copies.size * 2)
             copies.forEach { copy ->
                 val shared = isUriSharedWithOtherVideoId(videoId, copy.uri)
                 if (shared) {
                     any = true
-                } else if (DownloadStore.delete(context, copy.uri.toUri())) {
-                    any = true
-                    removedUris.add(copy.uri)
+                } else {
+                    val resolvedPath = com.music.bitchord.data.LocalLibraryCoordinator.resolveMediaStorePath(context, copy.uri)
+                    if (DownloadStore.delete(context, copy.uri.toUri())) {
+                        any = true
+                        removedUris.add(copy.uri)
+                        if (resolvedPath != null) removedUris.add(resolvedPath)
+                    }
                 }
             }
             forget(videoId)
@@ -831,10 +841,16 @@ object Downloads {
         }
         val singleUriStr = _saved.value[videoId] ?: return@withContext false
         val shared = isUriSharedWithOtherVideoId(videoId, singleUriStr)
+        val resolvedPath = if (!shared) {
+            com.music.bitchord.data.LocalLibraryCoordinator.resolveMediaStorePath(context, singleUriStr)
+        } else null
         val deleted = if (shared) true else DownloadStore.delete(context, singleUriStr.toUri())
         forget(videoId)
         if (deleted && !shared) {
-            com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(context, listOf(singleUriStr))
+            com.music.bitchord.data.LocalLibraryCoordinator.onDownloadsDeleted(
+                context,
+                listOfNotNull(singleUriStr, resolvedPath),
+            )
         }
         deleted
     }
@@ -848,8 +864,10 @@ object Downloads {
         fun matches(candidateUri: String): Boolean {
             if (candidateUri in uris) return true
             if (candidateUri.startsWith("file://")) {
-                val path = candidateUri.removePrefix("file://")
-                if (path in uris) return true
+                val parsed = runCatching { Uri.parse(candidateUri)?.path }.getOrNull()
+                    ?: runCatching { java.net.URI(candidateUri).path }.getOrNull()
+                    ?: candidateUri.removePrefix("file://")
+                if (parsed in uris || "file://$parsed" in uris) return true
             }
             return false
         }

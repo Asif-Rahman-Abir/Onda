@@ -1,6 +1,7 @@
 package com.music.bitchord
 
 import android.content.SharedPreferences
+import com.music.bitchord.data.LocalLibraryCoordinator
 import com.music.bitchord.data.LocalPlayHistory
 import com.music.bitchord.data.OfflinePlaylist
 import com.music.bitchord.data.OfflinePlaylists
@@ -87,11 +88,64 @@ class AsyncLocalStoresAndRemoteArtTest {
         LocalPlayHistory.clear()
         gate.countDown()
         job.join()
+        // Wait briefly for the serialized single-lane IO flush worker to drain.
+        var waited = 0
+        while (prefs.contains("recent_v1") && waited < 50) {
+            Thread.sleep(10)
+            waited++
+        }
 
         assertTrue(LocalPlayHistory.recentKeys.value.isEmpty())
         assertTrue(LocalPlayHistory.playCounts.value.isEmpty())
         assertFalse("Disk recent key must be wiped after clear() during load", prefs.contains("recent_v1"))
         assertFalse("Disk counts key must be wiped after clear() during load", prefs.contains("counts_v1"))
+    }
+
+    @Test
+    fun `LocalPlayHistory preserves post-clear play recorded during cold-start load`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val prefs = BlockingPrefs(
+            initial = mapOf(
+                "recent_v1" to """["file:///old.flac"]""",
+                "counts_v1" to """{"file:///old.flac":5}""",
+            ),
+        )
+        val songB = Song(
+            videoId = "file:///new.flac",
+            title = "New",
+            artist = "B",
+            thumbnailUrl = null,
+            localUri = "file:///new.flac",
+        )
+
+        val job = LocalPlayHistory.initForTesting(prefs) {
+            entered.countDown()
+            gate.await(3, TimeUnit.SECONDS)
+            listOf("file:///old.flac") to mapOf("file:///old.flac" to 5)
+        }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+        LocalPlayHistory.clear()
+        LocalPlayHistory.recordStart(songB)
+        gate.countDown()
+        job.join()
+
+        var waited = 0
+        while (prefs.contains("counts_v1") && waited < 50) {
+            Thread.sleep(10)
+            waited++
+        }
+        assertEquals(listOf("file:///new.flac"), LocalPlayHistory.recentKeys.value)
+        assertTrue(LocalPlayHistory.playCounts.value.isEmpty())
+        assertFalse("Cleared counts key must be wiped", prefs.contains("counts_v1"))
+    }
+
+    @Test
+    fun `LocalLibraryCoordinator expands percent-encoded file URIs to decoded filesystem paths`() {
+        val expanded = LocalLibraryCoordinator.expandRawUriKeys(listOf("file:///music/My%20Song%20%231.flac"))
+        assertTrue("file:///music/My%20Song%20%231.flac" in expanded)
+        assertTrue("/music/My Song #1.flac" in expanded)
+        assertTrue("file:///music/My Song #1.flac" in expanded)
     }
 
     @Test

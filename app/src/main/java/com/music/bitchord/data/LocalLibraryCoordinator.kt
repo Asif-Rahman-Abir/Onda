@@ -1,9 +1,13 @@
 package com.music.bitchord.data
 
 import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
 import com.music.bitchord.data.model.Song
 import com.music.bitchord.download.Downloads
 import java.io.File
+import java.net.URI
+import java.net.URLDecoder
 
 /**
  * Single write/delete coordinator across Local Music stores and caches.
@@ -24,6 +28,7 @@ internal object LocalLibraryCoordinator {
         context: Context,
         deleted: Collection<Song>,
         notifyDownloads: Boolean = true,
+        extraUris: Collection<String> = emptyList(),
     ) {
         if (deleted.isEmpty()) return
         val appContext = context.applicationContext
@@ -37,11 +42,35 @@ internal object LocalLibraryCoordinator {
         }
 
         if (notifyDownloads) {
-            val candidateUris = expandUriKeys(deleted)
+            val candidateUris = LinkedHashSet<String>(expandUriKeys(deleted))
+            candidateUris.addAll(expandRawUriKeys(extraUris))
             if (candidateUris.isNotEmpty()) {
                 Downloads.forgetDeletedLocalUris(candidateUris)
             }
         }
+    }
+
+    /**
+     * Resolves a MediaStore `content://` URI's filesystem path BEFORE deleting the row, so
+     * [onDownloadsDeleted] can match filesystem-mode Local Music entries (`file://...` / `localPath`).
+     */
+    fun resolveMediaStorePath(context: Context, uriString: String?): String? {
+        if (uriString.isNullOrBlank() || !uriString.startsWith("content://")) return null
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            context.contentResolver.query(
+                uri,
+                arrayOf(MediaStore.Audio.Media.DATA),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val col = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                    if (col >= 0) cursor.getString(col)?.takeIf(String::isNotBlank) else null
+                } else null
+            }
+        }.getOrNull()
     }
 
     /**
@@ -72,44 +101,62 @@ internal object LocalLibraryCoordinator {
     }
 
     private fun expandUriKeys(songs: Collection<Song>): Set<String> {
-        val out = HashSet<String>(songs.size * 2)
+        val out = HashSet<String>(songs.size * 4)
         for (song in songs) {
             song.localUri?.takeIf(String::isNotBlank)?.let { uri ->
                 out.add(uri)
                 addNormalizedFileVariants(uri, out)
             }
             song.localPath?.takeIf(String::isNotBlank)?.let { path ->
-                out.add(path)
-                out.add("file://$path")
-                runCatching { File(path).canonicalPath }.getOrNull()?.let { canonical ->
-                    out.add(canonical)
-                    out.add("file://$canonical")
-                }
+                addPathVariants(path, out)
             }
         }
         return out
     }
 
-    private fun expandRawUriKeys(uris: Collection<String>): Set<String> {
-        val out = HashSet<String>(uris.size * 2)
+    internal fun expandRawUriKeys(uris: Collection<String>): Set<String> {
+        val out = HashSet<String>(uris.size * 4)
         for (raw in uris) {
             if (raw.isBlank()) continue
             out.add(raw)
-            addNormalizedFileVariants(raw, out)
+            if (raw.startsWith("file://")) {
+                addNormalizedFileVariants(raw, out)
+            } else if (!raw.contains("://")) {
+                addPathVariants(raw, out)
+            }
         }
         return out
     }
 
     private fun addNormalizedFileVariants(uri: String, out: MutableSet<String>) {
-        if (uri.startsWith("file://")) {
-            val path = uri.removePrefix("file://")
-            if (path.isNotBlank()) {
-                out.add(path)
-                runCatching { File(path).canonicalPath }.getOrNull()?.let { canonical ->
-                    out.add(canonical)
-                    out.add("file://$canonical")
-                }
+        if (!uri.startsWith("file://")) return
+        val parsedPath = runCatching { Uri.parse(uri)?.path }.getOrNull()
+            ?: runCatching { URI(uri).path }.getOrNull()
+            ?: runCatching { URLDecoder.decode(uri.removePrefix("file://"), "UTF-8") }.getOrNull()
+            ?: uri.removePrefix("file://")
+        if (parsedPath.isNotBlank()) {
+            addPathVariants(parsedPath, out)
+        }
+        val rawTail = uri.removePrefix("file://")
+        if (rawTail.isNotBlank() && rawTail != parsedPath) {
+            out.add(rawTail)
+        }
+    }
+
+    private fun addPathVariants(path: String, out: MutableSet<String>) {
+        out.add(path)
+        out.add("file://$path")
+        runCatching { Uri.fromFile(File(path))?.toString() }.getOrNull()?.let(out::add)
+        runCatching { File(path).toURI().toString() }.getOrNull()?.let { javaUri ->
+            out.add(javaUri)
+            if (javaUri.startsWith("file:/") && !javaUri.startsWith("file:///")) {
+                out.add("file://" + javaUri.removePrefix("file:"))
             }
+        }
+        runCatching { File(path).canonicalPath }.getOrNull()?.takeIf { it != path }?.let { canonical ->
+            out.add(canonical)
+            out.add("file://$canonical")
+            runCatching { Uri.fromFile(File(canonical))?.toString() }.getOrNull()?.let(out::add)
         }
     }
 }

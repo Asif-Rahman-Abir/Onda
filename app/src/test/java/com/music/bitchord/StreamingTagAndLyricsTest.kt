@@ -9,6 +9,9 @@ import com.music.bitchord.data.tags.ExtraTagPayload
 import com.music.bitchord.data.tags.FlacTagCodec
 import com.music.bitchord.data.tags.MatroskaTagCodec
 import com.music.bitchord.data.tags.Mp4StreamingTagCodec
+import com.music.bitchord.download.Mp4Boxes
+import com.music.bitchord.download.Mp4Sidx
+import com.music.bitchord.download.WebmTagger
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
@@ -281,5 +284,104 @@ class StreamingTagAndLyricsTest {
             )
         }
         assertEquals("Vorbis unsynced line", withFileReader(vorbisFile) { EmbeddedLyrics.fromReader(it) })
+    }
+
+    @Test
+    fun `streaming fragmented mp4 rewrite builds valid sidx matching Mp4Sidx ensure and preserves blank provider tags`() {
+        // Build a minimal 2-fragment fMP4: ftyp + moov(mvex/trex + trak/tkhd + mdia/mdhd + udta/meta/ilst) + 2x(moof + mdat)
+        val ftyp = box("ftyp", ByteArray(8))
+        val tkhd = box("tkhd", ByteArray(84).apply { u32(1).copyInto(this, 12) })
+        val mdhd = box("mdhd", ByteArray(24).apply { u32(48_000).copyInto(this, 12) })
+        val mdia = box("mdia", mdhd)
+        val trak = box("trak", tkhd + mdia)
+        val trex = box("trex", ByteArray(24).apply {
+            u32(1).copyInto(this, 4) // trackId
+            u32(1024).copyInto(this, 12) // default sample duration
+            u32(16).copyInto(this, 16) // default sample size
+        })
+        val mvex = box("mvex", trex)
+        val moov = box("moov", trak + mvex)
+
+        fun buildFragment(decodeTime: Int, samples: Int): ByteArray {
+            val tfhd = box("tfhd", ByteArray(8).apply { u32(1).copyInto(this, 4) })
+            val tfdt = box("tfdt", ByteArray(8).apply { u32(decodeTime).copyInto(this, 4) })
+            val trun = box("trun", ByteArray(8).apply { u32(samples).copyInto(this, 4) })
+            val moof = box("moof", box("traf", tfhd + tfdt + trun))
+            val mdat = box("mdat", ByteArray(samples * 16) { 0x33 })
+            return moof + mdat
+        }
+
+        val fmp4Bytes = ftyp + moov + buildFragment(0, 4) + buildFragment(4096, 4)
+        val expectedWithSidx = Mp4Sidx.ensure(fmp4Bytes)
+        val expectedSidxBox = Mp4Boxes.boxes(expectedWithSidx).firstOrNull { it.type == "sidx" }
+        assertNotNull("Baseline Mp4Sidx.ensure should produce sidx", expectedSidxBox)
+
+        // First seed a provider year tag ("2020") into the fMP4.
+        val seeded = tempFolder.newFile("fmp4-seeded.m4a")
+        val rawFile = tempFolder.newFile("fmp4-raw.m4a").apply { writeBytes(fmp4Bytes) }
+        assertTrue(
+            Mp4StreamingTagCodec.rewrite(
+                rawFile,
+                seeded,
+                EditableTags("Old", "OldArt", "OldAlb", "", 7, null, "Rock", "2020"),
+            ),
+        )
+
+        // Now run streaming download tagging with blank year/genre/trackNumber and preserveBlankTags=true + ensureSidx=true.
+        val tagged = tempFolder.newFile("fmp4-tagged.m4a")
+        assertTrue(
+            Mp4StreamingTagCodec.rewriteWithExtras(
+                inputFile = seeded,
+                outputFile = tagged,
+                tags = EditableTags("New Title", "New Artist", "New Album", "", null, null, "", ""),
+                extras = ExtraTagPayload(
+                    plainLyrics = "[00:05.00]Atmos line",
+                    ensureSidx = true,
+                    preserveBlankTags = true,
+                ),
+            ),
+        )
+
+        val outBytes = tagged.readBytes()
+        val topBoxes = Mp4Boxes.boxes(outBytes)
+        val sidx = topBoxes.firstOrNull { it.type == "sidx" }
+        assertNotNull("Streaming rewriteWithExtras(ensureSidx=true) must emit sidx", sidx)
+        assertArrayEquals(
+            expectedWithSidx.copyOfRange(expectedSidxBox!!.offset, expectedSidxBox.end),
+            outBytes.copyOfRange(sidx!!.offset, sidx.end),
+        )
+        // Pre-existing provider year ("2020") and genre ("Rock") must survive preserveBlankTags=true.
+        val outStr = String(outBytes, Charsets.ISO_8859_1)
+        assertTrue("Provider year should be preserved", outStr.contains("2020"))
+        assertTrue("Provider genre should be preserved", outStr.contains("Rock"))
+        assertEquals("[00:05.00]Atmos line", withFileReader(tagged) { EmbeddedLyrics.fromReader(it) })
+    }
+
+    @Test
+    fun `embedded lyrics reads unknown-size WebM Cluster tail tags and handles 0-segment Ogg pages`() {
+        // Unknown-size WebM Cluster (all-ones VINT size) with trailing Tags appended by WebmTagger.
+        val ebml = ebmlElem(byteArrayOf(0x1A, 0x45, 0xDF.toByte(), 0xA3.toByte()), byteArrayOf(0x42, 0x86.toByte(), 0x81.toByte(), 0x01))
+        val unknownCluster = byteArrayOf(0x1F, 0x43, 0xB6.toByte(), 0x75, 0xFF.toByte()) + ByteArray(64) { 0x55 }
+        val unknownSeg = byteArrayOf(0x18, 0x53, 0x80.toByte(), 0x67, 0xFF.toByte()) + unknownCluster
+        val liveWebm = WebmTagger.tag(ebml + unknownSeg, "Live", "Art", null, "[00:01.00]Live tail", null, "image/jpeg")
+        val liveFile = tempFolder.newFile("live.webm").apply { writeBytes(liveWebm) }
+        assertEquals("[00:01.00]Live tail", withFileReader(liveFile) { EmbeddedLyrics.fromReader(it) })
+
+        // Ogg file with a valid 0-segment page between OpusHead and OpusTags.
+        val zeroSegPage = ByteArrayOutputStream().apply {
+            write("OggS".toByteArray(Charsets.US_ASCII))
+            write(0); write(0); write(ByteArray(8)); write(byteArrayOf(1, 0, 0, 0)); write(byteArrayOf(1, 0, 0, 0)); write(ByteArray(4))
+            write(0) // segCount == 0
+        }.toByteArray()
+        val opusHead = "OpusHead".toByteArray(Charsets.US_ASCII) + ByteArray(11)
+        val opusTags = "OpusTags".toByteArray(Charsets.US_ASCII) + encodeVorbisComments(listOf("LYRICS=[00:02.00]Zero seg OK"))
+        val oggFile = tempFolder.newFile("zeroseg.opus").apply {
+            writeBytes(
+                buildOggPacketPage(opusHead, 1, 0, bos = true) +
+                    zeroSegPage +
+                    buildOggPacketPage(opusTags, 1, 2, bos = false),
+            )
+        }
+        assertEquals("[00:02.00]Zero seg OK", withFileReader(oggFile) { EmbeddedLyrics.fromReader(it) })
     }
 }

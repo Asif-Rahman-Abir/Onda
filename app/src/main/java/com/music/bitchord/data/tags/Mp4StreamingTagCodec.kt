@@ -157,7 +157,21 @@ internal object Mp4StreamingTagCodec : AudioTagCodec {
         val removeAtomTypes = HashSet<String>()
         val newItems = ArrayList<ByteArray>(12)
         if (tags != null) {
-            removeAtomTypes.addAll(EDITABLE_TAG_ATOMS)
+            if (!extras.preserveBlankTags) {
+                removeAtomTypes.addAll(EDITABLE_TAG_ATOMS)
+            } else {
+                if (tags.title.isNotBlank()) removeAtomTypes.add("©nam")
+                if (tags.artist.isNotBlank()) removeAtomTypes.add("©ART")
+                if (tags.album.isNotBlank()) removeAtomTypes.add("©alb")
+                if (tags.albumArtist.isNotBlank()) removeAtomTypes.add("aART")
+                if (tags.trackNumber != null && tags.trackNumber in 1..65535) removeAtomTypes.add("trkn")
+                if (tags.discNumber != null && tags.discNumber in 1..65535) removeAtomTypes.add("disk")
+                if (tags.genre.isNotBlank()) {
+                    removeAtomTypes.add("©gen")
+                    removeAtomTypes.add("gnre")
+                }
+                if (tags.year.isNotBlank()) removeAtomTypes.add("©day")
+            }
             val existingTrackTotal = readExistingPairTotal(moovBytes, initialMoov, "trkn")
             val existingDiscTotal = readExistingPairTotal(moovBytes, initialMoov, "disk")
             newItems.addAll(buildEditableItems(tags, existingTrackTotal, existingDiscTotal))

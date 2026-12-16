@@ -36,6 +36,7 @@ object LocalPlaylistStore {
     private var persistJob: Job? = null
     private var synchronousPersistForTests = false
     private val pendingMutations = ArrayList<(List<LocalPlaylist>) -> List<LocalPlaylist>>()
+    private const val MAX_PENDING_PRELOAD_MUTATIONS = 256
 
     private val _playlists = MutableStateFlow<List<LocalPlaylist>>(emptyList())
     val playlists = _playlists.asStateFlow()
@@ -164,7 +165,9 @@ object LocalPlaylistStore {
         val updated: List<LocalPlaylist>
         val syncStore: SharedPreferences?
         synchronized(lock) {
-            if (initStarted && !loadedFromDisk) pendingMutations.add(change)
+            if (!loadedFromDisk && pendingMutations.size < MAX_PENDING_PRELOAD_MUTATIONS) {
+                pendingMutations.add(change)
+            }
             updated = change(_playlists.value)
             _playlists.value = updated
             syncStore = if (synchronousPersistForTests) prefs else null
@@ -245,7 +248,7 @@ object LocalPlaylistStore {
                 this[targetIndex] = target.copy(songs = reordered.toList())
             }
             val reorderedCopy = reordered.toList()
-            if (initStarted && !loadedFromDisk) {
+            if (!loadedFromDisk && pendingMutations.size < MAX_PENDING_PRELOAD_MUTATIONS) {
                 pendingMutations.add { list ->
                     val idx = list.indexOfFirst { it.id == cleanId || it.id == id || it.browseId == id }
                     if (idx < 0) list else list.toMutableList().apply { this[idx] = list[idx].copy(songs = reorderedCopy) }

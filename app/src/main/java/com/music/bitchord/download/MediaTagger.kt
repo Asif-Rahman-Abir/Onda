@@ -355,6 +355,7 @@ object MediaTagger {
             coverArt = coverSpec,
             replaceCover = coverSpec != null,
             ensureSidx = extension == "m4a",
+            preserveBlankTags = true,
         )
         val hasTagPayload = tags.title.isNotBlank() || tags.artist.isNotBlank() ||
             tags.album.isNotBlank() || tags.albumArtist.isNotBlank() ||

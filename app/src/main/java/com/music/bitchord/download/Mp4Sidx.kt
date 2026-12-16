@@ -95,9 +95,9 @@ object Mp4Sidx {
                     raf.readFully(moofBuf)
                     val moofBox = boxes(moofBuf, 0, moofBuf.size).firstOrNull { it.type == "moof" }
                         ?: return@runCatching null
-                    val samples = Mp4Boxes.samples(moofBuf, moofBox, trackId, trexDuration, trexSize)
+                    val ticks = Mp4Boxes.fragmentDuration(moofBuf, moofBox, trackId, trexDuration, trexSize)
                         ?: return@runCatching null
-                    fragments += Fragment(pos, pos + size, samples.sumOf { it.duration }, decodeTime(moofBuf, moofBox))
+                    fragments += Fragment(pos, pos + size, ticks, decodeTime(moofBuf, moofBox))
                 }
                 pos += size
             }

@@ -252,7 +252,33 @@ internal object MatroskaTagCodec : AudioTagCodec {
         extras: ExtraTagPayload,
     ): ByteArray? {
         val dropped = HashSet<String>()
-        if (tags != null) dropped.addAll(REPLACED_NAMES)
+        if (tags != null) {
+            if (!extras.preserveBlankTags) {
+                dropped.addAll(REPLACED_NAMES)
+            } else {
+                if (tags.title.isNotBlank()) dropped.add("TITLE")
+                if (tags.artist.isNotBlank()) dropped.add("ARTIST")
+                if (tags.album.isNotBlank()) dropped.add("ALBUM")
+                if (tags.albumArtist.isNotBlank()) {
+                    dropped.add("ALBUM_ARTIST")
+                    dropped.add("ALBUMARTIST")
+                }
+                if (tags.trackNumber != null) {
+                    dropped.add("PART_NUMBER")
+                    dropped.add("TRACK")
+                }
+                if (tags.discNumber != null) {
+                    dropped.add("DISCNUMBER")
+                    dropped.add("DISC")
+                }
+                if (tags.genre.isNotBlank()) dropped.add("GENRE")
+                if (tags.year.isNotBlank()) {
+                    dropped.add("DATE_RELEASED")
+                    dropped.add("DATE")
+                    dropped.add("YEAR")
+                }
+            }
+        }
         if (!extras.plainLyrics.isNullOrBlank()) dropped.add("LYRICS")
         if (!extras.wordLyrics.isNullOrBlank()) dropped.add(WORD_LYRICS_FIELD.uppercase(Locale.ROOT))
 

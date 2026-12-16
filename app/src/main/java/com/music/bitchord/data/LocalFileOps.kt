@@ -104,13 +104,16 @@ object LocalFileOps {
 
         if (hasAllFilesAccess()) {
             val deleted = ArrayList<Song>(deletable.size)
+            val resolvedMediaUris = ArrayList<String>(deletable.size)
             for (song in deletable) {
-                if (deleteSingleDirectly(appContext, song)) {
+                val (ok, mediaUriStr) = deleteSingleDirectly(appContext, song)
+                if (ok) {
                     deleted.add(song)
+                    if (mediaUriStr != null) resolvedMediaUris.add(mediaUriStr)
                 }
             }
             if (deleted.isNotEmpty()) {
-                cleanupAfterDelete(appContext, deleted)
+                cleanupAfterDelete(appContext, deleted, resolvedMediaUris)
                 return@withContext DeleteResult.Deleted(deleted)
             }
         }
@@ -155,13 +158,13 @@ object LocalFileOps {
         cleanupAfterDelete(context.applicationContext, songs)
     }
 
-    private fun deleteSingleDirectly(context: Context, song: Song): Boolean {
+    private fun deleteSingleDirectly(context: Context, song: Song): Pair<Boolean, String?> {
         var removed = false
+        val mediaUri = resolveMediaStoreUri(context, song)
         val file = song.localPath?.let(::File)
         if (file != null && file.exists()) {
             removed = runCatching { file.delete() }.getOrDefault(false)
         }
-        val mediaUri = resolveMediaStoreUri(context, song)
         if (mediaUri != null) {
             val rows = runCatching { context.contentResolver.delete(mediaUri, null, null) }.getOrDefault(0)
             if (rows > 0) removed = true
@@ -171,10 +174,19 @@ object LocalFileOps {
                 DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(song.localUri!!))
             }.getOrDefault(false)
         }
-        return removed
+        return removed to mediaUri?.toString()
     }
 
-    private suspend fun cleanupAfterDelete(context: Context, deleted: List<Song>) {
-        LocalLibraryCoordinator.onLocalSongsDeleted(context, deleted, notifyDownloads = true)
+    private suspend fun cleanupAfterDelete(
+        context: Context,
+        deleted: List<Song>,
+        extraUris: Collection<String> = emptyList(),
+    ) {
+        LocalLibraryCoordinator.onLocalSongsDeleted(
+            context = context,
+            deleted = deleted,
+            notifyDownloads = true,
+            extraUris = extraUris,
+        )
     }
 }

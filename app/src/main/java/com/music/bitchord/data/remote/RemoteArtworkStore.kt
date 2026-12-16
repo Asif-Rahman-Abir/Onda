@@ -49,7 +49,15 @@ object RemoteArtworkStore {
     private val diskIndex = LinkedHashMap<String, DiskEntry>(64, 0.75f, true)
     private var totalDiskBytes: Long = 0L
 
-    private fun peekMemory(key: String): String? = synchronized(memoryLock) { memory[key] }
+    private fun peekMemory(key: String): String? {
+        val hit = synchronized(memoryLock) { memory[key] } ?: return null
+        // Keep hot in-memory covers at the MRU end of diskIndex so eviction drops cold covers first.
+        val stem = cacheKey(key)
+        synchronized(diskLock) {
+            if (diskIndexDir != null) diskIndex[stem]
+        }
+        return hit
+    }
 
     private fun rememberPath(key: String, path: String) {
         synchronized(memoryLock) {
@@ -110,10 +118,20 @@ object RemoteArtworkStore {
             val dir = File(context.cacheDir, "remote_art").apply { mkdirs() }
             val stem = cacheKey(key)
             val file = File(dir, "$stem.${extensionFor(picture.mime)}")
-            runCatching {
-                file.outputStream().use { it.write(picture.bytes) }
+            val tmp = File(dir, "$stem.${System.nanoTime()}.tmp")
+            val written = runCatching {
+                tmp.outputStream().use { it.write(picture.bytes) }
+                if (!tmp.renameTo(file)) {
+                    // Fallback copy if rename across mount/existing file fails; delete tmp either way.
+                    file.outputStream().use { out -> tmp.inputStream().use { it.copyTo(out) } }
+                    tmp.delete()
+                }
                 recordDiskWrite(dir, stem, file, picture.bytes.size.toLong(), MAX_DIR_BYTES)
-            }.getOrNull() ?: return@withContext null
+                true
+            }.onFailure {
+                runCatching { tmp.delete() }
+            }.getOrDefault(false)
+            if (!written) return@withContext null
             Uri.fromFile(file).toString()
         }
 
@@ -140,8 +158,15 @@ object RemoteArtworkStore {
         diskIndex.clear()
         totalDiskBytes = 0L
         diskIndexDir = dir
-        val files = dir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
-            .sortedBy { it.lastModified() }
+        val allFiles = dir.listFiles().orEmpty()
+        val files = allFiles.filter { f ->
+            if (!f.isFile) return@filter false
+            if (f.name.endsWith(".tmp")) {
+                runCatching { f.delete() }
+                return@filter false
+            }
+            f.length() > 0L
+        }.sortedBy { it.lastModified() }
         for (file in files) {
             val stem = file.name.substringBefore('.')
             if (stem.isBlank()) continue
