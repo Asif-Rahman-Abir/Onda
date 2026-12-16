@@ -7,7 +7,7 @@ description: MANDATORY for every /plan, feature, bug fix, codebase exploration, 
 Pre-authorized 3-tier routing—apply automatically without asking the user to confirm tiers.
 
 ## Core Gates (Mandatory)
-1. **Evidence First:** Gather exact `file:///...#Lstart-Lend` evidence before planning; never guess root causes or callers.
+1. **Evidence First & Graphify Sync:** Check `graphify-local` `graph_stats` (`Built at commit` vs `HEAD`) and run `graphify update .` whenever stale (or after commits/pulls/merges). Use `graphify-local` (`affected`, `import_cycles`, `query_graph`) plus exact `file:///...#Lstart-Lend` reads before planning; never guess root causes or callers, and never stage `graphify-out/`.
 2. **No Code Before Approval:** Stay read-only (no edits, branch switches, or modifying commands) until explicit `/plan` approval.
 3. **Plain-English Chat:** Keep `implementation_plan.md` technical; write chat summaries in plain English (no Kotlin/Compose jargon).
 4. **Pre-Presentation Gap Audit (5/5):** Before every `/plan`, silently audit and close gaps across:
@@ -30,7 +30,7 @@ Pre-authorized 3-tier routing—apply automatically without asking the user to c
 | **`neon-review`** | Other model (`--effort medium`) | Pre-commit read-only `git diff` audit (`/neon-review`). | Plan mode only; no `--dangerously-skip-permissions`; verify findings in code. |
 
 ## Execution Flow & Fallbacks
-1. **Investigate (`flash` + `agy-fast`):** Gather `file:line` evidence/outlines (fallback: batched `rg` + ranged reads).
+1. **Investigate (`graphify-local` + `flash` + `agy-fast`):** Ensure `graphify-out/` matches `HEAD` (`graphify update .` if stale), trace reverse callers via `affected`/`import_cycles`, and gather `file:line` evidence/outlines (fallback: batched `rg` + ranged reads).
 2. **Plan (`pro`/`inherit`):** Run 5/5 Gap Audit, write `implementation_plan.md`, run `pro` UI reviewer on UI tasks, present plain-English summary + effort recommendation.
 3. **Implement & Verify:** Apply edits after approval; verify via `flash_lite` (`--console=plain --quiet`) + `android preview render` (fallback: `:app:compileDevDebugKotlin`).
 4. **Pre-Commit (`/neon-review`):** Run cross-model audit (self-audit if CLI fails), fix confirmed bugs, re-test, emit approval-gated 2nd-pass recommendation.

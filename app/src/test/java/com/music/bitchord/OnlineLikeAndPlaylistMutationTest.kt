@@ -313,6 +313,24 @@ class OnlineLikeAndPlaylistMutationTest {
         assertEquals(emptyList<Song>(), LocalPlaylistStore.getPlaylist(a.browseId)?.songs)
     }
 
+    @Test
+    fun playlistMutationCoordinator_removalCollageAndDoubleTapGuards() {
+        assertTrue(PlaylistMutationCoordinator.shouldRefreshCollageAfterRemoval(removedIndex = 0, remainingCount = 49))
+        assertTrue(PlaylistMutationCoordinator.shouldRefreshCollageAfterRemoval(removedIndex = 3, remainingCount = 49))
+        assertFalse(PlaylistMutationCoordinator.shouldRefreshCollageAfterRemoval(removedIndex = 4, remainingCount = 49))
+        assertTrue(PlaylistMutationCoordinator.shouldRefreshCollageAfterRemoval(removedIndex = 10, remainingCount = 4))
+        assertTrue(PlaylistMutationCoordinator.shouldRefreshCollageAfterRemoval(removedIndex = -1, remainingCount = 3))
+        assertFalse(PlaylistMutationCoordinator.shouldRefreshCollageAfterRemoval(removedIndex = -1, remainingCount = 12))
+
+        assertTrue(PlaylistMutationCoordinator.tryBeginRemove("VLPL1", "set-1"))
+        assertFalse(PlaylistMutationCoordinator.tryBeginRemove("VLPL1", "set-1"))
+        assertTrue(PlaylistMutationCoordinator.tryBeginRemove("VLPL1", "set-2"))
+        PlaylistMutationCoordinator.endRemove("VLPL1", "set-1")
+        PlaylistMutationCoordinator.endRemove("VLPL1", "set-2")
+        assertTrue(PlaylistMutationCoordinator.tryBeginRemove("VLPL1", "set-1"))
+        PlaylistMutationCoordinator.endRemove("VLPL1", "set-1")
+    }
+
     private class InMemorySharedPrefs : SharedPreferences {
         private val data = mutableMapOf<String, Any?>()
         override fun getAll(): MutableMap<String, *> = data.toMutableMap()

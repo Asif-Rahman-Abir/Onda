@@ -38,6 +38,7 @@ object PlaylistMutationCoordinator {
     )
 
     private val inFlightAdds = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+    private val inFlightRemoves = ConcurrentHashMap.newKeySet<Pair<String, String>>()
     private val inFlightDeletes = ConcurrentHashMap.newKeySet<String>()
 
     /** True when [this] (or any cause) is an explicit YouTube Music edit refusal. */
@@ -71,6 +72,17 @@ object PlaylistMutationCoordinator {
     fun endAdd(browseId: String, videoId: String) {
         inFlightAdds.remove(browseId to videoId)
     }
+
+    fun tryBeginRemove(browseId: String, entryKey: String): Boolean =
+        inFlightRemoves.add(browseId to entryKey)
+
+    fun endRemove(browseId: String, entryKey: String) {
+        inFlightRemoves.remove(browseId to entryKey)
+    }
+
+    /** True when removing the track at [removedIndex] can change the 2x2 playlist collage. */
+    fun shouldRefreshCollageAfterRemoval(removedIndex: Int, remainingCount: Int): Boolean =
+        removedIndex in 0..3 || remainingCount <= 4
 
     fun tryBeginDelete(browseId: String): Boolean = inFlightDeletes.add(browseId)
 

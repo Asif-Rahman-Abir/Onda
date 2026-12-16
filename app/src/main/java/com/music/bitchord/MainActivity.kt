@@ -2681,6 +2681,7 @@ private fun BitChordApp(
             },
             signedIn = signedIn,
             likeStatus = likeStatusOf(song),
+            canLike = song.resolveMutationTarget(signedIn = signedIn, localOnlyMode = localOnly) != TrackMutationTarget.NONE,
             onToggleLike = { toggleLikeOf(song) },
             // The service owns both the queue and the Shuffle state. Keeping
             // the toggle on that side prevents the UI from changing the icon
@@ -5989,6 +5990,10 @@ private fun BitChordApp(
             onSongTagsUpdated = { updated ->
                 viewModel.onLocalSongMetadataUpdated(updated)
                 com.music.bitchord.playback.syncEditedSongMetadataInPlayer(controller, updated)
+            },
+            onArtworkUpdated = { updated ->
+                viewModel.onLocalSongsMetadataUpdated(updated, includeArtwork = true)
+                com.music.bitchord.playback.syncEditedSongsMetadataInPlayer(controller, updated, includeArtwork = true)
             },
             onNotice = showQueueNotice,
         )

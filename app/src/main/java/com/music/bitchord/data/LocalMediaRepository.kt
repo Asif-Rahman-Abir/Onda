@@ -249,19 +249,9 @@ object LocalMediaRepository {
     }
 
     /**
-     * A way for a build to look beyond MediaStore — the Android TV app reads USB
-     * drives MediaStore does not index. Handed what MediaStore found (nothing,
-     * without the storage permission) and returns the list to use. Null on the
-     * phone, where MediaStore is the whole story.
-     */
-    @Volatile
-    var extraLocalMusic: (suspend (Context, List<Song>) -> List<Song>)? = null
-
-    /**
-     * Queries MediaStore for all audio files available on the device.
+     * Queries the unified [LocalLibraryIndex] for all audio files available on the device.
      */
     suspend fun getLocalMusic(context: Context): List<Song> = withContext(Dispatchers.IO) {
-        if (extraLocalMusic != null) return@withContext scanLocalMusic(context)
         LocalLibraryIndex.get(context)
     }
 
@@ -1322,7 +1312,7 @@ object LocalMediaRepository {
 
     internal suspend fun scanLocalMusic(context: Context): List<Song> = withContext(Dispatchers.IO) {
         if (!hasStoragePermission(context)) {
-            return@withContext extraLocalMusic?.invoke(context, emptyList()) ?: emptyList()
+            return@withContext emptyList()
         }
         val filterNonMusic = AppSettings.filterNonMusicAudio.value
         val minDurationMs = if (filterNonMusic) AppSettings.localMusicMinDurationSec.value * 1_000L else 0L
@@ -1339,7 +1329,7 @@ object LocalMediaRepository {
             videoIdByUri = videoIdByUri,
             onSong = songs::add,
         )
-        extraLocalMusic?.invoke(context, songs) ?: songs
+        songs
     }
 
     private fun canonicalKey(path: String): String =

@@ -1543,59 +1543,96 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * row out from under the reader rather than waiting for a re-fetch.
      */
     fun removeFromPlaylist(browseId: String, song: Song) {
-        val setVideoId = song.setVideoId ?: return
         if (!requireSignIn()) return
+        val guardKey = song.setVideoId ?: song.videoId
+        if (!PlaylistMutationCoordinator.tryBeginRemove(browseId, guardKey)) return
         val playlistId = browseId.removePrefix("VL")
         viewModelScope.launch {
-            YtMusicRepository.removeFromPlaylist(
-                playlistId,
-                listOf(setVideoId to song.videoId),
-            ).fold(
-                onSuccess = {
-                    libraryStale = true
-                    var updatedCount: Int? = null
-                    playlistCacheListener()?.let { listener ->
-                        val needsCollageRefresh = java.util.concurrent.atomic.AtomicBoolean(false)
-                        val mutation = PlaylistSnapshotCache.recordLocalEdit(
-                            context = getApplication(),
-                            listener = listener,
-                            browseId = browseId,
-                            mutation = PlaylistSnapshotCache.pendingRemoved(song.videoId, setVideoId),
-                        ) { rows ->
-                            val next = rows.filterNot { it.setVideoId == setVideoId }
-                            updatedCount = next.size
-                            needsCollageRefresh.set(next.size <= 4)
-                            next
-                        }
-                        viewModelScope.launch {
-                            mutation.join()
-                            updatedCount?.let { count ->
-                                val countLabel = getApplication<Application>().resources.getQuantityString(
-                                    R.plurals.song_count_plural, count, count,
+            try {
+                val resolvedSetVideoId = song.setVideoId
+                    ?: playlistCacheListener()?.let { listener ->
+                        PlaylistSnapshotCache.read(getApplication(), listener, browseId)
+                            ?.songs?.firstOrNull { it.videoId == song.videoId }?.setVideoId
+                    }
+                    ?: kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                        YtMusicRepository.playlistEntries(browseId).getOrNull()
+                            ?.firstOrNull { it.videoId == song.videoId }?.setVideoId
+                    }
+                if (resolvedSetVideoId == null) {
+                    showPlaylistEditFailure()
+                    return@launch
+                }
+                YtMusicRepository.removeFromPlaylist(
+                    playlistId,
+                    listOf(resolvedSetVideoId to song.videoId),
+                ).fold(
+                    onSuccess = {
+                        libraryStale = true
+                        var updatedCount: Int? = null
+                        playlistCacheListener()?.let { listener ->
+                            val needsCollageRefresh = java.util.concurrent.atomic.AtomicBoolean(false)
+                            val mutation = PlaylistSnapshotCache.recordLocalEdit(
+                                context = getApplication(),
+                                listener = listener,
+                                browseId = browseId,
+                                mutation = PlaylistSnapshotCache.pendingRemoved(song.videoId, resolvedSetVideoId),
+                            ) { rows ->
+                                val removedIndex = rows.indexOfFirst { it.setVideoId == resolvedSetVideoId }
+                                val next = rows.filterNot { it.setVideoId == resolvedSetVideoId }
+                                updatedCount = next.size
+                                needsCollageRefresh.set(
+                                    PlaylistMutationCoordinator.shouldRefreshCollageAfterRemoval(
+                                        removedIndex = removedIndex,
+                                        remainingCount = next.size,
+                                    ),
                                 )
-                                syncPlaylistPresentation(browseId, title = null, subtitle = countLabel, thumbnailUrl = null)
+                                next
                             }
-                            if (needsCollageRefresh.get()) {
-                                PlaylistSnapshotCache.requestSync(
-                                    getApplication(), listener, browseId, force = true, bypassProbeCooldown = true,
-                                ).join()
+                            viewModelScope.launch {
+                                mutation.join()
+                                updatedCount?.let { count ->
+                                    val countLabel = getApplication<Application>().resources.getQuantityString(
+                                        R.plurals.song_count_plural, count, count,
+                                    )
+                                    syncPlaylistPresentation(browseId, title = null, subtitle = countLabel, thumbnailUrl = null)
+                                }
+                                if (needsCollageRefresh.get()) {
+                                    PlaylistSnapshotCache.requestSync(
+                                        getApplication(), listener, browseId, force = true, bypassProbeCooldown = true,
+                                    ).join()
+                                }
                             }
                         }
-                    }
-                    _detailStack.value = _detailStack.value.map { page ->
-                        val songs = (page.songs as? UiState.Success)?.data
-                        if (page.browseId != browseId || songs == null) {
-                            page
-                        } else {
-                            val next = songs.filterNot { it.setVideoId == setVideoId }
-                            page.copy(
-                                songs = UiState.Success(next),
-                            )
+                        _detailStack.value = _detailStack.value.map { page ->
+                            val songs = (page.songs as? UiState.Success)?.data
+                            if (page.browseId != browseId || songs == null) {
+                                page
+                            } else {
+                                val hasExactSetId = songs.any { it.setVideoId == resolvedSetVideoId }
+                                val next = if (hasExactSetId) {
+                                    songs.filterNot { it.setVideoId == resolvedSetVideoId }
+                                } else {
+                                    var dropped = false
+                                    songs.filterNot { row ->
+                                        if (!dropped && row.videoId == song.videoId) {
+                                            dropped = true
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                }
+                                page.copy(
+                                    songs = UiState.Success(next),
+                                )
+                            }
                         }
-                    }
-                },
-                onFailure = { showPlaylistEditFailure() },
-            )
+                    },
+                    onFailure = { showPlaylistEditFailure() },
+                )
+            } finally {
+                PlaylistMutationCoordinator.endRemove(browseId, guardKey)
+            }
         }
     }
 
@@ -1897,25 +1934,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Refreshes open detail pages (Downloads, Offline Playlists, Local pages) after a tag edit. */
-    fun onLocalSongMetadataUpdated(updated: Song) {
-        val targetUri = updated.localUri
-        val targetId = updated.videoId
+    /** Refreshes open detail pages (Downloads, Offline Playlists, Local pages) after a tag or artwork edit. */
+    fun onLocalSongMetadataUpdated(updated: Song, includeArtwork: Boolean = false) =
+        onLocalSongsMetadataUpdated(listOf(updated), includeArtwork = includeArtwork)
+
+    /** Batch-refreshes open detail pages after one or more local tag/artwork edits. */
+    fun onLocalSongsMetadataUpdated(updatedSongs: Collection<Song>, includeArtwork: Boolean = false) {
+        if (updatedSongs.isEmpty()) return
+        val byVideoId = HashMap<String, Song>(updatedSongs.size)
+        val byLocalUri = HashMap<String, Song>(updatedSongs.size)
+        for (song in updatedSongs) {
+            byVideoId[song.videoId] = song
+            if (song.clipStartMs == null && !song.localUri.isNullOrBlank()) {
+                byLocalUri[song.localUri!!] = song
+            }
+        }
         _detailStack.update { stack ->
             stack.map { page ->
                 val state = page.songs as? UiState.Success ?: return@map page
                 var changed = false
+                var firstUpdatedCover: String? = null
                 val nextSongs = state.data.map { s ->
-                    val matches = if (updated.clipStartMs != null || s.clipStartMs != null) {
-                        s.videoId == targetId
+                    val updated = if (s.clipStartMs != null) {
+                        byVideoId[s.videoId]
                     } else {
-                        s.videoId == targetId || (targetUri != null && s.localUri == targetUri)
+                        byVideoId[s.videoId] ?: s.localUri?.let { byLocalUri[it] }
                     }
-                    if (matches) {
+                    if (updated != null) {
                         val patched = s.copy(
                             title = updated.title,
                             artist = updated.artist,
                             albumName = updated.albumName,
+                            thumbnailUrl = if (includeArtwork) updated.thumbnailUrl else s.thumbnailUrl,
+                            localAlbumArtwork = if (includeArtwork) updated.localAlbumArtwork else s.localAlbumArtwork,
                             localAlbumArtist = updated.localAlbumArtist,
                             trackNumber = updated.trackNumber,
                             localDiscNumber = updated.localDiscNumber,
@@ -1924,13 +1975,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             localFileSizeBytes = updated.localFileSizeBytes ?: s.localFileSizeBytes,
                             localDateModifiedSeconds = updated.localDateModifiedSeconds ?: s.localDateModifiedSeconds,
                         )
-                        if (patched != s) changed = true
+                        if (patched != s) {
+                            changed = true
+                            if (includeArtwork && firstUpdatedCover == null) {
+                                firstUpdatedCover = patched.localAlbumArtwork ?: patched.thumbnailUrl
+                            }
+                        }
                         patched
                     } else {
                         s
                     }
                 }
-                if (changed) page.copy(songs = UiState.Success(nextSongs)) else page
+                if (changed) {
+                    val isLocalGroup = includeArtwork &&
+                        page.browseId.startsWith("local:") &&
+                        !page.browseId.startsWith("local:playlist:") &&
+                        !page.browseId.startsWith("local:offline:")
+                    val nextThumb = if (isLocalGroup) {
+                        firstUpdatedCover ?: nextSongs.firstNotNullOfOrNull { it.localAlbumArtwork ?: it.thumbnailUrl }
+                    } else {
+                        page.thumbnailUrl
+                    }
+                    page.copy(songs = UiState.Success(nextSongs), thumbnailUrl = nextThumb)
+                } else {
+                    page
+                }
             }
         }
     }
@@ -4232,15 +4301,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun indexedOrFetchLocalMusic(context: android.content.Context): List<Song> {
-        if (LocalMediaRepository.extraLocalMusic == null) {
-            if (com.music.bitchord.data.LocalLibraryIndex.clearing.value ||
-                AppSettings.localMusicScanMode.value == com.music.bitchord.data.settings.LocalMusicScanMode.NOT_CONFIGURED
-            ) {
-                return emptyList()
-            }
-            val live = com.music.bitchord.data.LocalLibraryIndex.songs.value
-            if (live.isNotEmpty()) return live
+        if (com.music.bitchord.data.LocalLibraryIndex.clearing.value ||
+            AppSettings.localMusicScanMode.value == com.music.bitchord.data.settings.LocalMusicScanMode.NOT_CONFIGURED
+        ) {
+            return emptyList()
         }
+        val live = com.music.bitchord.data.LocalLibraryIndex.songs.value
+        if (live.isNotEmpty()) return live
         return LocalMediaRepository.getLocalMusic(context)
     }
 

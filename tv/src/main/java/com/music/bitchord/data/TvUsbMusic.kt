@@ -24,13 +24,11 @@ object TvUsbMusic {
 
     /**
      * Marks this process as the Android TV build during `TvStartup` (before
-     * `Application.onCreate` initializes [AppSettings]). Leaves
-     * [LocalMediaRepository.extraLocalMusic] unset so all reads go through
-     * [LocalLibraryIndex].
+     * `Application.onCreate` initializes [AppSettings]) so TV local & USB reads
+     * route through [LocalLibraryIndex].
      */
     fun install() {
         isInstalled = true
-        LocalMediaRepository.extraLocalMusic = null
     }
 
     /**

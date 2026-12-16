@@ -837,35 +837,54 @@ private fun Song.pickedMixQuery(configId: String): String {
 }
 
 /**
- * Updates matching queue entries' display [MediaMetadata] in-place (title, artist, album)
- * after a local tag edit without restarting or interrupting active playback.
+ * Updates matching queue entries' display [MediaMetadata] in-place (title, artist, album, artwork)
+ * after a local tag or artwork edit without restarting or interrupting active playback.
  */
 fun syncEditedSongMetadataInPlayer(
     controller: androidx.media3.session.MediaController?,
     updated: Song,
+    includeArtwork: Boolean = false,
+) = syncEditedSongsMetadataInPlayer(controller, listOf(updated), includeArtwork = includeArtwork)
+
+/** Batch-updates matching queue entries' display [MediaMetadata] in-place after local edits. */
+fun syncEditedSongsMetadataInPlayer(
+    controller: androidx.media3.session.MediaController?,
+    updatedSongs: Collection<Song>,
+    includeArtwork: Boolean = false,
 ) {
     val c = controller ?: return
-    val isClip = updated.clipStartMs != null
-    val targetUri = if (isClip) null else updated.localUri
+    if (updatedSongs.isEmpty()) return
+    val byVideoId = HashMap<String, Song>(updatedSongs.size)
+    val byLocalUri = HashMap<String, Song>(updatedSongs.size)
+    for (song in updatedSongs) {
+        byVideoId[song.videoId] = song
+        if (song.clipStartMs == null && !song.localUri.isNullOrBlank()) {
+            byLocalUri[song.localUri!!] = song
+        }
+    }
     for (i in 0 until c.mediaItemCount) {
         val item = c.getMediaItemAt(i)
         val extras = item.mediaMetadata.extras
         val itemIsClip = extras?.containsKey(EXTRA_CLIP_START_MS) == true
         val extraUri = extras?.getString(EXTRA_LOCAL_URI)
-        val matches = if (isClip || itemIsClip) {
-            item.mediaId == updated.videoId
+        val updated = if (itemIsClip) {
+            byVideoId[item.mediaId]
         } else {
-            item.mediaId == updated.videoId ||
-                (targetUri != null && (item.mediaId == targetUri || extraUri == targetUri))
+            byVideoId[item.mediaId]
+                ?: byLocalUri[item.mediaId]
+                ?: extraUri?.let { byLocalUri[it] }
+        } ?: continue
+        val builder = item.mediaMetadata.buildUpon()
+            .setTitle(updated.title)
+            .setArtist(updated.artist)
+            .setAlbumTitle(updated.albumName)
+        if (includeArtwork) {
+            val artworkUri = (updated.localAlbumArtwork ?: updated.thumbnailUrl)
+                ?.takeIf { it.isNotBlank() }
+                ?.let(android.net.Uri::parse)
+            builder.setArtworkUri(artworkUri)
         }
-        if (matches) {
-            val patchedMeta = item.mediaMetadata.buildUpon()
-                .setTitle(updated.title)
-                .setArtist(updated.artist)
-                .setAlbumTitle(updated.albumName)
-                .build()
-            c.replaceMediaItem(i, item.buildUpon().setMediaMetadata(patchedMeta).build())
-        }
+        c.replaceMediaItem(i, item.buildUpon().setMediaMetadata(builder.build()).build())
     }
 }
 
