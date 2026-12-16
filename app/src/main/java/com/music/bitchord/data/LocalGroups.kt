@@ -565,12 +565,12 @@ object LocalGroups {
     // a nested Album/Artist/Folder, switching between Songs / Hi-Res / Recently Added
     // / Albums / Artists / Folders, and pressing Back all hit in 0 ms without
     // wiping each other's cached groupings or sorted lists.
-    private val groupTabCache = java.util.concurrent.ConcurrentHashMap<String, List<LocalGroup>>()
-    private val sortedGroupTabCache = java.util.concurrent.ConcurrentHashMap<String, List<LocalGroup>>()
-    private val groupByIdCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, LocalGroup>>()
-    private val sortedSongsCache = java.util.concurrent.ConcurrentHashMap<String, List<Song>>()
-    private val letterPositionsCache = java.util.concurrent.ConcurrentHashMap<String, Map<String, Int>>()
-    private val collageCoversCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val groupTabCache = BoundedLruCache<String, List<LocalGroup>>(16)
+    private val sortedGroupTabCache = BoundedLruCache<String, List<LocalGroup>>(24)
+    private val groupByIdCache = BoundedLruCache<String, Pair<String, LocalGroup>>(256)
+    private val sortedSongsCache = BoundedLruCache<String, List<Song>>(12)
+    private val letterPositionsCache = BoundedLruCache<String, Map<String, Int>>(32)
+    private val collageCoversCache = BoundedLruCache<String, List<String>>(256)
 
     private fun listPrefix(songs: List<Song>): String {
         val firstId = songs.firstOrNull()?.videoId.orEmpty()
@@ -583,23 +583,20 @@ object LocalGroups {
 
     private const val LARGE_LIBRARY_THRESHOLD = 5_000
 
-    private fun <K, V> trimMapToSize(map: java.util.concurrent.ConcurrentHashMap<K, V>, maxEntries: Int) {
-        if (map.size <= maxEntries) return
-        val iter = map.keys.iterator()
-        while (map.size > maxEntries && iter.hasNext()) {
-            iter.next()
-            iter.remove()
-        }
-    }
+    private fun groupTabCap(songCount: Int): Int = if (songCount >= LARGE_LIBRARY_THRESHOLD) 4 else 16
+    private fun sortedGroupTabCap(songCount: Int): Int = if (songCount >= LARGE_LIBRARY_THRESHOLD) 6 else 24
+    private fun sortedSongsCap(songCount: Int): Int = if (songCount >= LARGE_LIBRARY_THRESHOLD) 2 else 12
+    private fun groupByIdCap(songCount: Int): Int = if (songCount >= LARGE_LIBRARY_THRESHOLD) 500 else 2_000
+    private fun letterPositionsCap(songCount: Int): Int = if (songCount >= LARGE_LIBRARY_THRESHOLD) 8 else 32
+    private fun collageCoversCap(songCount: Int): Int = if (songCount >= LARGE_LIBRARY_THRESHOLD) 256 else 512
 
     private fun trimCachesIfNeeded(songCount: Int = 0) {
-        val large = songCount >= LARGE_LIBRARY_THRESHOLD
-        trimMapToSize(groupTabCache, if (large) 4 else 16)
-        trimMapToSize(sortedGroupTabCache, if (large) 6 else 24)
-        trimMapToSize(sortedSongsCache, if (large) 2 else 12)
-        trimMapToSize(groupByIdCache, if (large) 500 else 2_000)
-        trimMapToSize(letterPositionsCache, if (large) 8 else 32)
-        trimMapToSize(collageCoversCache, if (large) 256 else 512)
+        groupTabCache.trimToSize(groupTabCap(songCount))
+        sortedGroupTabCache.trimToSize(sortedGroupTabCap(songCount))
+        sortedSongsCache.trimToSize(sortedSongsCap(songCount))
+        groupByIdCache.trimToSize(groupByIdCap(songCount))
+        letterPositionsCache.trimToSize(letterPositionsCap(songCount))
+        collageCoversCache.trimToSize(collageCoversCap(songCount))
     }
 
     /**
@@ -610,11 +607,11 @@ object LocalGroups {
     internal fun evictStaleListCaches(activeSongs: List<Song>) {
         val activePrefix = listPrefix(activeSongs)
         val activeKeyPrefix = "$activePrefix|"
-        groupTabCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
-        sortedGroupTabCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
-        sortedSongsCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
-        collageCoversCache.keys.removeIf { !it.startsWith(activeKeyPrefix) }
-        groupByIdCache.entries.removeIf { it.value.first != activePrefix }
+        groupTabCache.removeIf { k, _ -> !k.startsWith(activeKeyPrefix) }
+        sortedGroupTabCache.removeIf { k, _ -> !k.startsWith(activeKeyPrefix) }
+        sortedSongsCache.removeIf { k, _ -> !k.startsWith(activeKeyPrefix) }
+        collageCoversCache.removeIf { k, _ -> !k.startsWith(activeKeyPrefix) }
+        groupByIdCache.removeIf { _, v -> v.first != activePrefix }
     }
 
     internal fun clearCaches() {
@@ -632,13 +629,8 @@ object LocalGroups {
     internal fun getOrComputeLetterPositions(
         cacheKey: String,
         compute: () -> Map<String, Int>,
-    ): Map<String, Int> {
-        letterPositionsCache[cacheKey]?.let { return it }
-        val result = compute()
-        trimCachesIfNeeded()
-        letterPositionsCache[cacheKey] = result
-        return result
-    }
+    ): Map<String, Int> =
+        letterPositionsCache.getOrPut(cacheKey, maxEntries = letterPositionsCap(0), compute = compute)
 
     internal fun getOrComputeCollageCovers(
         group: LocalGroup,
@@ -653,8 +645,7 @@ object LocalGroups {
             byDateAdded = byDateAdded,
             limit = limit,
         )
-        trimCachesIfNeeded()
-        collageCoversCache[key] = covers
+        collageCoversCache.put(key, covers, maxEntries = collageCoversCap(0))
         return covers
     }
 
@@ -668,13 +659,15 @@ object LocalGroups {
     ): List<LocalGroup> {
         trimCachesIfNeeded(songs.size)
         val prefix = listPrefix(songs)
-        return groupTabCache.computeIfAbsent("$prefix|$key") {
-            compute().also { groups ->
-                for (g in groups) {
-                    groupByIdCache[g.browseId] = prefix to g
-                }
-            }
+        val fullKey = "$prefix|$key"
+        groupTabCache[fullKey]?.let { return it }
+        val computed = compute()
+        val stored = groupTabCache.putIfAbsentOrGet(fullKey, computed, maxEntries = groupTabCap(songs.size))
+        val byIdCap = groupByIdCap(songs.size)
+        for (g in stored) {
+            groupByIdCache.put(g.browseId, prefix to g, maxEntries = byIdCap)
         }
+        return stored
     }
 
     internal fun peekCachedSortedTabGroups(
@@ -692,7 +685,10 @@ object LocalGroups {
         computeBase: () -> List<LocalGroup>,
     ): List<LocalGroup> {
         trimCachesIfNeeded(songs.size)
-        return sortedGroupTabCache.computeIfAbsent(listScopedKey(songs, "$tabKey|${sort.name}")) {
+        return sortedGroupTabCache.getOrPut(
+            key = listScopedKey(songs, "$tabKey|${sort.name}"),
+            maxEntries = sortedGroupTabCap(songs.size),
+        ) {
             val base = getOrComputeTabGroups(songs, tabKey, computeBase)
             base.sortedLocalGroups(sort, alphabet)
         }
@@ -707,7 +703,11 @@ object LocalGroups {
         compute: () -> List<Song>,
     ): List<Song> {
         trimCachesIfNeeded(songs.size)
-        return sortedSongsCache.computeIfAbsent(listScopedKey(songs, key)) { compute() }
+        return sortedSongsCache.getOrPut(
+            key = listScopedKey(songs, key),
+            maxEntries = sortedSongsCap(songs.size),
+            compute = compute,
+        )
     }
 
     private val DISC_DIR_REGEX = Regex("""(?i)(cd|disc|disk)[ _-]*[0-9]+""")

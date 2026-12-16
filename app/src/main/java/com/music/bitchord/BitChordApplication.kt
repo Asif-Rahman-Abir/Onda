@@ -303,6 +303,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             com.music.bitchord.widget.MediaWidget.trimMemory()
             com.music.bitchord.widget.MediaWidgetPill.trimMemory()
             com.music.bitchord.data.LocalArtwork.trimMemory()
+            com.music.bitchord.data.EmbeddedArtDiskCache.trimToBudgetAsync(
+                java.io.File(cacheDir, com.music.bitchord.data.EmbeddedArtDiskCache.DIR_NAME),
+            )
+            com.music.bitchord.data.LocalSongSharer.trimStagedShareCacheAsync(this)
             com.music.bitchord.data.backup.DriveBackup.trimMemory()
         }
         com.music.bitchord.data.LocalGroups.clearCaches()

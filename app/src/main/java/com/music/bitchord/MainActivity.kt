@@ -3213,144 +3213,40 @@ private fun BitChordApp(
                             // Songs / Artists / Albums under it. An album or artist
                             // picked there opens as a page of its own — see LocalGroups.
                             val folder = if (page.browseId.isDeviceFolder()) {
-                                val isDownloads = page.browseId == "local:downloads"
-                                val isCache = page.browseId == CACHE_FOLDER_BROWSE_ID
-                                val localCategory = LocalFolderTab.fromCategoryBrowseId(page.browseId)
-                                val isDeviceHub = page.browseId == "local:all"
-                                // The whole device: the Walkman Hub (`local:all`) and each
-                                // pill-free category page (`local:cat:<TAB>`) under it.
-                                val isDevice = isDeviceHub || localCategory != null
-                                val folderSongs = (page.songs as? UiState.Success)?.data.orEmpty()
-                                val downloadCollections = remember(folderSongs, savedCollections, isDownloads) {
-                                    if (isDownloads) Downloads.collectionsAmong(folderSongs) else emptyList()
-                                }
-                                val folderTabs = localFolderTabsFor(isDeviceHub, localCategory)
-                                val resolvedState = localFolderStates.getOrPut(page.browseId) {
-                                    LocalFolderState().apply {
-                                        val preferences = context.getSharedPreferences("local_music_view", 0)
-                                        hiResOnly = preferences.getBoolean("hires:${page.browseId}", false)
-                                        groupSorts = LocalFolderTab.entries.mapNotNull { group ->
-                                            val saved = preferences.getString("sort:${page.browseId}:${group.name}", null)
-                                            val restored = group.sortOptions.firstOrNull { it.name == saved }
-                                            restored?.let { group to it }
-                                        }.toMap()
-                                        viewTypes = LocalFolderTab.entries.mapNotNull { group ->
-                                            val saved = preferences.getString("view:${page.browseId}:${group.name}", null)
-                                            LibraryViewType.entries.firstOrNull { it.name == saved }?.let { group to it }
-                                        }.toMap()
-                                        // Where each category of the device library was left, so returning
-                                        // does not drop a long list back to the top.
-                                        if (isDevice) savedScrollByTab = LocalFolderTab.entries.mapNotNull { group ->
-                                            preferences.getString("scroll:${page.browseId}:${group.name}", null)
-                                                ?.split(':')
-                                                ?.takeIf { it.size == 2 }
-                                                ?.let { (index, offset) ->
-                                                    val i = index.toIntOrNull()
-                                                    val o = offset.toIntOrNull()
-                                                    if (i != null && o != null && i >= 0) group to (i to o) else null
-                                                }
-                                        }.toMap()
-                                        tab = localCategory ?: folderTabs.firstOrNull() ?: LocalFolderTab.SONGS
-                                    }
-                                }
-                                LaunchedEffect(resolvedState, folderTabs) {
-                                    if (folderTabs.isNotEmpty() && resolvedState.tab !in folderTabs) {
-                                        resolvedState.tab = folderTabs.first()
-                                    }
-                                }
-                                LocalFolder(
-                                    state = resolvedState,
-                                    sort = folderSortOf(page.browseId),
-                                    viewType = folderViewTypeOf(page.browseId),
-                                    collections = downloadCollections,
-                                    selectable = isDownloads || isCache || isDevice,
-                                    onOpenGroup = viewModel::openLocalGroup,
-                                    onOpenCategory = if (isDeviceHub) viewModel::openLocalCategory else null,
-                                    onGroupLongPress = { group ->
-                                        openBrowseMenu(
-                                            BrowseTarget(
-                                                browseId = group.browseId,
-                                                title = group.title,
-                                                subtitle = group.subtitle,
-                                                thumbnailUrl = group.thumbnailUrl,
-                                                type = group.type,
-                                                songs = group.songs,
-                                                downloadId = group.downloadId,
-                                            ),
-                                        )
-                                    },
-                                    onDelete = if (isDownloads) {
-                                        { selected ->
-                                            scope.launch {
-                                                selected.forEach { song -> Downloads.delete(context, song.videoId) }
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onUpload = if (isDownloads &&
-                                        com.music.bitchord.data.webdav.WebDavConfig.isConfigured(webdavUrl)
-                                    ) {
-                                        { selected -> uploadToWebDav(selected) }
-                                    } else {
-                                        null
-                                    },
-                                    onDownload = if (isCache) downloadFromCache else null,
-                                    onRemoveFromCache = if (isCache) removeFromCache else null,
-                                    tabs = folderTabs,
-                                    playlists = if (isDevice) offlinePlaylistGroups else emptyList(),
-                                    onCreatePlaylist = if (isDevice) ({ creatingOfflinePlaylist = true }) else null,
-                                    onImportPlaylist = if (isDevice) importLocalPlaylist else null,
-                                    onRefreshIndex = if (isDevice) viewModel::refreshLocalLibrary else null,
-                                    isNotConfigured = isDevice &&
-                                        localMusicScanMode == com.music.bitchord.data.settings.LocalMusicScanMode.NOT_CONFIGURED,
-                                    onSearchAllFolders = if (isDevice) ({
-                                        if (LocalMediaRepository.hasStoragePermission(context)) {
-                                            viewModel.startLocalScanAll()
-                                        } else {
+                                com.music.bitchord.ui.screens.rememberLocalFolderConfig(
+                                    context = context,
+                                    scope = scope,
+                                    page = page,
+                                    localFolderStates = localFolderStates,
+                                    savedCollections = savedCollections,
+                                    offlinePlaylistGroups = offlinePlaylistGroups,
+                                    localMusicScanMode = localMusicScanMode,
+                                    webdavUrl = webdavUrl,
+                                    folderSort = folderSortOf(page.browseId),
+                                    folderViewType = folderViewTypeOf(page.browseId),
+                                    viewModel = viewModel,
+                                    callbacks = com.music.bitchord.ui.screens.LocalFolderHostCallbacks(
+                                        openBrowseMenu = openBrowseMenu,
+                                        uploadToWebDav = { uploadToWebDav(it) },
+                                        downloadFromCache = downloadFromCache,
+                                        removeFromCache = removeFromCache,
+                                        onCreateOfflinePlaylist = { creatingOfflinePlaylist = true },
+                                        importLocalPlaylist = importLocalPlaylist,
+                                        onRequestAllFoldersScanPermission = {
                                             pendingLocalScan = Triple(
                                                 com.music.bitchord.data.settings.LocalMusicScanMode.ALL_FOLDERS,
                                                 AppSettings.localMusicFolders.value,
                                                 AppSettings.localMusicExcludedFolders.value,
                                             )
                                             mediaPermissionLauncher.launch(mediaPermission)
-                                        }
-                                    }) else null,
-                                    onSearchSpecificFolders = if (isDevice) ({
-                                        showLocalFolderPicker = true
-                                    }) else null,
-                                    onCancelScan = if (isDevice) viewModel::cancelLocalScan else null,
-                                    onManageFolders = if (isDevice) ({
-                                        showLocalFolderPicker = true
-                                    }) else null,
-                                    onPlayNext = if (isDevice) ({ sel -> sel.asReversed().forEach(playNext) }) else null,
-                                    onAddToQueue = if (isDevice) ({ sel -> sel.forEach(addToQueue) }) else null,
-                                    onAddToPlaylist = if (isDevice) ({ sel -> offlinePlaylistTarget = sel }) else null,
-                                    onFavoriteSelected = if (isDevice) ({ sel ->
-                                        sel.forEach { s -> if (!OfflinePlaylists.isLiked(s)) OfflinePlaylists.toggleLike(s) }
-                                    }) else null,
-                                    onShuffleSelected = if (isDevice) ({ sel ->
-                                        if (sel.isNotEmpty()) {
-                                            // As the Shuffle button: shuffle goes on first, so the
-                                            // queue is built shuffled and the button reads on.
-                                            QueueShuffle.enableForNextQueue()
-                                            playFrom(
-                                                sel,
-                                                sel.indices.random(),
-                                                QueueSource(page.title, PlaybackSourceType.BROWSE, page.browseId),
-                                            )
-                                        }
-                                    }) else null,
-                                    onShareSelected = if (isDevice) ({ sel ->
-                                        com.music.bitchord.ui.components.shareLocalSongs(context, sel)
-                                    }) else null,
-                                    onRemoveFromLibrary = if (isDevice) ({ sel ->
-                                        com.music.bitchord.data.LocalLibraryCoordinator.onLocalSongsHidden(sel)
-                                        showQueueNotice(context.getString(R.string.local_removed_from_library))
-                                    }) else null,
-                                    onDeleteFromDevice = if (isDevice) ({ sel ->
-                                        com.music.bitchord.ui.screens.LocalMusicDialogRequests.deleteDeviceTargets.value = sel
-                                    }) else null,
+                                        },
+                                        onOpenFolderPicker = { showLocalFolderPicker = true },
+                                        playNext = playNext,
+                                        addToQueue = addToQueue,
+                                        onOpenOfflinePlaylistPicker = { sel -> offlinePlaylistTarget = sel },
+                                        playFrom = { songs, idx, src -> playFrom(songs, idx, src) },
+                                        showQueueNotice = showQueueNotice,
+                                    ),
                                 )
                             } else {
                                 null
@@ -6875,8 +6771,7 @@ private fun FolderMenuOverlay(
         onToggleHiResOnly = if (canFilterHiRes) ({
             val next = !folderState.hiResOnly
             folderState.hiResOnly = next
-            context.getSharedPreferences("local_music_view", 0).edit()
-                .putBoolean("hires:$menuFolder", next).apply()
+            com.music.bitchord.data.settings.LocalMusicViewPrefs.setHiResOnly(context, menuFolder, next)
             onDismiss()
         }) else null,
         onCustomizeCategories = if (isLocalRoot) ({
@@ -6912,8 +6807,7 @@ private fun FolderMenuOverlay(
             if (folderState != null) {
                 folderState.groupSorts = folderState.groupSorts + (tab to option)
                 folderState.savedScrollByTab = folderState.savedScrollByTab - tab
-                context.getSharedPreferences("local_music_view", 0).edit()
-                    .putString("sort:$menuFolder:${tab.name}", option.name).apply()
+                com.music.bitchord.data.settings.LocalMusicViewPrefs.setTabSort(context, menuFolder, tab.name, option)
             } else if (downloadsFolder) AppSettings.setDownloadedMusicSort(option)
             else AppSettings.setLocalMusicSort(option)
             onSortApplied()
@@ -6930,8 +6824,7 @@ private fun FolderMenuOverlay(
             val next = if (viewType == LibraryViewType.GRID) LibraryViewType.LIST else LibraryViewType.GRID
             if (folderState != null) {
                 folderState.viewTypes = folderState.viewTypes + (tab to next)
-                context.getSharedPreferences("local_music_view", 0).edit()
-                    .putString("view:$menuFolder:${tab.name}", next.name).apply()
+                com.music.bitchord.data.settings.LocalMusicViewPrefs.setTabViewType(context, menuFolder, tab.name, next)
             } else if (downloadsFolder) AppSettings.setDownloadedMusicViewType(next)
             else AppSettings.setLocalMusicViewType(next)
             onDismiss()
@@ -7458,21 +7351,6 @@ private fun buildBottomTabs(
         BottomTab(localMusicLabel, Icons.Rounded.LibraryMusic),
         BottomTab(searchLabel, BitChordIcons.TabSearch),
     )
-}
-
-@Composable
-private fun localFolderTabsFor(
-    isDeviceHub: Boolean,
-    localCategory: LocalFolderTab?,
-): List<LocalFolderTab> {
-    if (localCategory != null) return listOf(localCategory)
-    if (!isDeviceHub) return LocalFolderTab.BASIC
-    val layout by AppSettings.localMusicLayout.collectAsStateWithLifecycle()
-    if (layout == com.music.bitchord.data.settings.LocalMusicLayout.HUB) return emptyList()
-    val hidden by AppSettings.localHubHiddenCategories.collectAsStateWithLifecycle()
-    return remember(hidden) {
-        LocalFolderTab.DEVICE.filter { it.name !in hidden }.ifEmpty { listOf(LocalFolderTab.SONGS) }
-    }
 }
 
 /**

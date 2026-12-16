@@ -1198,116 +1198,40 @@ fun DetailScreen(
                 val tabStickyPx = with(LocalDensity.current) { topBarContentPadding().roundToPx() }
                 // The pinned search field, when a local search has one, sits above the pinned tabs.
                 val searchBarPx = if (pinSearch) with(LocalDensity.current) { SEARCH_BAR_HEIGHT.roundToPx() } else 0
-                // The pill bar's row is fixed by what sits above it, so it is computed
-                // rather than remembered from when it last happened to be on screen.
-                val tabsRowIndex = 1 + (if (searching) 1 else 0) +
-                    (if (!page.description.isNullOrBlank() && page.type == BrowseType.ALBUM) 1 else 0)
-                // The device library keeps where each tab was left across restarts: a
-                // long list should not drop back to the top with every launch.
+                // Single source of truth for header row indices above the list content.
+                val hasAlbumAbout = !page.description.isNullOrBlank() && page.type == BrowseType.ALBUM
+                val hasTabNote = (folder?.tabs?.size ?: 0) <= 1 && !searching && queue.isNotEmpty() &&
+                    tab in setOf(LocalFolderTab.RECENTLY_ADDED, LocalFolderTab.RECENTLY_PLAYED, LocalFolderTab.MOST_PLAYED)
+                val showTreePrefix = localDirectoryPath != null && folderTree != null && !searching && onOpenLocalGroup != null
+                val listLayoutSpec = computeDetailListLayoutSpec(
+                    searching = searching,
+                    hasAlbumAbout = hasAlbumAbout,
+                    hasTabsOrNote = (folder?.tabs?.size ?: 0) > 1 || hasTabNote,
+                    hasScanBanner = scanProgress.phase != com.music.bitchord.data.LocalLibraryIndex.ScanPhase.IDLE ||
+                        scanProgress.revokedFolders.isNotEmpty(),
+                    hasBackgroundStatus = folder?.onManageFolders != null,
+                    hasCreatePlaylistRow = tab == LocalFolderTab.PLAYLISTS && !searching && folder?.onCreatePlaylist != null,
+                    hasImportPlaylistRow = tab == LocalFolderTab.PLAYLISTS && !searching && folder?.onImportPlaylist != null,
+                    hasBreadcrumbsRow = showTreePrefix && (folderTree?.breadcrumbs?.size ?: 0) > 1,
+                    childFolderCount = if (showTreePrefix) (folderTree?.childFolders?.size ?: 0) else 0,
+                )
+                val tabsRowIndex = listLayoutSpec.tabsRowIndex
                 val keepsScroll = folder != null && folderState != null && (page.browseId == "local:all" || isLocalCategory)
-                val scrollPrefs = LocalContext.current.getSharedPreferences("local_music_view", 0)
-                fun keepScroll(scrollTab: LocalFolderTab, index: Int, offset: Int) {
-                    val key = "scroll:${page.browseId}:${scrollTab.name}"
-                    if (index == 0 && offset == 0) scrollPrefs.edit().remove(key).apply()
-                    else scrollPrefs.edit().putString(key, "$index:$offset").apply()
-                }
-                // False until the position kept from the last run has been tried.
-                var scrollSettled by remember(page.browseId) { mutableStateOf(folderState?.diskScrollApplied == true) }
-                // A restore that gave up leaves the top of its tab showing; that top is
-                // not the listener's choice, so it is not saved over the position kept.
-                var gaveUpTab by remember(page.browseId) { mutableStateOf<LocalFolderTab?>(null) }
-                val searchingNow by rememberUpdatedState(searching)
-                // Rows still being prepared leave the list short, so a position read
-                // from it then is a clamped one, not where the listener was.
-                val rowsLoading by rememberUpdatedState(folderGroupsLoading || localSongsPreparing)
-                fun savableScroll(scrollTab: LocalFolderTab, index: Int, offset: Int): Boolean =
-                    keepsScroll && scrollSettled && !searchingNow && !rowsLoading &&
-                        !(gaveUpTab == scrollTab && index == 0 && offset == 0)
                 val folderTabsScroll = rememberScrollState()
-                val onSelectFolderTab: (LocalFolderTab) -> Unit = { nextTab ->
-                    if (folderState != null && folderState.tab != nextTab) {
-                        val prev = folderState.tab
-                        val tabsInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "folder-tabs" }
-                        val pinned = if (tabsInfo != null) tabsInfo.offset < tabStickyPx + searchBarPx
-                        else listState.firstVisibleItemIndex > 0
-                        val leftIndex = listState.firstVisibleItemIndex
-                        val leftOffset = listState.firstVisibleItemScrollOffset
-                        // On the device library a position is only taken while it can be
-                        // trusted: not mid-restore, mid-search or while rows still load.
-                        if (!keepsScroll || savableScroll(prev, leftIndex, leftOffset)) {
-                            folderState.savedScrollByTab = folderState.savedScrollByTab + (prev to (leftIndex to leftOffset))
-                            if (keepsScroll) {
-                                if (gaveUpTab == prev) gaveUpTab = null
-                                keepScroll(prev, leftIndex, leftOffset)
-                            }
-                        }
-                        val saved = folderState.savedScrollByTab[nextTab]
-                        folderState.tab = nextTab
-                        // Request the target scroll position synchronously in the exact same
-                        // state change so Frame 1 of the new tab lays out directly at its
-                        // destination without rendering an intermediate frame at the old offset.
-                        if (saved != null && (saved.first > 0 || saved.second > 0)) {
-                            listState.requestScrollToItem(saved.first, saved.second)
-                        } else if (pinned) {
-                            // The search field is pinned on every tab, so the tabs row sits in the
-                            // same place whichever tab is opened.
-                            listState.requestScrollToItem(tabsRowIndex, -(tabStickyPx + searchBarPx))
-                        }
-                    }
-                }
-                val onReselectFolderTab: (LocalFolderTab) -> Unit = { tab ->
-                    if (folderState != null) {
-                        folderState.savedScrollByTab = folderState.savedScrollByTab - tab
-                        if (keepsScroll) keepScroll(tab, 0, 0)
-                        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                            tabScrollScope.launch {
-                                if (listState.firstVisibleItemIndex > 12) listState.scrollToItem(12)
-                                listState.animateScrollToItem(0)
-                            }
-                        }
-                    }
-                }
-                // Once per run, when the library opens: back to where the open tab was
-                // left, as soon as its rows exist. A list the listener has already
-                // scrolled, one that never fills, or a position cleared meanwhile is
-                // left alone. Cancelled mid-wait (the page closed), it tries again
-                // next time, because the run is only marked done once it has ended.
-                LaunchedEffect(page.browseId, folderState) {
-                    if (!keepsScroll || folderState == null) return@LaunchedEffect
-                    if (!folderState.diskScrollApplied) {
-                        val targetTab = folderState.tab
-                        val saved = folderState.savedScrollByTab[targetTab]
-                        if (saved != null && (saved.first > 0 || saved.second > 0)) {
-                            val total = withTimeoutOrNull(4_000) {
-                                snapshotFlow { if (rowsLoading) 0 else listState.layoutInfo.totalItemsCount }
-                                    .first { it > saved.first }
-                            }
-                            val stillWanted = folderState.tab == targetTab &&
-                                folderState.savedScrollByTab[targetTab] == saved
-                            if (total != null && stillWanted && listState.firstVisibleItemIndex == 0 &&
-                                listState.firstVisibleItemScrollOffset == 0
-                            ) {
-                                listState.scrollToItem(saved.first.coerceAtMost(total - 1), saved.second)
-                            } else if (total == null && stillWanted) {
-                                gaveUpTab = targetTab
-                            }
-                        }
-                        folderState.diskScrollApplied = true
-                    }
-                    scrollSettled = true
-                }
-                // Only after that, so the top of the list is not saved over the position being restored.
-                LaunchedEffect(scrollSettled, folderState, listState) {
-                    if (!keepsScroll || folderState == null || !scrollSettled) return@LaunchedEffect
-                    snapshotFlow {
-                        Triple(folderState.tab, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
-                    }.collectLatest { (scrollTab, index, offset) ->
-                        delay(400)
-                        if (!savableScroll(scrollTab, index, offset)) return@collectLatest
-                        if (gaveUpTab == scrollTab) gaveUpTab = null
-                        keepScroll(scrollTab, index, offset)
-                    }
-                }
+                val scrollHandlers = rememberLocalDetailScrollHandlers(
+                    browseId = page.browseId,
+                    keepsScroll = keepsScroll,
+                    folderState = folderState,
+                    listState = listState,
+                    tabScrollScope = tabScrollScope,
+                    tabsRowIndex = tabsRowIndex,
+                    tabStickyPx = tabStickyPx,
+                    searchBarPx = searchBarPx,
+                    searching = searching,
+                    rowsLoading = folderGroupsLoading || localSongsPreparing,
+                )
+                val onSelectFolderTab = scrollHandlers.onSelectFolderTab
+                val onReselectFolderTab = scrollHandlers.onReselectFolderTab
 
                 // The artist photo is drawn behind the list rather than in it, so
                 // both need to agree on its height without being able to ask each
@@ -1998,21 +1922,7 @@ fun DetailScreen(
                 // Render the rail/bar whenever the view is scrollable (even if fewer than 12
                 // items overflow on a compact or landscape screen where gutter stayed 0.dp).
                 if (hasFastScroll && reorder == null) {
-                    val about = !page.description.isNullOrBlank() && page.type == BrowseType.ALBUM
-                    val hasTabNote = (folder?.tabs?.size ?: 0) <= 1 && !searching && queue.isNotEmpty() &&
-                        tab in setOf(LocalFolderTab.RECENTLY_ADDED, LocalFolderTab.RECENTLY_PLAYED, LocalFolderTab.MOST_PLAYED)
-                    val dirPrefix = if (localDirectoryPath != null && folderTree != null && !searching) {
-                        1 + (folderTree?.childFolders?.size ?: 0)
-                    } else 0
-                    val start = 1 + (if (searching) 1 else 0) + (if (about) 1 else 0) +
-                        (if ((folder?.tabs?.size ?: 0) > 1 || hasTabNote) 1 else 0) +
-                        (if (scanProgress.phase != com.music.bitchord.data.LocalLibraryIndex.ScanPhase.IDLE ||
-                                scanProgress.revokedFolders.isNotEmpty()
-                            ) 1 else 0) +
-                        (if (folder?.onManageFolders != null) 1 else 0) +
-                        (if (tab == LocalFolderTab.PLAYLISTS && !searching && folder?.onCreatePlaylist != null) 1 else 0) +
-                        (if (tab == LocalFolderTab.PLAYLISTS && !searching && folder?.onImportPlaylist != null) 1 else 0) +
-                        dirPrefix
+                    val start = listLayoutSpec.contentStartIndex
                     val activeViewType = folderState?.let { it.viewTypes[it.tab] } ?: folder?.viewType
                     val columns = (if (activeViewType == com.music.bitchord.data.settings.LibraryViewType.GRID) gridColumns else 1).coerceAtLeast(1)
                     val positions = remember(baseLetterOffsets, start, columns) {
@@ -3773,342 +3683,6 @@ private fun AboutSection(
     }
 }
 
-private const val SYNC_FOLDER_TREE_LIMIT = 1_500
-
-@Composable
-private fun rememberFolderTree(
-    localDirectoryPath: String?,
-    localRoot: String?,
-    source: List<Song>,
-    volumeLabels: Map<String, String>,
-    externalFallbackLabel: String,
-    internalStorageLabel: String,
-): LocalGroups.FolderTreeNode? {
-    if (localDirectoryPath == null) return null
-    val syncTree = remember(
-        localDirectoryPath,
-        localRoot,
-        source,
-        volumeLabels,
-        externalFallbackLabel,
-        internalStorageLabel,
-    ) {
-        if (source.size <= SYNC_FOLDER_TREE_LIMIT) {
-            LocalGroups.folderTreeOf(
-                folderId = localRoot ?: "local:all",
-                dirPath = localDirectoryPath,
-                allSongs = source,
-                volumeLabels = volumeLabels,
-                externalFallback = externalFallbackLabel,
-                internalLabel = internalStorageLabel,
-            )
-        } else {
-            null
-        }
-    }
-    if (syncTree != null) return syncTree
-    var retained by remember(localDirectoryPath) { mutableStateOf<LocalGroups.FolderTreeNode?>(null) }
-    val asyncTree by produceState<LocalGroups.FolderTreeNode?>(
-        initialValue = retained,
-        keys = arrayOf(
-            localDirectoryPath,
-            localRoot,
-            source,
-            volumeLabels,
-            externalFallbackLabel,
-            internalStorageLabel,
-        ),
-    ) {
-        val computed = withContext(Dispatchers.Default) {
-            LocalGroups.folderTreeOf(
-                folderId = localRoot ?: "local:all",
-                dirPath = localDirectoryPath,
-                allSongs = source,
-                volumeLabels = volumeLabels,
-                externalFallback = externalFallbackLabel,
-                internalLabel = internalStorageLabel,
-            )
-        }
-        retained = computed
-        value = computed
-    }
-    return asyncTree
-}
-
-private const val COLLAGE_TILE_LOADING = 0
-private const val COLLAGE_TILE_LOADED = 1
-private const val COLLAGE_TILE_ERROR = -1
-
-@Composable
-private fun rememberCompactThumbRequest(url: String?, decodePx: Int): ImageRequest? {
-    val effectiveUrl = url.takeIfKnownArtwork() ?: return null
-    val isLocalCover = effectiveUrl.startsWith("localcover:")
-    val resolved = if (isLocalCover) effectiveUrl else effectiveUrl.artworkAt(decodePx)
-    return rememberCompactArtworkRequest(resolved, decodePx, opaque = isLocalCover)
-}
-
-/**
- * 2x2 cover collage expecting 4 distinct cover URLs (all callers guard `covers.size >= 4`).
- * Keeps [fallback] visible until all 4 tiles load, or falls back deterministically to the first
- * loaded cover once settled so artless or partial-art folders never render blank quadrants.
- */
-@Composable
-internal fun ArtworkCollageSleeve(
-    covers: List<String>,
-    modifier: Modifier = Modifier,
-    decodePx: Int = CARD_ART_PX,
-    fallback: @Composable () -> Unit = {},
-) {
-    val c0 = covers.getOrNull(0)
-    val c1 = covers.getOrNull(1)
-    val c2 = covers.getOrNull(2)
-    val c3 = covers.getOrNull(3)
-    var s0 by remember(c0, decodePx) {
-        mutableIntStateOf(if (c0.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
-    }
-    var s1 by remember(c1, decodePx) {
-        mutableIntStateOf(if (c1.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
-    }
-    var s2 by remember(c2, decodePx) {
-        mutableIntStateOf(if (c2.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
-    }
-    var s3 by remember(c3, decodePx) {
-        mutableIntStateOf(if (c3.takeIfKnownArtwork() == null) COLLAGE_TILE_ERROR else COLLAGE_TILE_LOADING)
-    }
-    val allLoaded = s0 == COLLAGE_TILE_LOADED && s1 == COLLAGE_TILE_LOADED &&
-        s2 == COLLAGE_TILE_LOADED && s3 == COLLAGE_TILE_LOADED
-    val allSettled = s0 != COLLAGE_TILE_LOADING && s1 != COLLAGE_TILE_LOADING &&
-        s2 != COLLAGE_TILE_LOADING && s3 != COLLAGE_TILE_LOADING
-    val singleFallbackCover = if (allSettled && !allLoaded) {
-        when {
-            s0 == COLLAGE_TILE_LOADED -> c0
-            s1 == COLLAGE_TILE_LOADED -> c1
-            s2 == COLLAGE_TILE_LOADED -> c2
-            s3 == COLLAGE_TILE_LOADED -> c3
-            else -> null
-        }
-    } else null
-    var singleFallbackLoaded by remember(singleFallbackCover, decodePx) { mutableStateOf(false) }
-
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (!allLoaded && !singleFallbackLoaded) {
-            fallback()
-        }
-        Column(
-            modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = if (allLoaded) 1f else 0f },
-        ) {
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                CollageTile(c0, decodePx, Modifier.weight(1f).fillMaxSize()) { s0 = it }
-                CollageTile(c1, decodePx, Modifier.weight(1f).fillMaxSize()) { s1 = it }
-            }
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                CollageTile(c2, decodePx, Modifier.weight(1f).fillMaxSize()) { s2 = it }
-                CollageTile(c3, decodePx, Modifier.weight(1f).fillMaxSize()) { s3 = it }
-            }
-        }
-        if (singleFallbackCover != null) {
-            AsyncImage(
-                model = rememberCompactThumbRequest(singleFallbackCover, decodePx),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                onState = { state ->
-                    if (state is AsyncImagePainter.State.Success) {
-                        singleFallbackLoaded = true
-                    }
-                },
-                modifier = Modifier.matchParentSize(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun CollageTile(
-    url: String?,
-    decodePx: Int,
-    modifier: Modifier,
-    onTileState: (Int) -> Unit,
-) {
-    val request = rememberCompactThumbRequest(url, decodePx)
-    if (request == null) {
-        SideEffect { onTileState(COLLAGE_TILE_ERROR) }
-        Box(modifier)
-    } else {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            onState = { state ->
-                when (state) {
-                    is AsyncImagePainter.State.Success -> onTileState(COLLAGE_TILE_LOADED)
-                    is AsyncImagePainter.State.Error -> onTileState(COLLAGE_TILE_ERROR)
-                    is AsyncImagePainter.State.Loading, is AsyncImagePainter.State.Empty -> onTileState(COLLAGE_TILE_LOADING)
-                }
-            },
-            modifier = modifier,
-        )
-    }
-}
-
-@Composable
-private fun FolderBreadcrumbsRow(
-    breadcrumbs: List<Pair<String, String>>,
-    palette: ArtworkPalette,
-    onSelectPath: (String, String) -> Unit,
-) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = PAGE_GUTTER, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        itemsIndexed(breadcrumbs, key = { i, item -> "crumb:$i:${item.first}" }) { index, (path, label) ->
-            val isLast = index == breadcrumbs.lastIndex
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isLast) palette.accent.copy(alpha = 0.16f) else palette.onBackground.copy(alpha = 0.08f),
-                    modifier = Modifier.clip(RoundedCornerShape(999.dp)).clickable(enabled = !isLast) {
-                        onSelectPath(path, label)
-                    },
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isLast) palette.accent else palette.onBackground,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-                if (!isLast) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = null,
-                        tint = palette.onBackgroundVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun LocalChildFolderRow(
-    group: com.music.bitchord.data.LocalGroup,
-    palette: ArtworkPalette,
-    onClick: () -> Unit,
-    onMore: (() -> Unit)? = null,
-) {
-    val collage = remember(group.browseId, group.songs) {
-        LocalGroups.latestUniqueCovers(group.songs, newestFirst = false, byDateAdded = true, limit = 4)
-    }
-    val coverArt = remember(collage, group.thumbnailUrl, group.songs) {
-        collage.firstOrNull()?.takeIfKnownArtwork()
-            ?: group.thumbnailUrl.takeIfKnownArtwork()
-            ?: LocalGroups.bestCover(group.songs)
-    }
-    val thumbShape = RoundedCornerShape(10.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (onMore != null) {
-                    Modifier.longPressMenuClickable(
-                        onClick = onClick,
-                        onLongClick = onMore,
-                        liftPadding = PaddingValues(horizontal = PAGE_GUTTER),
-                    )
-                } else {
-                    Modifier.clickable(onClick = onClick)
-                },
-            )
-            .padding(start = PAGE_GUTTER, end = if (onMore != null) 6.dp else PAGE_GUTTER, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(thumbShape)
-                .background(palette.onBackground.copy(alpha = 0.08f))
-                .thumbnailBorder(thumbShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                collage.size >= 4 -> ArtworkCollageSleeve(
-                    covers = collage,
-                    decodePx = 128,
-                    modifier = Modifier.fillMaxSize(),
-                    fallback = {
-                        Icon(
-                            imageVector = Icons.Rounded.Folder,
-                            contentDescription = null,
-                            tint = palette.accent,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    },
-                )
-                else -> {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(24.dp),
-                    )
-                    if (coverArt != null) {
-                        AsyncImage(
-                            model = rememberCompactThumbRequest(coverArt, 160),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = group.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = palette.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = pluralStringResource(R.plurals.song_count_plural, group.songs.size, group.songs.size),
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.onBackgroundVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (onMore != null) {
-            IconButton(
-                onClick = onMore,
-                modifier = Modifier.menuAnchor(),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = stringResource(R.string.local_more_actions),
-                    tint = palette.onBackgroundVariant,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = palette.onBackgroundVariant.copy(alpha = 0.6f),
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
 @Composable
 private fun SectionHeading(
     title: String,
@@ -4654,75 +4228,5 @@ private fun List<Song>.playtime(): String? {
         minutes <= 0 -> null
         minutes < 60 -> stringResource(R.string.minutes_short, minutes.toInt())
         else -> stringResource(R.string.hours_minutes_short, (minutes / 60).toInt(), (minutes % 60).toInt())
-    }
-}
-
-/**
- * Builds a deduplicated catalogue of local album and track titles for a Local Artist or
- * Local Album Artist page so [AppleArtistArtRepository] can confirm an artist match safely.
- */
-internal fun primaryArtistForArtworkLookup(raw: String): String {
-    val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return ""
-    val stripped = trimmed
-        .split(ARTIST_CREDIT_SPLIT_REGEX, limit = 2)
-        .first()
-        .trim()
-        .trimEnd(',', ';', '/', '&', '-')
-        .trim()
-    val norm = stripped.lowercase(java.util.Locale.ROOT)
-    return if (norm in GENERIC_ARTIST_NAMES) "" else stripped
-}
-
-private fun resolveLocalAlbumCanvasCredit(songs: List<Song>): String {
-    if (LocalGroups.resolvedAlbumCredit(songs) == LocalGroups.VARIOUS_ARTISTS) {
-        return LocalGroups.VARIOUS_ARTISTS
-    }
-    val albumArtist = songs
-        .mapNotNull { it.localAlbumArtist?.let(::primaryArtistForArtworkLookup)?.takeIf(String::isNotEmpty) }
-        .groupingBy { it }
-        .eachCount()
-        .maxByOrNull { it.value }
-        ?.key
-    if (!albumArtist.isNullOrBlank()) return albumArtist
-    return songs
-        .mapNotNull { primaryArtistForArtworkLookup(it.artist).takeIf(String::isNotEmpty) }
-        .groupingBy { it }
-        .eachCount()
-        .maxByOrNull { it.value }
-        ?.key
-        .orEmpty()
-}
-
-private val ARTIST_CREDIT_SPLIT_REGEX = Regex(
-    """(?i)(?:\s*;\s*|\s+/\s+|\s+\bfeat\.?\b|\s+\bft\.?\b|\s+\bfeaturing\b)""",
-)
-private val TRACK_NUMBER_PREFIX_REGEX = Regex("""^\d{1,3}\s*(?:[-._)]\s+)""")
-private val GENERIC_ARTIST_NAMES = setOf(
-    "unknown",
-    "unknown artist",
-    "various",
-    "various artists",
-    "va",
-    "v.a.",
-    "v.a",
-    "<unknown>",
-)
-
-internal fun localArtistAppleCatalogue(
-    songs: List<Song>,
-    albums: List<com.music.bitchord.data.LocalGroup>,
-): List<String> = buildList {
-    val seen = LinkedHashSet<String>()
-    fun addTitle(raw: String?) {
-        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        if (seen.add(trimmed.lowercase(java.util.Locale.ROOT))) add(trimmed)
-        val stripped = trimmed.replace(TRACK_NUMBER_PREFIX_REGEX, "").trim()
-        if (stripped.isNotEmpty() && seen.add(stripped.lowercase(java.util.Locale.ROOT))) add(stripped)
-    }
-    albums.forEach { addTitle(it.title) }
-    songs.forEach {
-        addTitle(it.albumName)
-        addTitle(it.title)
     }
 }

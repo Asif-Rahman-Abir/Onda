@@ -3250,7 +3250,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _librarySongs.value = if (!LocalMediaRepository.hasStoragePermission(context) && !hasSaf && !useLegacy) {
                 UiState.Error(text(R.string.storage_required_read))
             } else {
-                runCatching { LocalMediaRepository.getLocalMusic(context) }.fold(
+                runCatching { indexedOrFetchLocalMusic(context) }.fold(
                     onSuccess = { songs ->
                         if (songs.isEmpty()) UiState.Error(text(R.string.no_local_audio_found))
                         else UiState.Success(songs)
@@ -4243,6 +4243,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private suspend fun indexedOrFetchLocalMusic(context: android.content.Context): List<Song> {
+        if (LocalMediaRepository.extraLocalMusic == null) {
+            if (com.music.bitchord.data.LocalLibraryIndex.clearing.value ||
+                AppSettings.localMusicScanMode.value == com.music.bitchord.data.settings.LocalMusicScanMode.NOT_CONFIGURED
+            ) {
+                return emptyList()
+            }
+            val live = com.music.bitchord.data.LocalLibraryIndex.songs.value
+            if (live.isNotEmpty()) return live
+        }
+        return LocalMediaRepository.getLocalMusic(context)
+    }
+
     /**
      * The listing behind a page whose tracks come from this device or a file
      * server rather than YouTube — a device folder, a release downloaded whole,
@@ -4261,7 +4274,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // A playlist deleted while its page was still reachable — from
             // "Playing from", say — is an empty page, not a YouTube lookup.
             val playlist = OfflinePlaylists.get(browseId) ?: return UiState.Error(text(R.string.no_tracks_here))
-            val indexed = LocalMediaRepository.getLocalMusic(context).associateBy { OfflinePlaylists.likeKey(it) }
+            val indexed = indexedOrFetchLocalMusic(context).associateBy { OfflinePlaylists.likeKey(it) }
             val present = LocalMediaRepository.present(context, playlist.songs)
             return nonEmpty(present.map { song ->
                 indexed[OfflinePlaylists.likeKey(song)]?.let { row ->
@@ -4297,7 +4310,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (mode == com.music.bitchord.data.settings.LocalMusicScanMode.NOT_CONFIGURED) {
                     UiState.Success(emptyList())
                 } else {
-                    val current = LocalMediaRepository.getLocalMusic(context)
+                    val current = indexedOrFetchLocalMusic(context)
                     if (current.isNotEmpty() || com.music.bitchord.data.LocalLibraryIndex.progress.value.isActive) {
                         UiState.Success(current)
                     } else {

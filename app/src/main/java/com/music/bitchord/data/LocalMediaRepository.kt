@@ -1611,17 +1611,10 @@ object LocalMediaRepository {
         return result
     }
 
-    internal fun cachedEmbeddedArt(dir: java.io.File, key: String, picture: ByteArray?): String? {
-        if (picture == null || picture.isEmpty()) return null
-        return runCatching {
-            dir.mkdirs()
-            val file = java.io.File(dir, "${key.hashCode().toUInt()}-${picture.size}.img")
-            if (!file.exists()) file.writeBytes(picture)
-            "file://${file.absolutePath}"
-        }.getOrNull()
-    }
+    internal fun cachedEmbeddedArt(dir: java.io.File, key: String, picture: ByteArray?): String? =
+        EmbeddedArtDiskCache.putOrGet(dir, key, picture)
 
-    private const val EMBEDDED_ART_DIR = "embedded_art"
+    private const val EMBEDDED_ART_DIR = EmbeddedArtDiskCache.DIR_NAME
 
     /**
      * MediaStore packs the disc into the same int (`disc * 1000 + track`), so
