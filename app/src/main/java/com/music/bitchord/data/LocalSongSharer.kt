@@ -77,7 +77,10 @@ internal object LocalSongSharer {
     fun shareDisplayName(song: Song): String {
         val fromPath = song.localPath?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }
         if (fromPath != null) return fromPath
-        val ext = song.localFormat?.lowercase(Locale.ROOT)?.takeIf { it.matches(Regex("[a-z0-9]{2,5}")) }
+        val ext = song.localFormat?.lowercase(Locale.ROOT)?.let { fmt ->
+            val mapped = if (fmt == "alac") "m4a" else fmt
+            mapped.takeIf { it in AudioFileFormats.SCAN_EXTENSIONS }
+        }
         val base = song.title.trim().ifEmpty { "audio" }.replace(Regex("[\\\\/:*?\"<>|]"), "_")
         return if (ext != null) "$base.$ext" else base
     }

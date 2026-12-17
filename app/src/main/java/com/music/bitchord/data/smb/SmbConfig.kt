@@ -1,5 +1,6 @@
 package com.music.bitchord.data.smb
 
+import com.music.bitchord.data.AudioFileFormats
 import com.music.bitchord.data.model.Song
 import java.util.Locale
 
@@ -18,10 +19,7 @@ object SmbConfig {
     const val SCHEME = "smb"
     const val DEFAULT_PORT = 445
 
-    val audioExtensions = setOf(
-        "mp3", "m4a", "flac", "ogg", "oga", "opus", "aac", "wav", "wma",
-        "aif", "aiff", "webm", "dsf", "dff", "wv", "ape", "alac",
-    )
+    val audioExtensions: Set<String> = AudioFileFormats.REMOTE_AUDIO_EXTENSIONS
 
     val imageExtensions = setOf("jpg", "jpeg", "png", "webp")
 

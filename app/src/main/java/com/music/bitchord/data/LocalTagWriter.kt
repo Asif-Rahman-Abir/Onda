@@ -68,7 +68,10 @@ object LocalTagWriter {
         song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
             ?: song.localUri?.substringBefore('?')?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)
                 ?.takeIf { it.isNotBlank() && it.length <= 6 && '/' !in it }
-            ?: song.localFormat?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+            ?: song.localFormat?.lowercase(Locale.ROOT)?.let { fmt ->
+                val mapped = if (fmt == "alac") "m4a" else fmt
+                mapped.takeIf { AudioTagCodecRegistry.supportsExtension(it) }
+            }
 
     private fun buildUpdatedSong(song: Song, tags: EditableTags): Song = song.copy(
         title = tags.title.trim().ifBlank { song.title },

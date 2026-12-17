@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -111,11 +112,13 @@ internal fun FrostedSortMenu(
     isAlbum: Boolean,
     isLocalArtist: Boolean = false,
     isLocalAlbumArtist: Boolean = false,
+    isCacheRelease: Boolean = false,
     offerTrackNumber: Boolean,
     onSelect: (SongSort, Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val baseSpecs = when {
+        isCacheRelease -> CACHE_DETAIL_SORT_SPECS
         isLocalAlbumArtist -> LOCAL_ALBUM_ARTIST_SORT_SPECS
         isLocalArtist -> LOCAL_ARTIST_SORT_SPECS
         isLocalRelease && isAlbum -> LOCAL_ALBUM_SORT_SPECS
@@ -195,7 +198,12 @@ internal fun FolderMenuOverlay(
     val canFilterHiRes = !isHub && folderState != null &&
         tab != LocalFolderTab.HI_RES && tab != LocalFolderTab.PLAYLISTS &&
         (isLocalRoot || catTab != null || LocalGroups.folderOf(menuFolder) == "local:all")
-    val activeSorts = if (isHub) emptyList() else tab.sortOptions
+    val isCacheFolder = menuFolder == com.music.bitchord.ui.screens.CACHE_FOLDER_BROWSE_ID
+    val activeSorts = when {
+        isHub -> emptyList()
+        isCacheFolder -> cacheFolderSortOptions(tab)
+        else -> tab.sortOptions
+    }
     FrostedFolderMenu(
         hazeState = hazeState,
         sort = folderState?.sortFor(tab, folderSort) ?: folderSort,
@@ -424,8 +432,10 @@ private fun FrostedMenuPanel(
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = shape,
             modifier = Modifier
-                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
-                .padding(top = 56.dp, end = 20.dp)
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(WindowInsets.navigationBars).union(WindowInsets.displayCutout),
+                )
+                .padding(top = 56.dp, end = 20.dp, bottom = 12.dp)
                 .width(IntrinsicSize.Max)
                 .widthIn(max = 280.dp)
                 .clip(shape)
@@ -513,13 +523,58 @@ private val LOCAL_ALBUM_ARTIST_SORT_SPECS = listOf(
 )
 private val LOCAL_ALBUM_SORT_SPECS = listOf(
     SONG_SORT_TITLE,
+    SONG_SORT_ARTIST,
     SONG_SORT_GENRE,
+    SONG_SORT_YEAR,
     SONG_SORT_DATE_ADDED,
     SONG_SORT_DATE_MODIFIED,
     SONG_SORT_DURATION,
     SONG_SORT_FILENAME,
     SONG_SORT_SAMPLE_RATE,
 )
+private val CACHE_DETAIL_SORT_SPECS = listOf(
+    SONG_SORT_TITLE,
+    SONG_SORT_ARTIST,
+    SONG_SORT_ALBUM,
+    SONG_SORT_DATE_ADDED,
+    SONG_SORT_DURATION,
+    SONG_SORT_SAMPLE_RATE,
+)
+
+internal fun cacheFolderSortOptions(tab: LocalFolderTab): List<LocalMusicSort> = when (tab) {
+    LocalFolderTab.SONGS -> listOf(
+        LocalMusicSort.TITLE_ASC,
+        LocalMusicSort.TITLE_DESC,
+        LocalMusicSort.ARTIST_ASC,
+        LocalMusicSort.ARTIST_DESC,
+        LocalMusicSort.ALBUM_ASC,
+        LocalMusicSort.ALBUM_DESC,
+        LocalMusicSort.DATE_ADDED,
+        LocalMusicSort.DATE_ADDED_OLDEST,
+        LocalMusicSort.DURATION_DESC,
+        LocalMusicSort.DURATION_ASC,
+        LocalMusicSort.SAMPLE_RATE_DESC,
+        LocalMusicSort.SAMPLE_RATE_ASC,
+    )
+    LocalFolderTab.ALBUMS -> listOf(
+        LocalMusicSort.TITLE_ASC,
+        LocalMusicSort.TITLE_DESC,
+        LocalMusicSort.ARTIST_ASC,
+        LocalMusicSort.ARTIST_DESC,
+        LocalMusicSort.DATE_ADDED,
+        LocalMusicSort.DATE_ADDED_OLDEST,
+        LocalMusicSort.TRACK_COUNT_DESC,
+        LocalMusicSort.TRACK_COUNT_ASC,
+    )
+    else -> listOf(
+        LocalMusicSort.TITLE_ASC,
+        LocalMusicSort.TITLE_DESC,
+        LocalMusicSort.DATE_ADDED,
+        LocalMusicSort.DATE_ADDED_OLDEST,
+        LocalMusicSort.TRACK_COUNT_DESC,
+        LocalMusicSort.TRACK_COUNT_ASC,
+    )
+}
 private val LOCAL_PLAYLIST_SORT_SPECS = listOf(
     SONG_SORT_TITLE,
     SONG_SORT_ARTIST,

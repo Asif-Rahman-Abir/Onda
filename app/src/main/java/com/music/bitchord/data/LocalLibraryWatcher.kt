@@ -26,10 +26,7 @@ import kotlinx.coroutines.launch
 internal object LocalLibraryWatcher {
     private const val MAX_DIRECTORY_FILE_OBSERVERS = 128
 
-    private val WATCHED_MEDIA_EXTENSIONS = setOf(
-        "m3u", "m3u8", "pls", "cue", "xspf", "wpl",
-        "flac", "mp3", "m4a", "alac", "wav", "aiff", "aif", "ogg", "opus", "dsf", "aac",
-    )
+    private val WATCHED_MEDIA_EXTENSIONS = AudioFileFormats.WATCHED_MEDIA_EXTENSIONS
 
     fun changes(
         context: Context,

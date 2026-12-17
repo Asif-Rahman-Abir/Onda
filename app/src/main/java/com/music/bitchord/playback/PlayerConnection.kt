@@ -835,14 +835,7 @@ fun MediaController.autoplaySectionStart(): Int = autoplaySectionStart(
  * bytes read fine as a plain file. Formats like flac/mp3/ogg/webm already
  * seek correctly through content:// and are left alone.
  */
-private val DIRECT_FILE_URI_EXTENSIONS = setOf(
-    "m4a", "m4b", "m4p", "mp4", "aac", "3ga", "3gp", "3gpp",
-    "alac", "amr", "awb", "wma", "aif", "aiff", "ac3", "dts",
-    // DSF keeps its tags at the end, so the extractor reads the tail first and
-    // seeks back to the audio; DFF walks every chunk to the end before it
-    // starts, and seeks back the same way.
-    "dsf", "dff",
-)
+private val DIRECT_FILE_URI_EXTENSIONS = com.music.bitchord.data.AudioFileFormats.DIRECT_FILE_URI_EXTENSIONS
 
 private fun resolvePlaybackUri(uriString: String, localPath: String?): String {
     if (localPath.isNullOrBlank() || !uriString.startsWith("content://")) return uriString

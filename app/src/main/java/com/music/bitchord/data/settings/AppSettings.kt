@@ -936,6 +936,9 @@ object AppSettings {
     /** Layout used by the Recents shelf on Play; compact tracks are the default. */
     val librarySort = MutableStateFlow(LibrarySort.DEFAULT)
 
+    /** Per-shelf sort order on Library "Show All" grids (falls back to [librarySort]). */
+    val libraryShelfSorts = MutableStateFlow<Map<String, LibrarySort>>(emptyMap())
+
     /**
      * Each album/playlist page's track-list order, keyed by browse id —
      * Spotify-style, every page keeps its own. A page never touched reads as
@@ -1529,6 +1532,7 @@ object AppSettings {
         librarySort.value = prefs.getString(KEY_LIBRARY_SORT, null)
             ?.let { saved -> LibrarySort.entries.firstOrNull { it.name == saved } }
             ?: LibrarySort.DEFAULT
+        libraryShelfSorts.value = parseLibraryShelfSorts(prefs.getString(KEY_LIBRARY_SHELF_SORTS, null))
         detailSongSorts.value = readDetailSongSorts()
         localMusicFolderUri.value = prefs.getString(KEY_LOCAL_MUSIC_FOLDER_URI, "").orEmpty()
         localMusicScanMode.value = prefs.getString(KEY_LOCAL_MUSIC_SCAN_MODE, null)
@@ -2797,6 +2801,19 @@ object AppSettings {
         prefs.edit().putString(KEY_LIBRARY_SORT, value.name).apply()
     }
 
+    fun setLibrarySortForShelf(shelfTitle: String?, value: LibrarySort) {
+        val key = shelfTitle?.trim()?.takeIf { it.isNotEmpty() }
+        if (key == null) {
+            setLibrarySort(value)
+            return
+        }
+        libraryShelfSorts.value = libraryShelfSorts.value + (key to value)
+        prefs.edit().putString(
+            KEY_LIBRARY_SHELF_SORTS,
+            serializeLibraryShelfSorts(libraryShelfSorts.value),
+        ).apply()
+    }
+
     fun setDetailSongSort(browseId: String, value: SongSort) {
         detailSongSorts.value = detailSongSorts.value + (browseId to value)
         prefs.edit().putString(
@@ -3172,6 +3189,26 @@ object AppSettings {
         return browseId in updated
     }
 
+    internal fun serializeLibraryShelfSorts(map: Map<String, LibrarySort>): String =
+        Json.encodeToString(
+            MapSerializer(String.serializer(), String.serializer()),
+            map.mapValues { (_, sort) -> sort.name },
+        )
+
+    internal fun parseLibraryShelfSorts(raw: String?): Map<String, LibrarySort> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val decoded = runCatching {
+            Json.decodeFromString(
+                MapSerializer(String.serializer(), String.serializer()),
+                raw.trim(),
+            )
+        }.getOrNull() ?: return emptyMap()
+        return decoded.mapNotNull { (title, name) ->
+            val sort = LibrarySort.entries.firstOrNull { it.name == name }
+            if (title.isBlank() || sort == null) null else title to sort
+        }.toMap()
+    }
+
     private fun readDetailSongSorts(): Map<String, SongSort> =
         parseDetailSongSorts(prefs.getString(KEY_DETAIL_SONG_SORTS, null))
 
@@ -3508,6 +3545,7 @@ object AppSettings {
     private const val KEY_LOCAL_MUSIC_SORT = "local_music_sort"
     private const val KEY_DOWNLOADED_MUSIC_SORT = "downloaded_music_sort"
     private const val KEY_LIBRARY_SORT = "library_sort"
+    private const val KEY_LIBRARY_SHELF_SORTS = "library_shelf_sorts"
     private const val KEY_DETAIL_SONG_SORTS = "detail_song_sorts"
     private const val KEY_LOCAL_MUSIC_VIEW_TYPE = "local_music_view_type"
     private const val KEY_DOWNLOADED_MUSIC_VIEW_TYPE = "downloaded_music_view_type"

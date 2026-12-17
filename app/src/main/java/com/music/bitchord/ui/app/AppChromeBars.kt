@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.Upgrade
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +46,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -55,6 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.session.MediaController
 import com.music.bitchord.R
 import com.music.bitchord.data.AppUpdateChecker
+import com.music.bitchord.data.LocalAlphabet
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.listentogether.ServerConnectionState
 import com.music.bitchord.data.model.Account
@@ -63,6 +66,7 @@ import com.music.bitchord.data.model.DetailPage
 import com.music.bitchord.data.model.HomeShelf
 import com.music.bitchord.data.model.MoodGenre
 import com.music.bitchord.data.model.UiState
+import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.data.settings.NowPlayingLayout
 import com.music.bitchord.data.settings.SongSort
 import com.music.bitchord.playback.PlayerReads
@@ -378,8 +382,20 @@ private fun AppTopBarActions(
                 )
             }
         }
-        if ((isReleaseDetail || isLocalDetail || isLocalArtistDetail) && activeLocalPage != null) {
+        if ((isReleaseDetail || isLocalDetail || isLocalArtistDetail) && activeLocalPage != null && detailActiveShelf == null) {
             val releaseSongs = (activeLocalPage.songs as? UiState.Success)?.data.orEmpty()
+            val locale = LocalConfiguration.current.locales[0]
+            val localHasSorts = if (isLocalDetail) {
+                val localMusicLayout by AppSettings.localMusicLayout.collectAsStateWithLifecycle()
+                val id = activeLocalPage.browseId
+                val isHub = id == "local:all" && localMusicLayout == com.music.bitchord.data.settings.LocalMusicLayout.HUB
+                val activeTab = com.music.bitchord.ui.screens.LocalFolderTab.fromCategoryBrowseId(id)
+                    ?: shell.localFolderStates[id]?.tab
+                    ?: com.music.bitchord.ui.screens.LocalFolderTab.SONGS
+                !isHub && activeTab.sortOptions.isNotEmpty()
+            } else {
+                true
+            }
             if (releaseSongs.isNotEmpty()) {
                 IconButton(onClick = { shell.detailSearching = !shell.detailSearching }) {
                     Icon(
@@ -395,9 +411,11 @@ private fun AppTopBarActions(
                 onClick = { if (isLocalDetail) shell.folderMenuOpen = true else shell.songSortMenuOpen = true },
             ) {
                 Icon(
-                    Icons.Rounded.Sort,
+                    if (localHasSorts) Icons.Rounded.Sort else Icons.Rounded.MoreVert,
                     contentDescription = stringResource(
-                        if (isLocalDetail) R.string.sort_music else R.string.sort_songs,
+                        if (!localHasSorts) R.string.more
+                        else if (isLocalDetail) R.string.sort_music
+                        else R.string.sort_songs,
                     ),
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
@@ -406,6 +424,7 @@ private fun AppTopBarActions(
                 IconButton(
                     modifier = Modifier.menuAnchor(),
                     onClick = {
+                        val newestFirst = com.music.bitchord.data.playlist.isNewestFirstPlaylist(detail.browseId)
                         shell.openBrowseMenu(
                             BrowseTarget(
                                 browseId = detail.browseId,
@@ -413,7 +432,11 @@ private fun AppTopBarActions(
                                 subtitle = detail.subtitle,
                                 thumbnailUrl = detail.thumbnailUrl,
                                 type = detail.type,
-                                songs = releaseSongs.sortedForDetail(songSort).map { song ->
+                                songs = releaseSongs.sortedForDetail(
+                                    sort = songSort,
+                                    alphabet = LocalAlphabet(locale, ignoreThe = false),
+                                    defaultDateOrderNewestFirst = newestFirst,
+                                ).map { song ->
                                     if (detail.type == BrowseType.ALBUM) {
                                         song.copy(albumName = song.albumName ?: detail.title)
                                     } else {

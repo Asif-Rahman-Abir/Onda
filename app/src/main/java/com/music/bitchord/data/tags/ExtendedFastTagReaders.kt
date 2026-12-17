@@ -92,7 +92,7 @@ internal object ExtendedFastTagReaders {
                                 "IPRD" -> infoAlbum = value ?: infoAlbum
                                 "ITRK" -> infoTrack = FastAudioTagReader.parseNumber(value) ?: infoTrack
                                 "IGNR" -> infoGenre = value ?: infoGenre
-                                "ICRD" -> infoYear = FastAudioTagReader.parseYear(value) ?: infoYear
+                                "ICRD", "IDIT", "YEAR" -> infoYear = FastAudioTagReader.parseYear(value) ?: infoYear
                             }
                             p += subSz + (subSz and 1)
                         }
@@ -452,7 +452,9 @@ internal object ExtendedFastTagReaders {
             trackNumber = FastAudioTagReader.parseNumber(map["TRACK"]),
             discNumber = FastAudioTagReader.parseNumber(map["DISC"]),
             genre = FastAudioTagReader.cleanId3Genre(map["GENRE"]),
-            year = FastAudioTagReader.parseYear(map["YEAR"] ?: map["DATE"]),
+            year = FastAudioTagReader.parseYear(
+                map["YEAR"] ?: map["DATE"] ?: map["ORIGINALDATE"] ?: map["RELEASE DATE"] ?: map["RECORD DATE"],
+            ),
             replayGainTrackDb = FastAudioTagReader.parseReplayGainDb(map["REPLAYGAIN_TRACK_GAIN"]),
             replayGainAlbumDb = FastAudioTagReader.parseReplayGainDb(map["REPLAYGAIN_ALBUM_GAIN"]),
             replayGainTrackPeak = FastAudioTagReader.parseReplayGainPeak(map["REPLAYGAIN_TRACK_PEAK"]),
@@ -539,7 +541,7 @@ internal object ExtendedFastTagReaders {
             sampleRateHz = sampleRateHz,
             channels = channels,
             genre = comments["GENRE"],
-            year = FastAudioTagReader.parseYear(comments["DATE"] ?: comments["YEAR"] ?: comments["ORIGINALDATE"]),
+            year = FastAudioTagReader.parseVorbisYear(comments),
             replayGainTrackDb = FastAudioTagReader.parseReplayGainDb(comments["REPLAYGAIN_TRACK_GAIN"]) ?: r128Track,
             replayGainAlbumDb = FastAudioTagReader.parseReplayGainDb(comments["REPLAYGAIN_ALBUM_GAIN"]) ?: r128Album,
             replayGainTrackPeak = FastAudioTagReader.parseReplayGainPeak(comments["REPLAYGAIN_TRACK_PEAK"]),
@@ -599,6 +601,8 @@ internal object ExtendedFastTagReaders {
 
         val map = HashMap<String, String>()
         var hasTagsElem = false
+        var info = MatroskaInfo()
+        var trackSpec = MatroskaTrackSpec()
         var pos = raf.filePointer
         var elems = 0
         while (pos < segEnd && ++elems <= 65_536) {
@@ -608,30 +612,335 @@ internal object ExtendedFastTagReaders {
             if (sz < 0L) break
             val next = raf.filePointer + sz
             if (next > segEnd) break
-            if (id == 0x1254C367L && sz <= TagCodecLimits.MAX_METADATA_BYTES) {
-                hasTagsElem = true
-                val buf = ByteArray(sz.toInt())
-                raf.readFully(buf)
-                parseMatroskaTags(buf, map)
+            when (id) {
+                0x1549A966L -> if (sz in 1L..262_144L) {
+                    val buf = ByteArray(sz.toInt())
+                    raf.readFully(buf)
+                    info = parseMatroskaInfo(buf)
+                }
+                0x1654AE6BL -> if (sz in 1L..524_288L) {
+                    val buf = ByteArray(sz.toInt())
+                    raf.readFully(buf)
+                    trackSpec = parseMatroskaTracks(buf)
+                }
+                0x1254C367L -> if (sz <= TagCodecLimits.MAX_METADATA_BYTES) {
+                    hasTagsElem = true
+                    val buf = ByteArray(sz.toInt())
+                    raf.readFully(buf)
+                    parseMatroskaTags(buf, map)
+                }
             }
             pos = next
         }
 
-        if (!hasTagsElem) return null
-        FastTags(
-            title = map["TITLE"],
+        buildMatroskaFastTags(map, hasTagsElem, info, trackSpec)
+    }
+
+    /** Stream-based Matroska / WebM / MKA header reader (for SAF, SMB, WebDAV). */
+    fun readMatroskaStream(stream: java.io.InputStream): FastTags? {
+        val buf = ByteArray(512 * 1024)
+        var total = 0
+        while (total < buf.size) {
+            val n = stream.read(buf, total, buf.size - total)
+            if (n <= 0) break
+            total += n
+        }
+        if (total < 16) return null
+        val data = if (total == buf.size) buf else buf.copyOf(total)
+        val ebml = readEbmlId(data, 0) ?: return null
+        if (ebml.first != 0x1A45DFA3L) return null
+        val ebmlSz = readEbmlSize(data, ebml.second) ?: return null
+        if (ebmlSz.first < 0L) return null
+        val segStart = ebmlSz.second + ebmlSz.first.toInt()
+        if (segStart < 0 || segStart + 5 > data.size) return null
+        val seg = readEbmlId(data, segStart) ?: return null
+        if (seg.first != 0x18538067L) return null
+        val segSz = readEbmlSize(data, seg.second) ?: return null
+        val segEnd = if (segSz.first < 0L) data.size else minOf(data.size, segSz.second + segSz.first.coerceAtMost(data.size.toLong()).toInt())
+
+        val map = HashMap<String, String>()
+        var hasTagsElem = false
+        var info = MatroskaInfo()
+        var trackSpec = MatroskaTrackSpec()
+        var pos = segSz.second
+        var elems = 0
+        while (pos < segEnd && ++elems <= 4096) {
+            val id = readEbmlId(data, pos) ?: break
+            val sz = readEbmlSize(data, id.second) ?: break
+            if (sz.first < 0L) break
+            val payloadStart = sz.second
+            val payloadEnd = payloadStart + sz.first.coerceAtMost((segEnd - payloadStart).toLong()).toInt()
+            if (payloadStart >= segEnd) break
+            val complete = payloadStart + sz.first <= segEnd.toLong()
+            when (id.first) {
+                0x1549A966L -> if (complete && sz.first in 1L..262_144L) {
+                    info = parseMatroskaInfo(data.copyOfRange(payloadStart, payloadEnd))
+                }
+                0x1654AE6BL -> if (complete && sz.first in 1L..524_288L) {
+                    trackSpec = parseMatroskaTracks(data.copyOfRange(payloadStart, payloadEnd))
+                }
+                0x1254C367L -> if (complete && sz.first <= TagCodecLimits.MAX_METADATA_BYTES) {
+                    hasTagsElem = true
+                    parseMatroskaTags(data.copyOfRange(payloadStart, payloadEnd), map)
+                }
+                0x1F43B675L -> break // Reached Cluster (audio payload); stop scanning header stream.
+            }
+            if (!complete) break
+            pos = payloadEnd
+        }
+        return buildMatroskaFastTags(map, hasTagsElem, info, trackSpec)
+    }
+
+    private data class MatroskaInfo(
+        val durationMs: Long? = null,
+        val title: String? = null,
+    )
+
+    private data class MatroskaTrackSpec(
+        val codec: String? = null,
+        val isLossless: Boolean? = null,
+        val sampleRateHz: Int? = null,
+        val bitsPerSample: Int? = null,
+        val channels: Int? = null,
+        val hasVideoTrack: Boolean? = null,
+    )
+
+    private fun buildMatroskaFastTags(
+        map: Map<String, String>,
+        hasTagsElem: Boolean,
+        info: MatroskaInfo,
+        trackSpec: MatroskaTrackSpec,
+    ): FastTags? {
+        if (!hasTagsElem && info.durationMs == null && trackSpec.sampleRateHz == null &&
+            trackSpec.codec == null && trackSpec.hasVideoTrack == null
+        ) return null
+        return FastTags(
+            title = map["TITLE"] ?: info.title,
             artist = map["ARTIST"],
             album = map["ALBUM"],
             albumArtist = map["ALBUM_ARTIST"] ?: map["ALBUMARTIST"],
+            durationMs = info.durationMs,
             trackNumber = FastAudioTagReader.parseNumber(map["PART_NUMBER"] ?: map["TRACK"]),
             discNumber = FastAudioTagReader.parseNumber(map["DISCNUMBER"] ?: map["DISC"]),
+            sampleRateHz = trackSpec.sampleRateHz,
+            bitsPerSample = trackSpec.bitsPerSample,
+            channels = trackSpec.channels,
             genre = map["GENRE"],
-            year = FastAudioTagReader.parseYear(map["DATE_RELEASED"] ?: map["DATE"] ?: map["YEAR"]),
+            year = FastAudioTagReader.parseYear(
+                map["DATE_RELEASED"] ?: map["DATE_RECORDED"] ?: map["ORIGINAL_DATE"]
+                    ?: map["RELEASE_DATE"] ?: map["DATE"] ?: map["YEAR"],
+            ),
             replayGainTrackDb = FastAudioTagReader.parseReplayGainDb(map["REPLAYGAIN_TRACK_GAIN"]),
             replayGainAlbumDb = FastAudioTagReader.parseReplayGainDb(map["REPLAYGAIN_ALBUM_GAIN"]),
             replayGainTrackPeak = FastAudioTagReader.parseReplayGainPeak(map["REPLAYGAIN_TRACK_PEAK"]),
             replayGainAlbumPeak = FastAudioTagReader.parseReplayGainPeak(map["REPLAYGAIN_ALBUM_PEAK"]),
-            hasMetadataBlock = true,
+            hasMetadataBlock = hasTagsElem,
+            codec = trackSpec.codec,
+            isLossless = trackSpec.isLossless,
+            hasVideoTrack = trackSpec.hasVideoTrack,
+        )
+    }
+
+    private fun readEbmlId(buf: ByteArray, off: Int): Pair<Long, Int>? {
+        if (off >= buf.size) return null
+        val first = buf[off].toInt() and 0xFF
+        var w = 1
+        var mask = 0x80
+        while (mask != 0 && (first and mask) == 0) { mask = mask shr 1; w++ }
+        if (mask == 0 || w > 4 || off + w > buf.size) return null
+        var v = first.toLong()
+        for (i in 1 until w) v = (v shl 8) or (buf[off + i].toLong() and 0xFF)
+        return v to (off + w)
+    }
+
+    private fun readEbmlSize(buf: ByteArray, off: Int): Pair<Long, Int>? {
+        if (off >= buf.size) return null
+        val first = buf[off].toInt() and 0xFF
+        var w = 1
+        var mask = 0x80
+        while (mask != 0 && (first and mask) == 0) { mask = mask shr 1; w++ }
+        if (mask == 0 || w > 8 || off + w > buf.size) return null
+        var v = (first and (mask - 1)).toLong()
+        for (i in 1 until w) v = (v shl 8) or (buf[off + i].toLong() and 0xFF)
+        val maxVal = (1L shl (7 * w)) - 1L
+        return (if (v == maxVal) -1L else v) to (off + w)
+    }
+
+    private fun readEbmlUint(buf: ByteArray, off: Int, len: Int): Long {
+        var v = 0L
+        for (i in 0 until minOf(len, 8)) {
+            v = (v shl 8) or (buf[off + i].toLong() and 0xFF)
+        }
+        return v
+    }
+
+    private fun readEbmlFloat(buf: ByteArray, off: Int, len: Int): Double? = when (len) {
+        4 -> java.lang.Float.intBitsToFloat(TagIo.be32(buf, off)).toDouble().takeIf { it.isFinite() }
+        8 -> {
+            var bits = 0L
+            for (i in 0 until 8) bits = (bits shl 8) or (buf[off + i].toLong() and 0xFF)
+            java.lang.Double.longBitsToDouble(bits).takeIf { it.isFinite() }
+        }
+        else -> null
+    }
+
+    private fun parseMatroskaInfo(buf: ByteArray): MatroskaInfo {
+        var timestampScale = 1_000_000L
+        var durationTicks: Double? = null
+        var title: String? = null
+        var pos = 0
+        while (pos < buf.size) {
+            val id = readEbmlId(buf, pos) ?: break
+            val sz = readEbmlSize(buf, id.second) ?: break
+            if (sz.first !in 0L..(buf.size - sz.second).toLong()) break
+            val len = sz.first.toInt()
+            when (id.first) {
+                0x2AD7B1L -> readEbmlUint(buf, sz.second, len).takeIf { it > 0L }?.let { timestampScale = it }
+                0x4489L -> readEbmlFloat(buf, sz.second, len)?.takeIf { it > 0.0 }?.let { durationTicks = it }
+                0x7BA9L -> if (len in 1..4096) {
+                    title = String(buf, sz.second, len, Charsets.UTF_8)
+                        .trim { it == '\u0000' || it.isWhitespace() }
+                        .takeIf { it.isNotEmpty() }
+                }
+            }
+            pos = sz.second + len
+        }
+        val durationMs = durationTicks?.let { ticks ->
+            ((ticks * timestampScale.toDouble()) / 1_000_000.0).toLong().takeIf { it > 0L }
+        }
+        return MatroskaInfo(durationMs = durationMs, title = title)
+    }
+
+    private fun parseMatroskaTracks(buf: ByteArray): MatroskaTrackSpec {
+        var sawVideo = false
+        var sawAudio = false
+        var bestCodec: String? = null
+        var bestLossless: Boolean? = null
+        var bestSr: Int? = null
+        var bestBps: Int? = null
+        var bestCh: Int? = null
+
+        var pos = 0
+        while (pos < buf.size) {
+            val id = readEbmlId(buf, pos) ?: break
+            val sz = readEbmlSize(buf, id.second) ?: break
+            if (sz.first !in 0L..(buf.size - sz.second).toLong()) break
+            val len = sz.first.toInt()
+            if (id.first == 0xAEL) { // TrackEntry
+                var trackType = 0L
+                var codecId: String? = null
+                var codecPrivate: ByteArray? = null
+                var sr: Int? = null
+                var outSr: Int? = null
+                var ch: Int? = null
+                var bps: Int? = null
+
+                var tp = sz.second
+                val te = sz.second + len
+                while (tp < te) {
+                    val tid = readEbmlId(buf, tp) ?: break
+                    val tsz = readEbmlSize(buf, tid.second) ?: break
+                    if (tsz.first !in 0L..(te - tsz.second).toLong()) break
+                    val tlen = tsz.first.toInt()
+                    when (tid.first) {
+                        0x83L -> trackType = readEbmlUint(buf, tsz.second, tlen)
+                        0x86L -> codecId = String(buf, tsz.second, tlen, Charsets.UTF_8).trim { it == '\u0000' || it.isWhitespace() }
+                        0x63A2L -> if (tlen in 1..65_536) codecPrivate = buf.copyOfRange(tsz.second, tsz.second + tlen)
+                        0xE1L -> { // Audio
+                            var ap = tsz.second
+                            val ae = tsz.second + tlen
+                            while (ap < ae) {
+                                val aid = readEbmlId(buf, ap) ?: break
+                                val asz = readEbmlSize(buf, aid.second) ?: break
+                                if (asz.first !in 0L..(ae - asz.second).toLong()) break
+                                val alen = asz.first.toInt()
+                                when (aid.first) {
+                                    0xB5L -> readEbmlFloat(buf, asz.second, alen)?.toInt()?.takeIf { it in 8_000..768_000 }?.let { sr = it }
+                                    0x78B5L -> readEbmlFloat(buf, asz.second, alen)?.toInt()?.takeIf { it in 8_000..768_000 }?.let { outSr = it }
+                                    0x9FL -> readEbmlUint(buf, asz.second, alen).toInt().takeIf { it in 1..16 }?.let { ch = it }
+                                    0x6264L -> readEbmlUint(buf, asz.second, alen).toInt().takeIf { it in 1..64 }?.let { bps = it }
+                                }
+                                ap = asz.second + alen
+                            }
+                        }
+                    }
+                    tp = tsz.second + tlen
+                }
+
+                when (trackType) {
+                    1L -> sawVideo = true
+                    2L -> {
+                        sawAudio = true
+                        if (bestCodec == null) {
+                            val mapped: Pair<String, Boolean>? = when {
+                                codecId == "A_FLAC" -> "FLAC" to true
+                                codecId == "A_ALAC" -> "ALAC" to true
+                                codecId?.startsWith("A_PCM/") == true -> "PCM" to true
+                                codecId == "A_TRUEHD" -> "TRUEHD" to true
+                                codecId == "A_OPUS" -> "OPUS" to false
+                                codecId == "A_VORBIS" -> "VORBIS" to false
+                                codecId?.startsWith("A_AAC") == true -> "AAC" to false
+                                codecId == "A_MPEG/L3" -> "MP3" to false
+                                codecId == "A_MPEG/L2" -> "MP2" to false
+                                codecId == "A_AC3" -> "AC3" to false
+                                codecId == "A_EAC3" -> "EAC3" to false
+                                codecId?.startsWith("A_DTS") == true -> "DTS" to false
+                                else -> null
+                            }
+                            bestCodec = mapped?.first
+                            bestLossless = mapped?.second
+                            var resolvedSr = outSr ?: sr
+                            var resolvedCh = ch
+                            var resolvedBps = bps
+                            // Inspect FLAC STREAMINFO or ALAC SpecificConfig in CodecPrivate when BitDepth/SR is omitted.
+                            val cp = codecPrivate
+                            if (codecId == "A_FLAC" && cp != null && cp.size >= 42 &&
+                                cp[0] == 'f'.code.toByte() && cp[1] == 'L'.code.toByte() &&
+                                cp[2] == 'a'.code.toByte() && cp[3] == 'C'.code.toByte()
+                            ) {
+                                val si = 8
+                                val flacSr = ((cp[si + 10].toInt() and 0xFF) shl 12) or
+                                    ((cp[si + 11].toInt() and 0xFF) shl 4) or
+                                    ((cp[si + 12].toInt() and 0xF0) ushr 4)
+                                val flacCh = ((cp[si + 12].toInt() and 0x0E) ushr 1) + 1
+                                val flacBps = (((cp[si + 12].toInt() and 0x01) shl 4) or ((cp[si + 13].toInt() and 0xF0) ushr 4)) + 1
+                                if (flacSr in 8_000..768_000) resolvedSr = flacSr
+                                if (flacCh in 1..16) resolvedCh = flacCh
+                                if (flacBps in 1..64) resolvedBps = flacBps
+                            } else if (codecId == "A_ALAC" && cp != null && cp.size >= 24) {
+                                val off = if (cp.size >= 36 && String(cp, 4, 4, Charsets.ISO_8859_1) == "alac") 12 else 0
+                                if (off + 24 <= cp.size) {
+                                    val alacBps = cp[off + 5].toInt() and 0xFF
+                                    val alacCh = cp[off + 9].toInt() and 0xFF
+                                    val alacSr = TagIo.be32(cp, off + 20)
+                                    if (alacBps in 8..64) resolvedBps = alacBps
+                                    if (alacCh in 1..16) resolvedCh = alacCh
+                                    if (alacSr in 8_000..768_000) resolvedSr = alacSr
+                                }
+                            } else if (codecId == "A_OPUS" && resolvedSr == null) {
+                                resolvedSr = 48_000
+                            }
+                            bestSr = resolvedSr
+                            bestBps = resolvedBps
+                            bestCh = resolvedCh
+                        }
+                    }
+                }
+            }
+            pos = sz.second + len
+        }
+        val hasVideo: Boolean? = when {
+            sawVideo -> true
+            sawAudio -> false
+            else -> null
+        }
+        return MatroskaTrackSpec(
+            codec = bestCodec,
+            isLossless = bestLossless,
+            sampleRateHz = bestSr,
+            bitsPerSample = bestBps,
+            channels = bestCh,
+            hasVideoTrack = hasVideo,
         )
     }
 

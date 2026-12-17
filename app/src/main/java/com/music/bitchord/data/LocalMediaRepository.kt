@@ -35,13 +35,10 @@ object LocalMediaRepository {
     // `mp4`/`webm` are allowed for audio-only containers (Dolby AC-4, E-AC-3,
     // ALAC, Opus), and direct filesystem/SAF scans explicitly verify that no
     // video track is present before indexing them.
-    private val localMusicExtensions = setOf(
-        "mp3", "m4a", "mp4", "flac", "wav", "aiff", "aif", "wv", "ape",
-        "ogg", "opus", "aac", "webm", "dsf", "dff",
-    )
+    private val localMusicExtensions = AudioFileFormats.SCAN_EXTENSIONS
 
     /** Extensions that can carry a video track and must be verified on direct/SAF scans. */
-    internal val possibleVideoExtensions = setOf("mp4", "webm")
+    internal val possibleVideoExtensions = AudioFileFormats.POSSIBLE_VIDEO_EXTENSIONS
 
     /** Always excluded regardless of [AppSettings.filterNonMusicAudio] so videos never enter Local Music. */
     private val videoPathSegments = listOf(
@@ -614,17 +611,23 @@ object LocalMediaRepository {
         val ext = item.displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val mustVerifyNoVideo = ext in possibleVideoExtensions
 
-        var fastTags: FastAudioTagReader.FastTags? = null
-        if (!mustVerifyNoVideo) {
-            fastTags = if (item.uri.startsWith("file://") && item.path != null) {
-                FastAudioTagReader.readFile(File(item.path))
-            } else {
-                runCatching {
-                    context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { stream ->
-                        FastAudioTagReader.readStream(stream, ext, item.sizeBytes)
-                    }
-                }.getOrNull()
-            }
+        val fastTags: FastAudioTagReader.FastTags? = if (item.uri.startsWith("file://") && item.path != null) {
+            FastAudioTagReader.readFile(File(item.path))
+        } else {
+            runCatching {
+                context.contentResolver.openFileDescriptor(Uri.parse(item.uri), "r")?.use { pfd ->
+                    FastAudioTagReader.readFileDescriptor(pfd.fileDescriptor, ext, item.sizeBytes)
+                }
+            }.getOrNull() ?: runCatching {
+                context.contentResolver.openInputStream(Uri.parse(item.uri))?.use { stream ->
+                    FastAudioTagReader.readStream(stream, ext, item.sizeBytes)
+                }
+            }.getOrNull()
+        }
+
+        if (mustVerifyNoVideo && fastTags?.hasVideoTrack == true) {
+            onRejected()
+            return null
         }
 
         var title = fastTags?.title
@@ -641,9 +644,10 @@ object LocalMediaRepository {
         var hasVideo = false
 
         // Fall back to the shared LocalAudioMetadata retriever contract for containers
-        // FastAudioTagReader doesn't parse (WV/APE/WebM/trailing-moov SAF MP4) or when
-        // video-track verification is required.
-        val needsFallback = mustVerifyNoVideo ||
+        // FastAudioTagReader doesn't parse (WV/APE/unprobed SAF) or when container-level
+        // video-track verification could not prove audio-only status.
+        val verifyVideoViaRetriever = mustVerifyNoVideo && fastTags?.hasVideoTrack == null
+        val needsFallback = verifyVideoViaRetriever ||
             fastTags == null ||
             (title == null && artist == null && albumName == null && durationMs <= 0L)
 
@@ -653,7 +657,7 @@ object LocalMediaRepository {
                 context = context,
                 file = retrieverFile,
                 uriString = item.uri,
-                verifyNoVideo = mustVerifyNoVideo,
+                verifyNoVideo = verifyVideoViaRetriever,
             )
             hasVideo = ret.hasVideo
             if (!hasVideo) {
@@ -695,8 +699,14 @@ object LocalMediaRepository {
         val modSec = item.lastModifiedMs.takeIf { it > 0L }?.div(1_000L)
 
         val channels = fastTags?.channels
-        val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
-        val hiRes = FastAudioTagReader.isHiResAudio(ext, sampleRateHz, bitsPerSample)
+        val formatLabel = AudioFileFormats.displayFormat(ext, fastTags?.codec)
+        val hiRes = FastAudioTagReader.isHiResAudio(
+            extension = ext,
+            sampleRateHz = sampleRateHz,
+            bitsPerSample = bitsPerSample,
+            codec = fastTags?.codec,
+            isLossless = fastTags?.isLossless,
+        )
 
         val baseSong = Song(
             videoId = videoIdByUri[item.uri] ?: item.uri,
@@ -741,17 +751,14 @@ object LocalMediaRepository {
      */
     internal fun enrichMediaStoreSpecs(song: Song, sizeBytes: Long, context: Context? = null): Song {
         val ext = song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
-        val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+        val formatLabel = AudioFileFormats.displayFormat(ext)
         // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP3/MP4) so embedded tags,
         // lossless specs, ReplayGain tags, and missing genre/year/sample-rate fields are indexed.
-        val readHeader = ext in setOf(
-            "flac", "wav", "aiff", "aif", "dsf", "dff", "alac", "m4a", "m4b",
-            "mp3", "ogg", "oga", "opus", "mp4", "aac", "wv", "ape", "webm", "mka",
-        )
+        val readHeader = ext in AudioFileFormats.FAST_HEADER_EXTENSIONS
         val file = song.localPath?.let(::File)?.takeIf { it.canRead() }
         val fast = if (readHeader && file != null) FastAudioTagReader.readFile(file) else null
         val enriched = mergeMediaStoreFastTags(song, fast, formatLabel, sizeBytes)
-        if (fast != null || context == null || ext !in setOf("wv", "ape", "webm", "mka", "wma")) {
+        if (fast != null || context == null || ext !in setOf("wv", "ape", "webm", "mka", "ac3", "eac3", "dts", "amr", "3gp")) {
             return enriched
         }
         val ret = LocalAudioMetadata.extractFromRetriever(
@@ -766,7 +773,7 @@ object LocalMediaRepository {
             localYear = enriched.localYear ?: ret.year,
             localSampleRateHz = sr,
             localBitsPerSample = bps,
-            sourceHiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps),
+            sourceHiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps, fast?.codec, fast?.isLossless),
         )
     }
 
@@ -780,7 +787,8 @@ object LocalMediaRepository {
         val sr = fast?.sampleRateHz ?: song.localSampleRateHz
         val bps = fast?.bitsPerSample ?: song.localBitsPerSample
         val ch = fast?.channels ?: song.localChannels
-        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps)
+        val resolvedFormat = AudioFileFormats.displayFormat(ext, fast?.codec) ?: formatLabel
+        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps, fast?.codec, fast?.isLossless)
         val embeddedTitle = fast?.title.cleanTag()?.removeAudioExtension()
         val embeddedArtist = fast?.artist.cleanTag()
         val embeddedAlbum = fast?.album.cleanTag()
@@ -801,7 +809,7 @@ object LocalMediaRepository {
             localSampleRateHz = sr,
             localBitsPerSample = bps,
             localChannels = ch,
-            localFormat = formatLabel ?: song.localFormat,
+            localFormat = resolvedFormat ?: song.localFormat,
             localFileSizeBytes = sizeBytes.takeIf { it > 0L } ?: song.localFileSizeBytes,
             localGenre = if (authoritative) embeddedGenre else (embeddedGenre ?: song.localGenre),
             localYear = if (authoritative) embeddedYear else (embeddedYear ?: song.localYear),
@@ -1691,14 +1699,7 @@ object LocalMediaRepository {
         }
     }
 
-    private fun isAudioFileName(name: String): Boolean {
-        val lower = name.lowercase(Locale.ROOT)
-        return lower.endsWith(".mp3") || lower.endsWith(".m4a") ||
-            lower.endsWith(".flac") || lower.endsWith(".wav") ||
-            lower.endsWith(".ogg") || lower.endsWith(".opus") ||
-            lower.endsWith(".aac") || lower.endsWith(".webm") ||
-            lower.endsWith(".3gp")
-    }
+    private fun isAudioFileName(name: String): Boolean = AudioFileFormats.isAudioFileName(name)
 
     /**
      * A song built from a file in the downloads folder the app has no record of
@@ -1738,11 +1739,19 @@ object LocalMediaRepository {
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val fastTags = if (ext.isNotEmpty()) {
             runCatching {
+                context.contentResolver.openFileDescriptor(Uri.parse(uriStr), "r")?.use { pfd ->
+                    FastAudioTagReader.readFileDescriptor(pfd.fileDescriptor, ext)
+                }
+            }.getOrNull() ?: runCatching {
                 context.contentResolver.openInputStream(Uri.parse(uriStr))?.use { stream ->
                     FastAudioTagReader.readStream(stream, ext)
                 }
             }.getOrNull()
         } else null
+        val sr = fastTags?.sampleRateHz ?: retrieved.sampleRateHz
+        val bps = fastTags?.bitsPerSample ?: retrieved.bitsPerSample
+        val formatLabel = AudioFileFormats.displayFormat(ext, fastTags?.codec)
+        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps, fastTags?.codec, fastTags?.isLossless)
 
         val result = Song(
             videoId = uriStr,
@@ -1755,12 +1764,15 @@ object LocalMediaRepository {
             localDateAddedSeconds = scanned?.dateAddedSeconds,
             localDateModifiedSeconds = scanned?.dateModifiedSeconds,
             trackNumber = trackNumber,
+            sourceHiRes = hiRes,
             localAlbumArtist = albumArtist,
             localDiscNumber = discNumber,
             localGenre = retrieved.genre ?: fastTags?.genre,
             localYear = retrieved.year ?: fastTags?.year,
-            localSampleRateHz = fastTags?.sampleRateHz ?: retrieved.sampleRateHz,
-            localBitsPerSample = fastTags?.bitsPerSample ?: retrieved.bitsPerSample,
+            localSampleRateHz = sr,
+            localBitsPerSample = bps,
+            localChannels = fastTags?.channels,
+            localFormat = formatLabel,
             localReplayGainTrackDb = fastTags?.replayGainTrackDb,
             localReplayGainAlbumDb = fastTags?.replayGainAlbumDb,
             localReplayGainTrackPeak = fastTags?.replayGainTrackPeak,

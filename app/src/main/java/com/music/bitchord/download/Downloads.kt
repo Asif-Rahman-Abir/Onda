@@ -1470,7 +1470,79 @@ object Downloads {
         return byUri to byPath
     }
 
+    private data class DownloadFileProbe(
+        val displayName: String? = null,
+        val dateModifiedSeconds: Long? = null,
+        val fastTags: FastAudioTagReader.FastTags? = null,
+    )
+
+    private val downloadProbeCache = java.util.concurrent.ConcurrentHashMap<String, DownloadFileProbe>()
+
+    private fun probeUnindexedDownload(
+        context: Context,
+        uriString: String,
+        uri: Uri,
+        knownDisplayName: String?,
+        dateModifiedHintSec: Long?,
+    ): DownloadFileProbe {
+        val cacheKey = "$uriString|${dateModifiedHintSec ?: 0L}"
+        downloadProbeCache[cacheKey]?.let { return it }
+        var displayName = knownDisplayName?.takeIf { it.isNotBlank() }
+        var dateModifiedSec: Long? = null
+        val file = uri.takeIf { it.scheme == "file" }?.path?.let(::File)?.takeIf { it.isFile && it.canRead() }
+        if (file != null) {
+            if (displayName == null) displayName = file.name
+            dateModifiedSec = file.lastModified().takeIf { it > 0L }?.div(1_000L)
+        } else if (uri.scheme == "content") {
+            runCatching {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.MediaStore.MediaColumns.DATE_MODIFIED),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                            displayName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: displayName
+                        }
+                        val modIdx = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DATE_MODIFIED)
+                        if (modIdx >= 0 && !cursor.isNull(modIdx)) {
+                            dateModifiedSec = cursor.getLong(modIdx).takeIf { it > 0L }
+                        }
+                    }
+                }
+            }
+        }
+        val ext = com.music.bitchord.data.AudioFileFormats.extensionOf(file?.name ?: displayName)
+        val fast = if (ext in com.music.bitchord.data.AudioFileFormats.FAST_HEADER_EXTENSIONS) {
+            if (file != null) {
+                FastAudioTagReader.readFile(file)
+            } else {
+                runCatching {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        FastAudioTagReader.readFileDescriptor(pfd.fileDescriptor, ext)
+                    }
+                }.getOrNull() ?: runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        FastAudioTagReader.readStream(stream, ext)
+                    }
+                }.getOrNull()
+            }
+        } else null
+        val probed = DownloadFileProbe(
+            displayName = displayName,
+            dateModifiedSeconds = dateModifiedSec,
+            fastTags = fast,
+        )
+        if (downloadProbeCache.size >= 4_096) downloadProbeCache.clear()
+        downloadProbeCache[cacheKey] = probed
+        return probed
+    }
+
     private fun buildDownloadedSong(
+        context: Context,
         videoId: String,
         meta: SavedSongMetadata,
         uriString: String,
@@ -1478,19 +1550,30 @@ object Downloads {
         downloadFormat: String?,
         dateAddedSeconds: Long?,
         dateModifiedSeconds: Long?,
+        knownDisplayName: String?,
         indexedByUri: Map<String, Song>,
         indexedByPath: Map<String, Song>,
     ): Song {
         val filePath = uri.takeIf { it.scheme == "file" }?.path
         val indexed = indexedByUri[uriString] ?: filePath?.let { indexedByPath[it] }
+        val probe = if (indexed == null) {
+            probeUnindexedDownload(context, uriString, uri, knownDisplayName, dateModifiedSeconds)
+        } else null
+        val fast = probe?.fastTags
         val (badgeSr, badgeBps) = parseDownloadFormatSpecs(downloadFormat)
-        val sr = indexed?.localSampleRateHz ?: badgeSr
-        val bps = indexed?.localBitsPerSample ?: badgeBps
+        val sr = indexed?.localSampleRateHz ?: fast?.sampleRateHz ?: badgeSr
+        val bps = indexed?.localBitsPerSample ?: fast?.bitsPerSample ?: badgeBps
+        val rawExt = com.music.bitchord.data.AudioFileFormats.extensionOf(filePath ?: probe?.displayName)
         val formatToken = indexed?.localFormat
+            ?: com.music.bitchord.data.AudioFileFormats.displayFormat(rawExt, fast?.codec)
             ?: downloadFormat?.substringBefore('•')?.trim()?.takeIf { it.isNotEmpty() }
-            ?: filePath?.substringAfterLast('.', "")?.takeIf { it.isNotBlank() }
+            ?: rawExt.takeIf { it.isNotBlank() }
         val isHiRes = indexed?.sourceHiRes == true ||
-            FastAudioTagReader.isHiResAudio(formatToken, sr, bps)
+            FastAudioTagReader.isHiResAudio(rawExt.ifBlank { formatToken }, sr, bps, fast?.codec ?: formatToken, fast?.isLossless)
+        val resolvedModifiedSec = dateModifiedSeconds ?: indexed?.localDateModifiedSeconds ?: probe?.dateModifiedSeconds
+        // Only store full filesystem paths in `localPath` — never a bare display filename,
+        // which would pollute folder grouping and directory watchers.
+        val resolvedPath = filePath ?: indexed?.localPath
         return Song(
             videoId = videoId,
             title = meta.title,
@@ -1499,19 +1582,19 @@ object Downloads {
             durationText = meta.durationText,
             albumName = meta.albumName,
             localUri = uriString,
-            localPath = filePath ?: indexed?.localPath,
+            localPath = resolvedPath,
             downloadFormat = downloadFormat,
             localDateAddedSeconds = dateAddedSeconds,
-            localDateModifiedSeconds = dateModifiedSeconds,
-            trackNumber = indexed?.trackNumber,
-            localDiscNumber = indexed?.localDiscNumber,
-            localAlbumArtist = indexed?.localAlbumArtist,
-            localGenre = indexed?.localGenre,
-            localYear = indexed?.localYear,
+            localDateModifiedSeconds = resolvedModifiedSec,
+            trackNumber = indexed?.trackNumber ?: fast?.trackNumber,
+            localDiscNumber = indexed?.localDiscNumber ?: fast?.discNumber,
+            localAlbumArtist = indexed?.localAlbumArtist ?: fast?.albumArtist,
+            localGenre = indexed?.localGenre ?: fast?.genre,
+            localYear = indexed?.localYear ?: fast?.year?.takeIf { it in 1000..2999 },
             localSampleRateHz = sr,
             localBitsPerSample = bps,
-            localChannels = indexed?.localChannels,
-            localFormat = indexed?.localFormat,
+            localChannels = indexed?.localChannels ?: fast?.channels,
+            localFormat = formatToken,
             sourceHiRes = isHiRes,
         )
     }
@@ -1551,6 +1634,7 @@ object Downloads {
                     }
                 result.add(
                     buildDownloadedSong(
+                        context = context,
                         videoId = meta.videoId,
                         meta = meta,
                         uriString = meta.uri,
@@ -1558,6 +1642,7 @@ object Downloads {
                         downloadFormat = downloadFormat,
                         dateAddedSeconds = dateAddedSeconds,
                         dateModifiedSeconds = dateModifiedSeconds,
+                        knownDisplayName = displayNamesByUri[meta.uri],
                         indexedByUri = indexedByUri,
                         indexedByPath = indexedByPath,
                     ),
@@ -1630,6 +1715,7 @@ object Downloads {
                     fileModifiedMillis = fileModifiedMillis,
                 )
                 buildDownloadedSong(
+                    context = context,
                     videoId = videoId,
                     meta = meta,
                     uriString = uriString,
@@ -1637,6 +1723,7 @@ object Downloads {
                     downloadFormat = meta.downloadFormat ?: legacyYoutubeDownloadBadge(context, uri),
                     dateAddedSeconds = dateAddedSeconds,
                     dateModifiedSeconds = dateModifiedSeconds,
+                    knownDisplayName = displayNames[uriString],
                     indexedByUri = indexedByUri,
                     indexedByPath = indexedByPath,
                 )

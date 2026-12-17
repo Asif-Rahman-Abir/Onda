@@ -19,7 +19,7 @@ internal object AudioTagCodecRegistry {
         "m4a", "mp4", "alac", "m4b", "aac",
         "ogg", "oga", "opus",
         "wav",
-        "aiff", "aif",
+        "aiff", "aif", "aifc",
         "dsf", "dff",
         "wv", "ape",
         "webm", "mka",
@@ -65,7 +65,7 @@ internal object AudioTagCodecRegistry {
             "m4a", "mp4", "alac", "m4b" -> Mp4StreamingTagCodec
             "ogg", "oga", "opus" -> OggTagCodec
             "wav" -> WavTagCodec
-            "aiff", "aif" -> AiffTagCodec
+            "aiff", "aif", "aifc" -> AiffTagCodec
             "dsf" -> DsfTagCodec
             "dff" -> DffTagCodec
             "wv", "ape" -> ApeV2TagCodec
