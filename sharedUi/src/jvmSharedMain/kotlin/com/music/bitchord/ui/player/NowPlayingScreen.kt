@@ -4058,7 +4058,13 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                             .widthIn(max = PLAYER_MAX_WIDTH)
                             .fillMaxWidth()
                             .padding(top = ART_BOX_TOP_PAD, bottom = artBoxBottomPadding)
-                            .then(if (compactPortrait && !heroMode) Modifier.clipToBounds() else Modifier),
+                            .then(
+                                if (compactPortrait && !heroMode && (layoutPreview || videoPresentation)) {
+                                    Modifier.clipToBounds()
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
                         if (spotifyCanvasPresentation && playerDeckSettledOpen &&
                             maxHeight != spotifyCanvasExpandedTopHeight
@@ -4067,12 +4073,12 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         }
                         val roomy = maxHeight + controlSpread
                         val portraitExpandedHeaderHeight = portraitHeaderHeight + portraitOriginHeight
-                        val framedLift = if (!heroMode && !videoPresentation && !compactPortrait) {
+                        val framedLift = if (!heroMode && !videoPresentation && !layoutPreview) {
                             (topStrip + ART_BOX_TOP_PAD - 4.dp).coerceAtLeast(0.dp)
                         } else {
                             0.dp
                         }
-                        val maxArtWidth = if (!heroMode && !videoPresentation && !compactPortrait) {
+                        val maxArtWidth = if (!heroMode && !videoPresentation && !layoutPreview) {
                             minOf(maxWidth + 36.dp, PLAYER_MAX_WIDTH)
                         } else {
                             maxWidth

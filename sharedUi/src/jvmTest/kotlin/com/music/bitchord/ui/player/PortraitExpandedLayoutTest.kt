@@ -68,7 +68,7 @@ class PortraitExpandedLayoutTest {
     }
 
     @Test
-    fun compactPortraitNeverClipsAboveBoxTop() {
+    fun compactPortraitPreviewNeverClipsAboveBoxTop() {
         val compact = computePortraitExpandedLayout(
             maxHeight = 320.dp,
             roomy = 320.dp,
@@ -81,6 +81,37 @@ class PortraitExpandedLayoutTest {
         assertEquals(234.dp, compact.fullArt)
         assertEquals(0.dp, compact.artTop)
         assertEquals(242.dp, compact.titleTop)
+    }
+
+    @Test
+    fun portraitDapLiftsFramedCoverAndGrowsArtWithoutOverlap() {
+        val dap360x640 = computePortraitExpandedLayout(
+            maxHeight = 292.dp,
+            roomy = 292.dp,
+            maxArtWidth = 336.dp,
+            artTitleGap = 38.dp,
+            expandedHeaderHeight = 78.dp,
+            topLift = 36.dp,
+        )
+
+        assertEquals(212.dp, dap360x640.fullArt)
+        assertEquals((-36).dp, dap360x640.artTop)
+        assertEquals(214.dp, dap360x640.titleTop)
+        assertTrue(dap360x640.artTop + dap360x640.fullArt <= dap360x640.titleTop - 38.dp)
+
+        val smallDap320x568 = computePortraitExpandedLayout(
+            maxHeight = 220.dp,
+            roomy = 220.dp,
+            maxArtWidth = 296.dp,
+            artTitleGap = 38.dp,
+            expandedHeaderHeight = 78.dp,
+            topLift = 36.dp,
+        )
+
+        assertEquals(140.dp, smallDap320x568.fullArt)
+        assertEquals((-36).dp, smallDap320x568.artTop)
+        assertEquals(142.dp, smallDap320x568.titleTop)
+        assertTrue(smallDap320x568.artTop + smallDap320x568.fullArt <= smallDap320x568.titleTop - 38.dp)
     }
 
     @Test
