@@ -1270,6 +1270,7 @@ private class NowPlayingPrefs(
     val disableBlendEffects: Boolean,
     val lyricSlotHeight: Dp,
     val hideSongStatus: Boolean,
+    val showNerdStats: Boolean,
     val spotifyCanvasAutoHide: Boolean,
     val mixing: Boolean,
     val sideways: Boolean,
@@ -1281,6 +1282,7 @@ private class NowPlayingPrefs(
     val transportBottomGap: Dp,
     val volumeBottomGap: Dp,
     val portraitHeaderHeight: Dp,
+    val portraitOriginHeight: Dp,
     val fullBleedArt: Boolean,
     val playerTheme: PlayerTheme,
 )
@@ -1297,6 +1299,8 @@ private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
     val savedHideVolumeBar by PlayerSettings.hideVolumeBarFor(args.layout).collectAsStateWithLifecycle()
     val disableBlendEffects by PlayerSettings.disableBlendEffects.collectAsStateWithLifecycle()
     val hideSongStatus by PlayerSettings.hideSongStatus.collectAsStateWithLifecycle()
+    val showNerdStats by PlayerSettings.showNerdStats.collectAsStateWithLifecycle()
+    val smartFadeEnabled by PlayerSettings.smartFadeEnabled.collectAsStateWithLifecycle()
     val spotifyCanvasAutoHide by PlayerSettings.spotifyCanvasAutoHide.collectAsStateWithLifecycle()
     val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
     val savedFullBleed by PlayerSettings.fullBleedArtwork.collectAsStateWithLifecycle()
@@ -1311,6 +1315,15 @@ private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
         val lineHeight = MaterialTheme.typography.titleLarge.lineHeight
         maxOf(HEADER_HEIGHT, (lineHeight.takeIf { it.isSpecified }?.toDp() ?: 28.dp) * 2)
     }
+    val nerdLineHeight = with(density) {
+        MaterialTheme.typography.labelSmall.lineHeight.takeIf { it.isSpecified }?.toDp() ?: 16.dp
+    }
+    val artTitleGap = when {
+        !showNerdStats -> if (compactPortrait) 8.dp else ART_TITLE_GAP
+        smartFadeEnabled -> maxOf(if (compactPortrait) 38.dp else 48.dp, nerdLineHeight * 2 + 14.dp)
+        else -> maxOf(if (compactPortrait) 24.dp else 34.dp, nerdLineHeight + 14.dp)
+    }
+    val portraitOriginHeight = if (hideSongStatus) 0.dp else maxOf(18.dp, nerdLineHeight + 2.dp)
 
     return NowPlayingPrefs(
         hideStatusBar = hideStatusBar,
@@ -1323,17 +1336,19 @@ private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
         disableBlendEffects = disableBlendEffects,
         lyricSlotHeight = lyricSlotHeight,
         hideSongStatus = hideSongStatus,
+        showNerdStats = showNerdStats,
         spotifyCanvasAutoHide = spotifyCanvasAutoHide,
         mixing = mixing,
         sideways = sideways,
         compactPortrait = compactPortrait,
         heroFadeFraction = if (compactPortrait) 0.30f else HERO_FADE_FRACTION,
-        artTitleGap = if (compactPortrait) 8.dp else ART_TITLE_GAP,
+        artTitleGap = artTitleGap,
         deckBottomPadding = if (compactPortrait) 6.dp else 18.dp,
         transportTopGap = if (compactPortrait) 4.dp else 8.dp,
         transportBottomGap = if (compactPortrait) 6.dp else 12.dp,
         volumeBottomGap = if (compactPortrait) 3.dp else 6.dp,
         portraitHeaderHeight = portraitHeaderHeight,
+        portraitOriginHeight = portraitOriginHeight,
         fullBleedArt = args.previewFullBleedArtwork ?: savedFullBleed,
         playerTheme = args.previewPlayerTheme ?: savedPlayerTheme,
     )
@@ -3213,6 +3228,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                     },
                     artworkAspect = if (videoPresentation) videoAspectState.value.coerceIn(1.2f, 2.4f) else 1f,
                     fullBleed = landscapeFullBleed,
+                    handleModifier = layoutHold,
                     background = { backgroundModifier ->
                         // The whole screen is the sheets' frost source: there is
                         // no full-bleed banner here to be it instead.
@@ -3340,43 +3356,52 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 }
                                 // With a panel up the sleeve is the way back to
                                 // the player, as the portrait thumbnail is.
-                                .clickable(
-                                    enabled = panelOpen,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    queueOpen = false
-                                    closeLyrics()
-                                },
+                                .then(
+                                    if (panelOpen) {
+                                        Modifier.clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) {
+                                            queueOpen = false
+                                            closeLyrics()
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         ) {
-                            // The stats belong to the player, not to the sleeve, so
-                            // they leave it along with the rest of the player. In
-                            // full-bleed mode they sit above the bottom actions row
-                            // inside [leftFooterOverlay] so they never overlap it.
+                            if (!panelOpen) {
+                                Box(Modifier.fillMaxSize().then(layoutHold))
+                            }
+                            // Only the Best Part pill overlaps the artwork; Stats
+                            // for Nerds + Automix live cleanly at the bottom of the
+                            // right pane so they never cover the sleeve.
                             if (!landscapeFullBleed) {
-                                SleeveNerdStats(
-                                    song = song,
+                                Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .padding(horizontal = 10.dp, vertical = 8.dp)
                                         // Faded with the player rather than flown with
                                         // the sleeve: the cover in the bar has none.
                                         .graphicsLayer { alpha = if (panelOpen) 0f else dockFade() },
-                                    bestPart = { BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value }) },
-                                )
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
+                                }
                             }
                         }
                     },
                     actions = { compactToFit -> playerActions(compactToFit) },
                     leftFooterOverlay = if (landscapeFullBleed) {
                         {
-                            SleeveNerdStats(
-                                song = song,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .graphicsLayer { alpha = if (panelOpen) 0f else dockFade() },
-                                bestPart = { BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value }) },
-                            )
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
+                            }
                         }
                     } else null,
                     mainPane = { compact ->
@@ -3460,6 +3485,16 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                         onValueChangeFinished = onVolumeChangeFinished,
                                     )
                                 }
+                            },
+                            nerdStats = if (showNerdStats) {
+                                {
+                                    NerdAndAutomixStats(
+                                        song = song,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            } else {
+                                null
                             },
                         )
                     },
@@ -3908,19 +3943,9 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        // While the origin caption is present the handle belongs at
-                        // the top of the strip. As lyrics or the queue replace the
-                        // album-cover player, it glides into the now-empty strip's
-                        // vertical centre alongside the caption's fade.
                         Box(
                             Modifier
-                                .align(Alignment.TopCenter)
-                                .offset {
-                                    IntOffset(
-                                        x = 0,
-                                        y = playerHandleTop(p()).roundToPx(),
-                                    )
-                                }
+                                .align(Alignment.Center)
                                 .width(38.dp)
                                 .height(5.dp)
                                 .graphicsLayer { alpha = spotifyChromeAlpha }
@@ -3929,23 +3954,6 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 .additiveChrome(LocalPlayerChrome.current)
                                 .background(chromeWhite(0.70f)),
                         )
-                        // [p] is the shared album-to-panel transition. Keeping this in
-                        // composition until its final frame gives the caption a real
-                        // fade on both entry and exit, but removes its click target
-                        // entirely once lyrics or the queue owns the player.
-                        if (!hideSongStatus) {
-                            WhileShown({ !collapseAlmostDone }) {
-                                PlaybackOriginCaption(
-                                    text = playbackOriginText(song, playedBy),
-                                    onClick = openPlaybackOrigin,
-                                    textAlign = TextAlign.Center,
-                                    contentPadding = PaddingValues(start = PLAYER_GUTTER, end = PLAYER_GUTTER, bottom = 1.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .graphicsLayer { alpha = (1f - p()) * spotifyChromeAlpha },
-                                )
-                            }
-                        }
                     }
 
                     // The queue measures against this host, not the shrinking space
@@ -3955,7 +3963,6 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(layoutHold)
                             // Swallow vertical drags before the sheet can read them as
                             // "dismiss me". Children that scroll consume first, so the
                             // lists are unaffected. This sits outside the side padding
@@ -4030,25 +4037,31 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         // rebuilt from scratch) was pocketed for good. The gaps
                         // ratcheted open a little at a time and the sleeve paid for it.
                         val roomy = maxHeight + controlSpread
+                        val portraitExpandedHeaderHeight = portraitHeaderHeight + portraitOriginHeight
+                        val maxArtWidth = if (!heroMode && !videoMode && !compactPortrait) {
+                            minOf(maxWidth + 28.dp, PLAYER_MAX_WIDTH)
+                        } else {
+                            maxWidth
+                        }
                         // The sleeve is square, so it is bounded by whichever of the
                         // two axes runs out first: the player's width on a phone, or —
                         // on a tablet, where there is width to spare — the height left
                         // over once the credits row and the gap above it have had
                         // theirs. Sizing it off the width alone is what pushed the
                         // credits down across the scrubber on anything but a phone.
-                        val wantArt = minOf(maxWidth, roomy - artTitleGap - portraitHeaderHeight)
+                        val wantArt = minOf(maxArtWidth, roomy - artTitleGap - portraitExpandedHeaderHeight)
                         // Held to what the box has actually got, for the single frame it
                         // takes the gaps below to catch up with a change in their own
                         // height: a sleeve a few dp under for one frame is a better
                         // failure than a credits row overhanging the lyric strip.
-                        val fullArt = minOf(wantArt, maxHeight - artTitleGap - portraitHeaderHeight)
+                        val fullArt = minOf(wantArt, maxHeight - artTitleGap - portraitExpandedHeaderHeight)
                             .coerceAtLeast(0.dp)
                         // What's left over once the sleeve, the gap and the credits have
                         // had theirs. A few dp on a phone; the better part of a
                         // centimetre on anything taller, and since the group is centred,
                         // half of it used to land between the credits and the lyric strip
                         // as one wide hole in the middle of the controls.
-                        val slack = (roomy - wantArt - artTitleGap - portraitHeaderHeight)
+                        val slack = (roomy - wantArt - artTitleGap - portraitExpandedHeaderHeight)
                             .coerceAtLeast(0.dp)
                         // Handed to the two gaps around the transport row instead, which
                         // is where a tall screen should be doing its breathing.
@@ -4119,7 +4132,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         // the pair sits centred while the queue is closed — in whatever
                         // the controls couldn't take, which on all but the tallest
                         // screens is nothing.
-                        val groupTop = (maxHeight - fullArt - artTitleGap - portraitHeaderHeight)
+                        val groupTop = (maxHeight - fullArt - artTitleGap - portraitExpandedHeaderHeight)
                             .coerceAtLeast(0.dp) / 2
                         // Functions of the collapse, called at placement and measure
                         // — see [p]. Composition never reads them.
@@ -4706,15 +4719,17 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 // recomposes and re-measures this Box once per frame.
                                 // Read at placement instead, the same movement costs a
                                 // placement pass.
-                                .offset { IntOffset(artStart().roundToPx(), artTop().roundToPx()) }
-                                // What `.size(artSize)` measured, asked at measure
-                                // time instead of composition.
+                                .offset { IntOffset(0, artTop().roundToPx()) }
+                                // Measure at the exact expanded/collapsed sleeve side
+                                // (which may exceed [maxWidth] by 28dp in framed mode)
+                                // while reporting [constraints.maxWidth] so Compose never
+                                // double-centres an oversized child.
                                 .layout { measurable, constraints ->
-                                    val side = artSize().roundToPx()
-                                    val placeable = measurable.measure(
-                                        constraints.constrain(Constraints.fixed(side, side)),
-                                    )
-                                    layout(placeable.width, placeable.height) { placeable.placeRelative(0, 0) }
+                                    val side = artSize().roundToPx().coerceAtLeast(0)
+                                    val placeable = measurable.measure(Constraints.fixed(side, side))
+                                    layout(constraints.maxWidth, placeable.height) {
+                                        placeable.placeRelative(artStart().roundToPx(), 0)
+                                    }
                                 }
                                 // Where the dismiss band starts. Read here, above the
                                 // paused shrink below, so the band covers the sleeve's
@@ -4734,6 +4749,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 }
                                 // Collapsed, the sleeve is the way back: tapping the
                                 // thumbnail puts the queue or the lyrics away again.
+                                // Expanded, long-pressing opens the layout/skin selector.
                                 .then(
                                     if (queueOpen || lyricsOpen) {
                                         Modifier.clickable {
@@ -4741,51 +4757,66 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                             closeLyrics()
                                         }
                                     } else {
-                                        Modifier
+                                        layoutHold
                                     },
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            // Measured stats stay on the sleeve's bottom centre. They
-                            // fade away with Spotify's lower control deck rather than
-                            // following the compact credits to the bottom edge.
+                            // Only the Best Part pill stays on the sleeve's bottom centre;
+                            // Stats for Nerds + Automix sit outside the artwork right above
+                            // the Title row so they never overlap the cover.
+                            if (!videoMode) {
+                                WhileShown({ !collapsePastHalf }) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .graphicsLayer {
+                                                alpha = (1f - p() * 2f).coerceIn(0f, 1f) * spotifyChromeAlpha
+                                                val drop = if (showNerdStats) {
+                                                    0f
+                                                } else {
+                                                    BANNER_FOOT_DROP.toPx() * if (spotifyCanvasPresentation) {
+                                                        1f - p()
+                                                    } else {
+                                                        bannerShown()
+                                                    }
+                                                }
+                                                val share = sleeveFootShare(bannerShown(), spotifyCanvasPresentation, compactPortrait)
+                                                val scale = cardScale()
+                                                val laidOutFromCentre = artSize().toPx() / 2f - 8.dp.toPx() - size.height / 2f + drop
+                                                translationY = drop + sleeveFootHold(laidOutFromCentre, scale, share)
+                                                val counter = sleeveFootCounterScale(scale, share)
+                                                scaleX = counter
+                                                scaleY = counter
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
+                                    }
+                                }
+                            }
+                        }
+
+                        if (showNerdStats) {
                             WhileShown({ !collapsePastHalf }) {
-                                SleeveNerdStats(
-                                    song = song,
-                                    modifier = (if (videoMode) {
-                                        Modifier.align(Alignment.TopCenter).offset {
-                                            IntOffset(0, (inlineVideoRect().bottom - artTop().toPx() + 4.dp.toPx()).roundToInt())
-                                        }.padding(horizontal = 10.dp)
-                                    } else {
-                                        Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 8.dp)
-                                    }).graphicsLayer {
-                                        alpha = (1f - p() * 2f) * spotifyChromeAlpha
-                                        if (!videoMode) {
-                                            val drop = BANNER_FOOT_DROP.toPx() * if (spotifyCanvasPresentation) {
-                                                1f - p()
-                                            } else {
-                                                bannerShown()
-                                            }
-                                            // With the banner behind it, the cover does not shrink
-                                            // when paused, only the card slot this line sits in
-                                            // does: so the line is held where it is drawn paused,
-                                            // at full size, and no longer slides towards the title
-                                            // on play and pause. A bare card keeps its behaviour.
-                                            val share = sleeveFootShare(bannerShown(), spotifyCanvasPresentation, compactPortrait)
-                                            val scale = cardScale()
-                                            val laidOutFromCentre = artSize().toPx() / 2f - 8.dp.toPx() - size.height / 2f + drop
-                                            translationY = drop + sleeveFootHold(laidOutFromCentre, scale, share)
-                                            val counter = sleeveFootCounterScale(scale, share)
-                                            scaleX = counter
-                                            scaleY = counter
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(artTitleGap)
+                                        .offset {
+                                            IntOffset(0, (currentTitleTop() - artTitleGap).roundToPx())
                                         }
-                                    },
-                                    bestPart = {
-                                        if (!videoMode) {
-                                            BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value })
-                                        }
-                                    },
-                                )
+                                        .graphicsLayer {
+                                            alpha = (1f - p() * 2f).coerceIn(0f, 1f) * spotifyChromeAlpha
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    NerdAndAutomixStats(
+                                        song = song,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
                             }
                         }
 
@@ -4889,7 +4920,9 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 // from the sleeve so the gap between the two is inside
                                 // the band as well: it is a gap in one block, not a seam
                                 // between two, and a finger should not be able to find it.
-                                .onGloballyPositioned { dismissBandBottom = it.boundsInRoot().bottom },
+                                .onGloballyPositioned {
+                                    dismissBandBottom = it.boundsInRoot().bottom + with(density) { portraitOriginHeight.toPx() }
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(
@@ -5036,6 +5069,28 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                         Haptic.Tap
                                     },
                                     modifier = Modifier.menuAnchor(),
+                                )
+                            }
+                        }
+
+                        if (!hideSongStatus) {
+                            WhileShown({ !collapsePastHalf }) {
+                                PlaybackOriginCaption(
+                                    text = playbackOriginText(song, playedBy),
+                                    onClick = openPlaybackOrigin,
+                                    textAlign = TextAlign.Start,
+                                    contentPadding = PaddingValues(top = 2.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset {
+                                            IntOffset(
+                                                x = 0,
+                                                y = (currentTitleTop() + portraitHeaderHeight).roundToPx(),
+                                            )
+                                        }
+                                        .graphicsLayer {
+                                            alpha = (1f - p() * 2f).coerceIn(0f, 1f) * spotifyChromeAlpha
+                                        },
                                 )
                             }
                         }

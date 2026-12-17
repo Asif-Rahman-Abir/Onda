@@ -109,6 +109,29 @@ internal fun landscapeFooterBottomPadding(safeHeight: Dp): Dp =
     if (safeHeight < LANDSCAPE_COMPACT_HEIGHT) 8.dp else 20.dp
 
 /**
+ * Symmetric horizontal padding for the left-half full-bleed footer (`BestPartPill`
+ * and bottom actions row) so it stays dead-center at `halfWidth / 2` while clearing
+ * both the start-edge display cutout (`safeStart`) and the right-edge dissolve.
+ * Falls back to asymmetric start-preserving padding on narrow foldables where
+ * symmetric padding would squeeze the 3-icon action row below `224.dp`.
+ */
+internal fun landscapeFullBleedFooterHorizontalPadding(
+    halfWidth: Dp,
+    safeStart: Dp,
+    gutter: Dp,
+): Pair<Dp, Dp> {
+    val symPad = maxOf(safeStart, gutter)
+    val minContentWidth = 224.dp
+    if (halfWidth - symPad * 2 >= minContentWidth) {
+        return symPad to symPad
+    }
+    val start = maxOf(safeStart, minOf(gutter, 10.dp))
+    val remaining = (halfWidth - start - minContentWidth).coerceAtLeast(0.dp)
+    val end = minOf(gutter, remaining).coerceAtLeast(minOf(10.dp, remaining))
+    return start to end
+}
+
+/**
  * Side margin of the landscape player's sleeve column and credits on a
  * phone-height window, in place of [PLAYER_GUTTER].
  */
@@ -233,6 +256,8 @@ internal fun LandscapePlayerLayout(
     artworkAspect: Float = 1f,
     /** Left-half edge-to-edge cover art (top, bottom, start) dissolving into the right panel. */
     fullBleed: Boolean = false,
+    /** Optional modifier applied to the top drag-handle hit strip (e.g. long-press layout picker). */
+    handleModifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         background(Modifier.fillMaxSize())
@@ -251,8 +276,12 @@ internal fun LandscapePlayerLayout(
                 val gutter = if (compact) LANDSCAPE_GUTTER_COMPACT else PLAYER_GUTTER
                 val footerBottom = landscapeFooterBottomPadding(safeHeight)
                 val halfWidth = maxWidth / 2
-                val narrowLeftFooter = (halfWidth - safeStart - gutter * 2) < 290.dp
-                val footerGutter = if (narrowLeftFooter) minOf(gutter, 10.dp) else gutter
+                val (footerStart, footerEnd) = landscapeFullBleedFooterHorizontalPadding(
+                    halfWidth = halfWidth,
+                    safeStart = safeStart,
+                    gutter = gutter,
+                )
+                val narrowLeftFooter = (halfWidth - footerStart - footerEnd) < 290.dp
 
                 Row(modifier = Modifier.fillMaxSize()) {
                     Box(
@@ -261,7 +290,7 @@ internal fun LandscapePlayerLayout(
                             .fillMaxHeight(),
                     ) {
                         artwork(Modifier.fillMaxSize())
-                        // Subtle bottom scrim so the stats, best-part pill, and
+                        // Subtle bottom scrim so the best-part pill and
                         // lyrics / output / queue row stay legible over bright art.
                         Box(
                             modifier = Modifier
@@ -281,8 +310,8 @@ internal fun LandscapePlayerLayout(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .padding(
-                                    start = safeStart + footerGutter,
-                                    end = footerGutter,
+                                    start = footerStart,
+                                    end = footerEnd,
                                     bottom = safeBottom + footerBottom,
                                 ),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -319,44 +348,64 @@ internal fun LandscapePlayerLayout(
                 }
 
                 Box(
-                    Modifier
+                    modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = safeTop)
-                        .offset(y = 8.dp)
-                        .width(38.dp)
-                        .height(5.dp)
-                        .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
-                        .clip(RoundedCornerShape(3.dp))
-                        .additiveChrome(LocalPlayerChrome.current)
-                        .background(chromeWhite(0.70f)),
-                )
+                        .width(96.dp)
+                        .height(LANDSCAPE_HANDLE_STRIP)
+                        .then(handleModifier),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Box(
+                        Modifier
+                            .offset(y = 8.dp)
+                            .width(38.dp)
+                            .height(5.dp)
+                            .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
+                            .clip(RoundedCornerShape(3.dp))
+                            .additiveChrome(LocalPlayerChrome.current)
+                            .background(chromeWhite(0.70f)),
+                    )
+                }
             }
         } else {
+            val liveInsets = WindowInsets.safeDrawing.asPaddingValues()
+            val layoutDir = LocalLayoutDirection.current
+            val visibleTop = liveInsets.calculateTopPadding()
+            val safeBottom = liveInsets.calculateBottomPadding()
+            val safeStart = liveInsets.calculateStartPadding(layoutDir)
+            val safeEnd = liveInsets.calculateEndPadding(layoutDir)
+
             BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // The status bar counted whether or not it is showing, so the
-                    // layout holds still when the player hides it.
-                    .windowInsetsPadding(WindowInsets.safeDrawing.union(stableStatusBarInsets())),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                val compact = maxHeight < LANDSCAPE_COMPACT_HEIGHT
+                val safeHeight = (maxHeight - visibleTop - safeBottom).coerceAtLeast(0.dp)
+                val compact = safeHeight < LANDSCAPE_COMPACT_HEIGHT
                 val gutter = if (compact) LANDSCAPE_GUTTER_COMPACT else PLAYER_GUTTER
+                val footerBottom = landscapeFooterBottomPadding(safeHeight)
+                val rowWidth = minOf(maxWidth, LANDSCAPE_PLAYER_MAX_WIDTH)
+                val leftWeight = if (compact && rowWidth > safeHeight * 1.9f) 0.45f else 0.5f
+                val rightWeight = 1f - leftWeight
+                val leftStartPad = maxOf(safeStart, if (compact) 10.dp else 18.dp)
+                val leftEndPad = if (compact) 8.dp else 14.dp
+                val narrowLeftFooter = (rowWidth * leftWeight - leftStartPad - leftEndPad) < 290.dp
 
                 Row(
                     modifier = Modifier
                         .widthIn(max = LANDSCAPE_PLAYER_MAX_WIDTH)
-                        .fillMaxSize()
-                        .padding(
-                            top = LANDSCAPE_HANDLE_STRIP,
-                            bottom = landscapeFooterBottomPadding(maxHeight),
-                        ),
+                        .fillMaxSize(),
                 ) {
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(leftWeight)
                             .fillMaxHeight()
-                            .padding(horizontal = gutter),
+                            .padding(
+                                top = maxOf(visibleTop, if (compact) 10.dp else 16.dp),
+                                start = leftStartPad,
+                                end = leftEndPad,
+                                bottom = safeBottom + if (compact) 6.dp else 14.dp,
+                            ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         // The sleeve is square (or widescreen in video mode) and takes
@@ -372,8 +421,8 @@ internal fun LandscapePlayerLayout(
                             val fitH = fitW / ratio
                             artwork(Modifier.size(fitW, fitH))
                         }
-                        Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
-                        actions(false)
+                        Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
+                        actions(narrowLeftFooter)
                     }
 
                     LandscapeRightPane(
@@ -384,24 +433,38 @@ internal fun LandscapePlayerLayout(
                         lyricsPane = lyricsPane,
                         queuePane = queuePane,
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
+                            .weight(rightWeight)
+                            .fillMaxHeight()
+                            .padding(
+                                top = visibleTop + LANDSCAPE_HANDLE_STRIP,
+                                end = safeEnd,
+                                bottom = safeBottom + footerBottom,
+                            ),
                     )
                 }
 
                 // The sheet closes from a downward drag anywhere nothing else
                 // claims, as it does in portrait; this is only the promise.
                 Box(
-                    Modifier
+                    modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = 8.dp)
-                        .width(38.dp)
-                        .height(5.dp)
-                        .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
-                        .clip(RoundedCornerShape(3.dp))
-                        .additiveChrome(LocalPlayerChrome.current)
-                        .background(chromeWhite(0.70f)),
-                )
+                        .padding(top = visibleTop)
+                        .width(96.dp)
+                        .height(LANDSCAPE_HANDLE_STRIP)
+                        .then(handleModifier),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Box(
+                        Modifier
+                            .offset(y = 8.dp)
+                            .width(38.dp)
+                            .height(5.dp)
+                            .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
+                            .clip(RoundedCornerShape(3.dp))
+                            .additiveChrome(LocalPlayerChrome.current)
+                            .background(chromeWhite(0.70f)),
+                    )
+                }
             }
         }
     }
@@ -676,6 +739,8 @@ internal fun LandscapeMainPane(
     transport: @Composable () -> Unit,
     /** Null where Settings hides the volume bar. */
     volume: (@Composable () -> Unit)?,
+    /** Optional centered stats/automix strip at the bottom of the right pane. */
+    nerdStats: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -684,16 +749,16 @@ internal fun LandscapeMainPane(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState()),
     ) {
+        credits()
         if (caption != null) {
+            Spacer(Modifier.height(2.dp))
             PlaybackOriginCaption(
                 text = caption,
                 onClick = onOpenCaption,
                 textAlign = TextAlign.Start,
                 contentPadding = PaddingValues(vertical = 2.dp),
             )
-            Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
         }
-        credits()
         Spacer(Modifier.height(if (compact) 2.dp else 10.dp))
         lyricStrip?.invoke()
         scrubber()
@@ -702,6 +767,10 @@ internal fun LandscapeMainPane(
         if (volume != null) {
             Spacer(Modifier.height(if (compact) 0.dp else 12.dp))
             volume()
+        }
+        if (nerdStats != null) {
+            Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
+            nerdStats()
         }
     }
 }
