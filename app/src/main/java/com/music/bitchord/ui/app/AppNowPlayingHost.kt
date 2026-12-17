@@ -348,8 +348,25 @@ private fun PlayerSheetWindowAppearanceEffect(
             WindowCompat.getInsetsController(it, it.decorView)
         }
         val previousLightNav = insetsController?.isAppearanceLightNavigationBars
+        val previousCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            sheetWindow?.attributes?.layoutInDisplayCutoutMode
+        } else null
         sheetWindow?.let { window ->
             WindowCompat.setDecorFitsSystemWindows(window, false)
+            // Opt into the display cutout upfront so hiding the status bar inside
+            // the player never resizes or shifts the dialog window mid-open.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val targetCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                if (window.attributes.layoutInDisplayCutoutMode != targetCutoutMode) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = targetCutoutMode
+                    }
+                }
+            }
             @Suppress("DEPRECATION")
             window.navigationBarColor = android.graphics.Color.TRANSPARENT
             if (Build.VERSION.SDK_INT >= 29) {
@@ -359,6 +376,13 @@ private fun PlayerSheetWindowAppearanceEffect(
         }
         onDispose {
             sheetWindow?.let { window ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && previousCutoutMode != null &&
+                    window.attributes.layoutInDisplayCutoutMode != previousCutoutMode
+                ) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode = previousCutoutMode
+                    }
+                }
                 if (previousNavColor != null) {
                     @Suppress("DEPRECATION")
                     window.navigationBarColor = previousNavColor

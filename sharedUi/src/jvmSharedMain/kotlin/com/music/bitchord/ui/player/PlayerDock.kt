@@ -130,6 +130,7 @@ class PlayerDock {
         val travel = sheetTravel
         val offset = offset() ?: return 0f
         if (travel <= 0f) return 0f
+        if (offset <= 1f) return 1f
         return (1f - offset / travel).coerceIn(0f, 1f)
     }
 

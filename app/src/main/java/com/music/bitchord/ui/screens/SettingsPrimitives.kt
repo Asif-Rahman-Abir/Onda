@@ -291,7 +291,6 @@ internal class SettingsPrefs(
     val hideHomeVideos: Boolean,
     val smartVersionAlignment: Boolean,
     val filterNonMusicAudio: Boolean,
-    val localMusicFolderUri: String?,
     val localMusicScanMode: com.music.bitchord.data.settings.LocalMusicScanMode,
     val localMusicFolders: List<com.music.bitchord.data.settings.LocalScanFolder>,
     val localMusicExcludedFolders: List<com.music.bitchord.data.settings.LocalScanFolder>,
@@ -394,7 +393,6 @@ internal fun rememberSettingsPrefs(): SettingsPrefs {
     val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
     val smartVersionAlignment by AppSettings.smartVersionAlignment.collectAsStateWithLifecycle()
     val filterNonMusicAudio by AppSettings.filterNonMusicAudio.collectAsStateWithLifecycle()
-    val localMusicFolderUri by AppSettings.localMusicFolderUri.collectAsStateWithLifecycle()
     val localMusicScanMode by AppSettings.localMusicScanMode.collectAsStateWithLifecycle()
     val localMusicFolders by AppSettings.localMusicFolders.collectAsStateWithLifecycle()
     val localMusicExcludedFolders by AppSettings.localMusicExcludedFolders.collectAsStateWithLifecycle()
@@ -487,7 +485,6 @@ internal fun rememberSettingsPrefs(): SettingsPrefs {
         hideHomeVideos = hideHomeVideos,
         smartVersionAlignment = smartVersionAlignment,
         filterNonMusicAudio = filterNonMusicAudio,
-        localMusicFolderUri = localMusicFolderUri,
         localMusicScanMode = localMusicScanMode,
         localMusicFolders = localMusicFolders,
         localMusicExcludedFolders = localMusicExcludedFolders,
