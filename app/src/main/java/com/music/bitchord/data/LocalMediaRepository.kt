@@ -750,13 +750,21 @@ object LocalMediaRepository {
      * `localFormat`, `localFileSizeBytes`, `sourceHiRes`, and ReplayGain tags.
      */
     internal fun enrichMediaStoreSpecs(song: Song, sizeBytes: Long, context: Context? = null): Song {
-        val ext = song.localPath?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+        val ext = resolveLocalExtension(song, context)
         val formatLabel = AudioFileFormats.displayFormat(ext)
         // Read fast binary headers (~0.1 ms, seek-backed for FLAC/MP3/MP4) so embedded tags,
         // lossless specs, ReplayGain tags, and missing genre/year/sample-rate fields are indexed.
         val readHeader = ext in AudioFileFormats.FAST_HEADER_EXTENSIONS
         val file = song.localPath?.let(::File)?.takeIf { it.canRead() }
-        val fast = if (readHeader && file != null) FastAudioTagReader.readFile(file) else null
+        val fast = if (readHeader) {
+            when {
+                file != null -> FastAudioTagReader.readFile(file)
+                context != null && !song.localUri.isNullOrBlank() -> readFastTagsFromUri(context, song.localUri!!, ext)
+                else -> null
+            }
+        } else {
+            null
+        }
         val enriched = mergeMediaStoreFastTags(song, fast, formatLabel, sizeBytes)
         if (fast != null || context == null || ext !in setOf("wv", "ape", "webm", "mka", "ac3", "eac3", "dts", "amr", "3gp")) {
             return enriched
@@ -1504,13 +1512,45 @@ object LocalMediaRepository {
      * the sending app gave it.
      */
     suspend fun songFromUri(context: Context, uri: Uri): Song = withContext(Dispatchers.IO) {
-        mediaStoreRow(context, uri)?.let { return@withContext LocalArtwork.decorateSingle(it) }
+        mediaStoreRow(context, uri)?.let { row ->
+            val enriched = enrichMediaStoreSpecs(row, row.localFileSizeBytes ?: 0L, context)
+            com.music.bitchord.playback.audio.ReplayGainStore.register(enriched)
+            return@withContext LocalArtwork.decorateSingle(enriched)
+        }
         val name = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             }
         }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Audio"
         LocalArtwork.decorateSingle(buildSongFromUri(context, uri.toString(), name))
+    }
+
+    internal fun readFastTagsFromUri(context: Context, uriStr: String, ext: String): FastAudioTagReader.FastTags? {
+        if (ext.isBlank()) return null
+        val parsedUri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return null
+        return runCatching {
+            context.contentResolver.openFileDescriptor(parsedUri, "r")?.use { pfd ->
+                FastAudioTagReader.readFileDescriptor(pfd.fileDescriptor, ext)
+            }
+        }.getOrNull() ?: runCatching {
+            context.contentResolver.openInputStream(parsedUri)?.use { stream ->
+                FastAudioTagReader.readStream(stream, ext)
+            }
+        }.getOrNull()
+    }
+
+    private fun resolveLocalExtension(song: Song, context: Context?): String {
+        AudioFileFormats.extensionOf(song.localPath).takeIf { it.isNotBlank() }?.let { return it }
+        AudioFileFormats.extensionOf(song.localUri?.substringBefore('?')).takeIf { it.isNotBlank() }?.let { return it }
+        val uriStr = song.localUri ?: return ""
+        if (context == null || !uriStr.startsWith("content://")) return ""
+        val parsed = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return ""
+        val displayName = runCatching {
+            context.contentResolver.query(parsed, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return AudioFileFormats.extensionOf(displayName)
     }
 
     /** The MediaStore row behind [uri], when there is one this app may read. */

@@ -374,10 +374,11 @@ internal fun PlaybackQualityLabel(
     // should keep saying "loading" through that stretch rather than going
     // blank only to possibly say "loading" again a moment later.
     val racingLossless by NerdStats.racingLossless.collectAsStateWithLifecycle()
+    val directFile = song.isDirectFilePlayback
     val badge: @Composable (Modifier) -> Unit = { placement -> LosslessOrStats(
         isLoading = isLoading,
-        stillRacing = song.videoId in racingLossless,
-        losslessRequested = effectiveQuality == AudioQuality.LOSSLESS,
+        stillRacing = !directFile && song.videoId in racingLossless,
+        losslessRequested = !directFile && effectiveQuality == AudioQuality.LOSSLESS,
         nerdStats = nerdStats,
         modifier = placement,
     ) }
@@ -1959,6 +1960,18 @@ internal fun formatTime(ms: Long): String {
  * the same thing at different resolutions, both read off the stream being
  * decoded rather than off what a source offered to send.
  */
+internal fun shouldShowUpgradingQualityBadge(
+    isDirectFilePlayback: Boolean,
+    isLoading: Boolean,
+    stillRacing: Boolean,
+    losslessRequested: Boolean,
+    nerdStats: NerdStats.Snapshot?,
+): Boolean {
+    if (isDirectFilePlayback) return false
+    return (stillRacing && nerdStats?.isLossless != true) ||
+        (isLoading && losslessRequested && nerdStats == null)
+}
+
 @Composable
 private fun LosslessOrStats(
     isLoading: Boolean,
@@ -1989,8 +2002,13 @@ private fun LosslessOrStats(
         // [nerdStats] exists there is something measured to show instead, so
         // only a genuinely unmeasured track — or a real race via
         // [stillRacing] — earns this label.
-        (stillRacing && nerdStats?.isLossless != true) ||
-            (isLoading && losslessRequested && nerdStats == null) -> LosslessLabel(
+        shouldShowUpgradingQualityBadge(
+            isDirectFilePlayback = false,
+            isLoading = isLoading,
+            stillRacing = stillRacing,
+            losslessRequested = losslessRequested,
+            nerdStats = nerdStats,
+        ) -> LosslessLabel(
             text = stringResource(Res.string.upgrading_quality),
             iconPainter = painterResource(Res.drawable.ic_lossless),
             // Breathes for as long as the search runs: a wait, not a result,

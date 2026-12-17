@@ -185,6 +185,19 @@ data class Song(
     /** Legacy derived property: true if and only if [queueTier] is [QueueTier.AUTOPLAY]. */
     val fromAutoplay: Boolean get() = queueTier == QueueTier.AUTOPLAY
 
+    /**
+     * True when this song plays directly from device storage, a saved download,
+     * SMB, or WebDAV rather than an online streaming resolver.
+     */
+    val isDirectFilePlayback: Boolean
+        get() = !localUri.isNullOrBlank() ||
+            !localPath.isNullOrBlank() ||
+            videoId.startsWith("content://") ||
+            videoId.startsWith("file://") ||
+            videoId.startsWith("/") ||
+            videoId.startsWith("smb:") ||
+            videoId.startsWith("webdav:")
+
     /** Backward-compatibility constructor for callers passing legacy [fromAutoplay]. */
     constructor(
         videoId: String,

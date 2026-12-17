@@ -1595,8 +1595,12 @@ object Downloads {
             localBitsPerSample = bps,
             localChannels = indexed?.localChannels ?: fast?.channels,
             localFormat = formatToken,
+            localReplayGainTrackDb = indexed?.localReplayGainTrackDb ?: fast?.replayGainTrackDb,
+            localReplayGainAlbumDb = indexed?.localReplayGainAlbumDb ?: fast?.replayGainAlbumDb,
+            localReplayGainTrackPeak = indexed?.localReplayGainTrackPeak ?: fast?.replayGainTrackPeak,
+            localReplayGainAlbumPeak = indexed?.localReplayGainAlbumPeak ?: fast?.replayGainAlbumPeak,
             sourceHiRes = isHiRes,
-        )
+        ).also { com.music.bitchord.playback.audio.ReplayGainStore.register(it) }
     }
 
     /** Returns all downloaded songs whose files still exist on disk. */

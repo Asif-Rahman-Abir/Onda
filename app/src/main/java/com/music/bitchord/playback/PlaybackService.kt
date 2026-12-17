@@ -441,7 +441,7 @@ class PlaybackService : MediaLibraryService() {
 
     private val effectSession by lazy { AudioEffectSessionAdvertiser(this) }
 
-    private val dsp: SessionDsp = SessionDsp(scope) { player }
+    private val dsp: SessionDsp = SessionDsp(scope, this) { player }
 
     private val nerdStats: NerdStatsPublisher by lazy {
         NerdStatsPublisher(this, scope, { player }, { currentAudioInputFormat })
@@ -1578,6 +1578,7 @@ class PlaybackService : MediaLibraryService() {
             queue.restoreBoundedQueueOrLast(exoPlayer)
         }
         if (restored) {
+            dsp.setupLoudness(exoPlayer.currentMediaItem?.mediaId)
             readAhead.prepareDirectCurrent(exoPlayer)
             publishWidgetState()
         } else {
