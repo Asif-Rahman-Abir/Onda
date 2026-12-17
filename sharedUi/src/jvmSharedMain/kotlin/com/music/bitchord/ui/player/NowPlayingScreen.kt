@@ -347,6 +347,49 @@ internal fun sleeveFootCounterScale(cardScale: Float, share: Float): Float =
  */
 private const val SHORT_BANNER_ASPECT = 0.90f
 
+internal data class PortraitExpandedLayout(
+    val wantArt: Dp,
+    val fullArt: Dp,
+    val slack: Dp,
+    val artTop: Dp,
+    val titleTop: Dp,
+)
+
+/**
+ * Computes expanded Portrait Default vertical geometry.
+ *
+ * Anchors the expanded credits block (`Title + Artist + Playing from …`) directly
+ * to the foot of the artwork box (`maxHeight - expandedHeaderHeight`) so there is
+ * never a floating dead gap above the lyrics strip, and lets framed (non-hero)
+ * square artwork lift upward by [topLift] to just below the camera cutout while
+ * staying vertically centered in the space above `artTitleGap`.
+ */
+internal fun computePortraitExpandedLayout(
+    maxHeight: Dp,
+    roomy: Dp,
+    maxArtWidth: Dp,
+    artTitleGap: Dp,
+    expandedHeaderHeight: Dp,
+    topLift: Dp,
+): PortraitExpandedLayout {
+    val availRoomy = (roomy + topLift - artTitleGap - expandedHeaderHeight).coerceAtLeast(0.dp)
+    val availNow = (maxHeight + topLift - artTitleGap - expandedHeaderHeight).coerceAtLeast(0.dp)
+    val wantArt = minOf(maxArtWidth, availRoomy).coerceAtLeast(0.dp)
+    val fullArt = minOf(wantArt, availNow).coerceAtLeast(0.dp)
+    val slack = (availRoomy - wantArt).coerceAtLeast(0.dp)
+    val titleTop = (maxHeight - expandedHeaderHeight).coerceAtLeast(0.dp)
+    val artAreaTop = -topLift
+    val artAreaBottom = (titleTop - artTitleGap).coerceAtLeast(artAreaTop)
+    val artTop = artAreaTop + ((artAreaBottom - artAreaTop - fullArt).coerceAtLeast(0.dp) / 2)
+    return PortraitExpandedLayout(
+        wantArt = wantArt,
+        fullArt = fullArt,
+        slack = slack,
+        artTop = artTop,
+        titleTop = titleTop,
+    )
+}
+
 /**
  * Where the full-bleed banner ends. Today that is the bottom of the sleeve
  * ([bannerBottom]); on a short portrait window it runs on past it, towards
@@ -1277,6 +1320,7 @@ private class NowPlayingPrefs(
     val compactPortrait: Boolean,
     val heroFadeFraction: Float,
     val artTitleGap: Dp,
+    val artBoxBottomPadding: Dp,
     val deckBottomPadding: Dp,
     val transportTopGap: Dp,
     val transportBottomGap: Dp,
@@ -1343,6 +1387,7 @@ private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
         compactPortrait = compactPortrait,
         heroFadeFraction = if (compactPortrait) 0.30f else HERO_FADE_FRACTION,
         artTitleGap = artTitleGap,
+        artBoxBottomPadding = if (compactPortrait) 2.dp else 4.dp,
         deckBottomPadding = if (compactPortrait) 6.dp else 18.dp,
         transportTopGap = if (compactPortrait) 4.dp else 8.dp,
         transportBottomGap = if (compactPortrait) 6.dp else 12.dp,
@@ -4012,7 +4057,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                             .weight(1f)
                             .widthIn(max = PLAYER_MAX_WIDTH)
                             .fillMaxWidth()
-                            .padding(top = ART_BOX_TOP_PAD, bottom = deckBottomPadding)
+                            .padding(top = ART_BOX_TOP_PAD, bottom = artBoxBottomPadding)
                             .then(if (compactPortrait && !heroMode) Modifier.clipToBounds() else Modifier),
                     ) {
                         if (spotifyCanvasPresentation && playerDeckSettledOpen &&
@@ -4020,49 +4065,28 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         ) {
                             SideEffect { spotifyCanvasExpandedTopHeight = maxHeight }
                         }
-                        // The height this box would have if the controls at the foot of
-                        // the screen were at their natural size. They aren't: they are
-                        // holding [controlSpread] of extra gap, which came out of here,
-                        // so adding it back cancels the only thing down there that
-                        // depends on what is decided up here.
-                        //
-                        // The sleeve and the slack below are both worked out from this
-                        // rather than from the box as it actually stands, and that is
-                        // what keeps the hand-off from creeping. Measured off the real
-                        // height, granting the gaps 20dp came back as a box 20dp
-                        // shorter and read as a *further* 20dp going spare — so any
-                        // moment the controls were briefly shorter than usual (a track
-                        // change, where the lyric strip drops back to its loading line,
-                        // or coming back from the lyrics panel, where the strip is
-                        // rebuilt from scratch) was pocketed for good. The gaps
-                        // ratcheted open a little at a time and the sleeve paid for it.
                         val roomy = maxHeight + controlSpread
                         val portraitExpandedHeaderHeight = portraitHeaderHeight + portraitOriginHeight
-                        val maxArtWidth = if (!heroMode && !videoMode && !compactPortrait) {
-                            minOf(maxWidth + 28.dp, PLAYER_MAX_WIDTH)
+                        val framedLift = if (!heroMode && !videoPresentation && !compactPortrait) {
+                            (topStrip + ART_BOX_TOP_PAD - 4.dp).coerceAtLeast(0.dp)
+                        } else {
+                            0.dp
+                        }
+                        val maxArtWidth = if (!heroMode && !videoPresentation && !compactPortrait) {
+                            minOf(maxWidth + 36.dp, PLAYER_MAX_WIDTH)
                         } else {
                             maxWidth
                         }
-                        // The sleeve is square, so it is bounded by whichever of the
-                        // two axes runs out first: the player's width on a phone, or —
-                        // on a tablet, where there is width to spare — the height left
-                        // over once the credits row and the gap above it have had
-                        // theirs. Sizing it off the width alone is what pushed the
-                        // credits down across the scrubber on anything but a phone.
-                        val wantArt = minOf(maxArtWidth, roomy - artTitleGap - portraitExpandedHeaderHeight)
-                        // Held to what the box has actually got, for the single frame it
-                        // takes the gaps below to catch up with a change in their own
-                        // height: a sleeve a few dp under for one frame is a better
-                        // failure than a credits row overhanging the lyric strip.
-                        val fullArt = minOf(wantArt, maxHeight - artTitleGap - portraitExpandedHeaderHeight)
-                            .coerceAtLeast(0.dp)
-                        // What's left over once the sleeve, the gap and the credits have
-                        // had theirs. A few dp on a phone; the better part of a
-                        // centimetre on anything taller, and since the group is centred,
-                        // half of it used to land between the credits and the lyric strip
-                        // as one wide hole in the middle of the controls.
-                        val slack = (roomy - wantArt - artTitleGap - portraitExpandedHeaderHeight)
-                            .coerceAtLeast(0.dp)
+                        val expandedLayout = computePortraitExpandedLayout(
+                            maxHeight = maxHeight,
+                            roomy = roomy,
+                            maxArtWidth = maxArtWidth,
+                            artTitleGap = artTitleGap,
+                            expandedHeaderHeight = portraitExpandedHeaderHeight,
+                            topLift = framedLift,
+                        )
+                        val fullArt = expandedLayout.fullArt
+                        val slack = expandedLayout.slack
                         // Handed to the two gaps around the transport row instead, which
                         // is where a tall screen should be doing its breathing.
                         //
@@ -4128,21 +4152,15 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 }
                             }
                         }
-                        // Artwork and the title row travel together as one block, so
-                        // the pair sits centred while the queue is closed — in whatever
-                        // the controls couldn't take, which on all but the tallest
-                        // screens is nothing.
-                        val groupTop = (maxHeight - fullArt - artTitleGap - portraitExpandedHeaderHeight)
-                            .coerceAtLeast(0.dp) / 2
                         // Functions of the collapse, called at placement and measure
                         // — see [p]. Composition never reads them.
                         fun artSize(): Dp = lerp(fullArt, THUMB_SIZE, p())
-                        fun artTop(): Dp = lerp(groupTop, 0.dp, p())
+                        fun artTop(): Dp = lerp(expandedLayout.artTop, 0.dp, p())
                         // Expanded and height-bound, the sleeve is narrower than the
                         // player and has to be centred in it; collapsed, it belongs
                         // hard against the left edge with the credits beside it.
                         fun artStart(): Dp = lerp((maxWidth - fullArt) / 2, 0.dp, p())
-                        fun regularTitleTop(): Dp = lerp(groupTop + fullArt + artTitleGap, 0.dp, p())
+                        fun regularTitleTop(): Dp = lerp(expandedLayout.titleTop, 0.dp, p())
                         // Once Spotify's control deck has left, keep the only remaining
                         // player chrome against the bottom edge instead of stranding it
                         // where the artwork's title normally sits near mid-screen.
@@ -4150,18 +4168,20 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                             val expandedTopHeight = spotifyCanvasExpandedTopHeight
                                 .takeIf { it > 0.dp }
                                 ?: maxHeight
+                            val expandedTitleTop = (expandedTopHeight - portraitExpandedHeaderHeight).coerceAtLeast(0.dp)
                             val collapsedTitleTop = (
                                 expandedTopHeight + spotifyCanvasDeckHeight - portraitHeaderHeight
                             ).coerceAtLeast(0.dp)
-                            collapsedTitleTop
+                            collapsedTitleTop to expandedTitleTop
                         } else {
                             null
                         }
-                        fun currentTitleTop(): Dp = spotifyTitleRange?.let { collapsedTitleTop ->
+                        fun currentTitleTop(): Dp = spotifyTitleRange?.let { (collapsedTitleTop, expandedTitleTop) ->
                             // Read in the placement lambda below. This invalidates only
                             // placement, not composition or measurement, and keeps the
-                            // credits on the deck's exact reveal frame.
-                            lerp(collapsedTitleTop, regularTitleTop(), playerDeckReveal.value)
+                            // credits on the deck's exact reveal frame without double-counting
+                            // live [maxHeight] changes while [SlidingPlayerDeck] animates.
+                            lerp(collapsedTitleTop, lerp(expandedTitleTop, 0.dp, p()), playerDeckReveal.value)
                         } ?: regularTitleTop()
                         // Collapsed, the thumbnail is a music video's own shape at
                         // the header's height, as every list shows one — see
@@ -4175,7 +4195,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         // screen's top and this box's own top is fixed padding, so it
                         // can simply be added back up rather than measured.
                         val bannerBottom = statusBarTop + topStrip + ART_BOX_TOP_PAD +
-                            groupTop + fullArt + artTitleGap / 2
+                            expandedLayout.titleTop - artTitleGap / 2
                         // Frozen while lyrics are up. The controls now retain their full
                         // footprint across the transition, so this answer is identical
                         // on both sides; avoiding writes during the panel keeps the
@@ -4203,7 +4223,8 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                             shortPortrait = compactPortrait && heroMode && canvas == null && !videoPresentation &&
                                 !spotifyCanvasPresentation,
                         )
-                        val bannerSettled = !lyricsOpen || heroHeight == 0.dp
+                        val bannerSettled = (!lyricsOpen && !(queueOpen && !queueControlsOpen) &&
+                            (!spotifyCanvasPresentation || playerDeckSettledOpen)) || heroHeight == 0.dp
                         if (bannerSettled && shortBannerBottom != heroHeight) {
                             SideEffect { heroHeight = shortBannerBottom }
                         }
@@ -4236,7 +4257,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                             val start = ((maxWidth - fullArt) / 2).roundToPx()
                             val left = if (rtl) boxWidthPx - start - side else start
                             val x = ((playerBounds.width - boxWidthPx) / 2f).roundToInt() + left
-                            val y = groupTop.roundToPx() - bannerTopPx
+                            val y = expandedLayout.artTop.roundToPx() - bannerTopPx
                             Rect(Offset(x.toFloat(), y.toFloat()), Size(side.toFloat(), side.toFloat()))
                         }
                         if (square != expandedSquare) SideEffect { expandedSquare = square }
