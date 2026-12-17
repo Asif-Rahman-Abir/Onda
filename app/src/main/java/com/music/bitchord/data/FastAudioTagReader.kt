@@ -28,7 +28,7 @@ object FastAudioTagReader {
      * gains new formats, tags, or audio-spec extraction so cached libraries
      * automatically refresh without wiping user data.
      */
-    const val SCHEMA_VERSION: Int = 5
+    const val SCHEMA_VERSION: Int = 6
 
     data class FastTags(
         val title: String? = null,
@@ -566,7 +566,7 @@ object FastAudioTagReader {
     // ── ID3v2.3 / ID3v2.4 + MPEG Audio Frame Header (MP3, DSF trailing tag) ──
 
     private val MP3_WANTED_FRAMES = setOf(
-        "TIT2", "TPE1", "TALB", "TPE2", "TRCK", "TPOS", "TCON", "TDRC", "TYER", "TDRL", "TDOR", "TORY", "TXXX",
+        "TIT2", "TPE1", "TALB", "TPE2", "TRCK", "TPOS", "TCON", "TDRC", "TYER", "TDRL", "TDOR", "TORY", "TXXX", "RVA2",
     )
 
     private val MP3_WANTED_V22_FRAMES = setOf(
@@ -650,6 +650,19 @@ object FastAudioTagReader {
                                             "REPLAYGAIN_ALBUM_PEAK" -> parseReplayGainPeak(value)?.let { rgAlbumPeak = it }
                                             "YEAR", "DATE", "ORIGINALYEAR", "ORIGINALDATE", "RELEASEDATE", "RELEASE_DATE" ->
                                                 parseYear(value)?.let { if (fallbackYear == null) fallbackYear = it }
+                                        }
+                                    }
+                                    // RVA2 fallback (TXXX REPLAYGAIN_* always takes precedence regardless of frame order).
+                                    "RVA2" -> decodeId3Rva2(payload, 0, frameSize)?.let { (ident, gainDb, peak) ->
+                                        when {
+                                            ident.equals("album", ignoreCase = true) -> {
+                                                if (rgAlbumDb == null) rgAlbumDb = gainDb
+                                                if (rgAlbumPeak == null && peak != null) rgAlbumPeak = peak
+                                            }
+                                            ident.equals("track", ignoreCase = true) -> {
+                                                if (rgTrackDb == null) rgTrackDb = gainDb
+                                                if (rgTrackPeak == null && peak != null) rgTrackPeak = peak
+                                            }
                                         }
                                     }
                                 }
@@ -855,6 +868,19 @@ object FastAudioTagReader {
                             "REPLAYGAIN_ALBUM_PEAK" -> parseReplayGainPeak(value)?.let { rgAlbumPeak = it }
                             "YEAR", "DATE", "ORIGINALYEAR", "ORIGINALDATE", "RELEASEDATE", "RELEASE_DATE" ->
                                 parseYear(value)?.let { if (fallbackYear == null) fallbackYear = it }
+                        }
+                    }
+                    // RVA2 fallback (TXXX REPLAYGAIN_* always takes precedence regardless of frame order).
+                    "RVA2" -> decodeId3Rva2(body, offset, frameSize)?.let { (ident, gainDb, peak) ->
+                        when {
+                            ident.equals("album", ignoreCase = true) -> {
+                                if (rgAlbumDb == null) rgAlbumDb = gainDb
+                                if (rgAlbumPeak == null && peak != null) rgAlbumPeak = peak
+                            }
+                            ident.equals("track", ignoreCase = true) -> {
+                                if (rgTrackDb == null) rgTrackDb = gainDb
+                                if (rgTrackPeak == null && peak != null) rgTrackPeak = peak
+                            }
                         }
                     }
                 }
@@ -1899,10 +1925,67 @@ object FastAudioTagReader {
 
     internal fun parseReplayGainDb(raw: String?): Float? {
         val text = raw?.trim() ?: return null
-        val cleaned = text.replace("dB", "", ignoreCase = true).trim()
+        val cleaned = text
+            .replace("dB", "", ignoreCase = true)
+            .replace("LU", "", ignoreCase = true)
+            .replace(',', '.')
+            .trim()
         val parsed = cleaned.toFloatOrNull() ?: return null
         if (!parsed.isFinite() || parsed < -40f || parsed > 40f) return null
         return parsed
+    }
+
+    /**
+     * Parses an ID3v2.4 `RVA2` (Relative Volume Adjustment) frame.
+     * Format: Latin-1 null-terminated identification string followed by channel
+     * entries (`channelType[1]`, signed big-endian 16-bit `gain * 512`,
+     * `peakBits[1]`, unsigned peak bytes). Prefers Master volume (`0x01`).
+     */
+    internal fun decodeId3Rva2(data: ByteArray, offset: Int, length: Int): Triple<String, Float, Float?>? {
+        val end = offset + length
+        if (length < 5 || end > data.size) return null
+        var nul = -1
+        for (i in offset until end) {
+            if (data[i] == 0.toByte()) {
+                nul = i
+                break
+            }
+        }
+        if (nul < offset) return null
+        val ident = String(data, offset, nul - offset, Charsets.ISO_8859_1).trim()
+        var pos = nul + 1
+        var fallbackGain: Float? = null
+        var fallbackPeak: Float? = null
+        while (pos + 4 <= end) {
+            val channelType = data[pos].toInt() and 0xFF
+            val rawGain = ((data[pos + 1].toInt() shl 8) or (data[pos + 2].toInt() and 0xFF)).toShort().toInt()
+            val gainDb = rawGain / 512f
+            val peakBits = data[pos + 3].toInt() and 0xFF
+            val peakBytes = (peakBits + 7) / 8
+            pos += 4
+            if (pos + peakBytes > end) break
+            val peak = if (peakBits in 1..32 && peakBytes in 1..4) {
+                var rawPeak = 0L
+                for (b in 0 until peakBytes) {
+                    rawPeak = (rawPeak shl 8) or (data[pos + b].toLong() and 0xFFL)
+                }
+                val denom = (1L shl (peakBits - 1)).coerceAtLeast(1L).toDouble()
+                (rawPeak.toDouble() / denom).toFloat().takeIf { it.isFinite() && it > 0f && it <= 4f }
+            } else {
+                null
+            }
+            pos += peakBytes
+            if (!gainDb.isFinite() || gainDb < -40f || gainDb > 40f) continue
+            if (channelType == 1) {
+                return Triple(ident, gainDb, peak)
+            }
+            if (fallbackGain == null) {
+                fallbackGain = gainDb
+                fallbackPeak = peak
+            }
+        }
+        val gain = fallbackGain ?: return null
+        return Triple(ident, gain, fallbackPeak)
     }
 
     internal fun parseReplayGainPeak(raw: String?): Float? {

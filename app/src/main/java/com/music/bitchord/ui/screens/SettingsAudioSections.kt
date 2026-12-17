@@ -897,6 +897,16 @@ private fun ReplayGainSettingsControls(bitPerfectReady: Boolean) {
     val mode by AppSettings.replayGainMode.collectAsStateWithLifecycle()
     val preampDb by AppSettings.replayGainPreampDb.collectAsStateWithLifecycle()
     val preventClipping by AppSettings.replayGainPreventClipping.collectAsStateWithLifecycle()
+    val outputStatus by AudioOutputStatus.current.collectAsStateWithLifecycle()
+    val activeRgGainLabel = outputStatus.loudnessGainDb
+        ?.takeIf {
+            !bitPerfectReady &&
+                mode != com.music.bitchord.data.settings.ReplayGainMode.OFF &&
+                outputStatus.loudnessKind.isReplayGain
+        }
+        ?.let { gain ->
+            stringResource(R.string.loudness_gain_db, "%+.1f".format(Locale.ROOT, gain))
+        }
     val modes = listOf(
         com.music.bitchord.data.settings.ReplayGainMode.OFF,
         com.music.bitchord.data.settings.ReplayGainMode.TRACK,
@@ -915,6 +925,16 @@ private fun ReplayGainSettingsControls(bitPerfectReady: Boolean) {
                 icon = SfIcons.GraphicEq,
                 title = stringResource(R.string.replaygain_title),
                 subtitle = stringResource(R.string.replaygain_subtitle),
+                trailing = activeRgGainLabel?.let { label ->
+                    {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                },
             )
             SegmentedControl(
                 options = labels,

@@ -138,7 +138,10 @@ internal class TrackChangeDispatcher(host: TrackChangeDispatcherHost) : TrackCha
         // [Player.Listener.onMediaItemTransition] via [swappingMediaId] — which
         // is precisely what carries the applied gain across the swap.
         dsp.setupLoudness(mediaItem?.mediaId)
-        if (mediaItem == null || !nerdStats.isLocalPlayback(mediaItem.mediaId, mediaItem)) {
+        val isDirectFile = mediaItem != null && nerdStats.isDirectFilePlayback(mediaItem.mediaId, mediaItem)
+        if (isDirectFile) {
+            NerdStats.onLosslessRaceEnd(mediaItem.mediaId)
+        } else {
             dsp.scheduleLoudnessRetry(mediaItem?.mediaId)
         }
 

@@ -133,7 +133,7 @@ internal class SessionButtons(host: SessionButtonsHost) : SessionButtonsHost by 
         val revert = current
             ?.takeIf {
                 it.hasYouTubeOriginal() &&
-                    it.localUri == null &&
+                    !it.isDirectFilePlayback &&
                     !OriginalVersion.isPinned(it.videoId)
             }
             ?.let {

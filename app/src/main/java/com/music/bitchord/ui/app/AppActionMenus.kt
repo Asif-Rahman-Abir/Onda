@@ -285,7 +285,7 @@ internal fun AppSongMenuBody(
         showSleepTimer = fromPlayer && !fromQueue,
         onRollbackToOriginal = if (fromPlayer &&
             song.hasYouTubeOriginal() &&
-            song.localUri == null &&
+            !song.isDirectFilePlayback &&
             song.videoId !in pinnedToOriginal &&
             !playingYouTubesOwn(song.videoId, controller) &&
             controller?.currentMediaItem?.mediaId == song.videoId
@@ -294,12 +294,12 @@ internal fun AppSongMenuBody(
         } else null,
         onUpgradeQuality = if (fromPlayer &&
             (song.videoId in pinnedToOriginal || playingYouTubesOwn(song.videoId, controller)) &&
-            song.localUri == null &&
+            !song.isDirectFilePlayback &&
             controller?.currentMediaItem?.mediaId == song.videoId
         ) {
             { controller.upgradeQuality(); modals.songActions = null }
         } else null,
-        upgradeQualityInProgress = fromPlayer && song.videoId in qualityUpgradesInFlight,
+        upgradeQualityInProgress = fromPlayer && !song.isDirectFilePlayback && song.videoId in qualityUpgradesInFlight,
         onToggleAudioVersion = onToggleVersion,
         toggleAudioVersionEnabled = versionMenuAction != VersionDisplayAction.AUDIO_UNAVAILABLE,
         onNowPlayingLayout = if (fromPlayer) {

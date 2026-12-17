@@ -117,10 +117,38 @@ internal class NerdStatsPublisher(
         return false
     }
 
+    fun isRemoteDirectFile(mediaId: String, mediaItem: MediaItem?): Boolean {
+        if (mediaId.startsWith("smb:") || mediaId.startsWith("webdav:")) {
+            return true
+        }
+        val uri = mediaItem?.localConfiguration?.uri
+        if (uri?.scheme.equals("smb", ignoreCase = true)) {
+            return true
+        }
+        val requestUri = mediaItem?.requestMetadata?.mediaUri
+        if (requestUri?.scheme.equals("smb", ignoreCase = true)) {
+            return true
+        }
+        val extraUri = mediaItem?.mediaMetadata?.extras?.getString(EXTRA_LOCAL_URI)
+        if (!extraUri.isNullOrBlank() && extraUri.startsWith("smb://", ignoreCase = true)) {
+            return true
+        }
+        return false
+    }
+
+    fun isDirectFilePlayback(mediaId: String, mediaItem: MediaItem?): Boolean =
+        isLocalPlayback(mediaId, mediaItem) || isRemoteDirectFile(mediaId, mediaItem)
+
     private fun currentSourceName(mediaId: String?, mediaItem: MediaItem?): String? {
         val id = mediaId ?: return null
         if (isLocalPlayback(id, mediaItem)) {
             return "Local Storage"
+        }
+        if (id.startsWith("smb:") || mediaItem?.localConfiguration?.uri?.scheme.equals("smb", ignoreCase = true)) {
+            return "SMB"
+        }
+        if (id.startsWith("webdav:")) {
+            return "WebDAV"
         }
 
         // 1. Forced upgrade stream on active playback URI

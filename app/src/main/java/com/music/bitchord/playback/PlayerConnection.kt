@@ -980,6 +980,9 @@ fun Song.toMediaItem(): MediaItem {
         // reach.
         else -> "bitchord://watch?v=$videoId${matchQuery()}"
     }
+    if (localReplayGainTrackDb != null || localReplayGainAlbumDb != null) {
+        com.music.bitchord.playback.audio.ReplayGainStore.register(this)
+    }
     return MediaItem.Builder()
         .setMediaId(videoId)
         .setUri(resolvePlaybackUri(uriString, localPath))
@@ -1129,6 +1132,9 @@ fun Song.hasYouTubeOriginal(): Boolean =
     videoId.isNotBlank() &&
         !videoId.startsWith("content://") &&
         !videoId.startsWith("file://") &&
+        !videoId.startsWith("/") &&
+        !videoId.startsWith("smb:") &&
+        !videoId.startsWith("webdav:") &&
         !isVideo &&
         SourceRegistry.parseTrackKey(videoId) == null
 
