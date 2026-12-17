@@ -390,8 +390,8 @@ private fun AppUpdateAndSortDialogs(
     }
 
     if (modals.librarySortMenuOpen) {
-        val activeShelfTitle = (viewModel.navigator.entries.lastOrNull()?.route as? AppRoute.LibraryShowAll)?.shelf?.title
-        val effectiveLibrarySort = activeShelfTitle?.let { libraryShelfSorts[it] } ?: librarySort
+        val activeShelfTitle = (viewModel.navigator.entries.lastOrNull()?.route as? AppRoute.LibraryShowAll)?.shelf?.title?.trim()
+        val effectiveLibrarySort = activeShelfTitle?.takeIf { it.isNotEmpty() }?.let { libraryShelfSorts[it] } ?: librarySort
         BackHandler { modals.librarySortMenuOpen = false }
         FrostedLibrarySortMenu(
             hazeState = shell.hazeState,

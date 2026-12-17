@@ -375,7 +375,7 @@ private fun AppRoutePage(
                 } else {
                     null
                 },
-                sortOverride = libraryShelfSorts[shelf.title],
+                sortOverride = libraryShelfSorts[shelf.title.trim()],
                 contentPadding = listPadding,
             )
         }

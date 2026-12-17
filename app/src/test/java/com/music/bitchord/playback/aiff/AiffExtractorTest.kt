@@ -89,8 +89,9 @@ class AiffExtractorTest {
             sampleRate = 44_100,
             compType = "ima4",
             audioBytes = byteArrayOf(0, 0, 0, 0),
+            includeFver = true,
         )
-        assertFalse("Unsupported AIFC codec must not be claimed at sniff time", extractor.sniff(ByteArrayExtractorInput(unsupportedAifc)))
+        assertFalse("Unsupported AIFC codec after FVER must not be claimed at sniff time", extractor.sniff(ByteArrayExtractorInput(unsupportedAifc)))
 
         val pcmLe = byteArrayOf(0x01, 0x02, 0x03, 0x04) // 1 stereo 16-bit frame
         val aifc = buildAiff(
@@ -132,7 +133,9 @@ class AiffExtractorTest {
         sampleRate: Int,
         compType: String?,
         audioBytes: ByteArray,
+        includeFver: Boolean = false,
     ): ByteArray {
+        val fverChunk = if (includeFver) chunk("FVER", be32(0xA2805140.toInt())) else ByteArray(0)
         val commOut = ByteArrayOutputStream()
         commOut.write(byteArrayOf((channels shr 8).toByte(), channels.toByte()))
         commOut.write(be32(frames))
@@ -145,7 +148,7 @@ class AiffExtractorTest {
         }
         val commChunk = chunk("COMM", commOut.toByteArray())
         val ssndChunk = chunk("SSND", ByteArray(8) + audioBytes)
-        val body = formType.toByteArray(Charsets.ISO_8859_1) + commChunk + ssndChunk
+        val body = formType.toByteArray(Charsets.ISO_8859_1) + fverChunk + commChunk + ssndChunk
         return "FORM".toByteArray(Charsets.ISO_8859_1) + be32(body.size) + body
     }
 

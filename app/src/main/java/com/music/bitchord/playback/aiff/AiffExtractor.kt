@@ -76,15 +76,21 @@ class AiffExtractor : Extractor {
         if (form != "FORM") return false
         if (type == "AIFF") return true
         if (type != "AIFC") return false
-        // Peek ahead into the first chunk(s) to reject unsupported AIFC codecs (e.g. ima4, MAC3)
-        // at sniff time so fallback extractors can attempt decoding instead of throwing mid-parse.
-        val peek = ByteArray(64)
-        if (!input.peekFully(peek, 0, 30, true)) return true
-        val chunkId = String(peek, 0, 4, Charsets.ISO_8859_1)
-        val chunkSize = u32(peek, 4)
-        if (chunkId == "COMM" && chunkSize >= 22L) {
-            val comp = String(peek, 26, 4, Charsets.ISO_8859_1)
-            return comp in SUPPORTED_AIFC_COMPRESSIONS
+        // Peek ahead past leading small chunks (standard AIFF-C places a 12-byte FVER chunk before COMM)
+        // to reject unsupported AIFC codecs (e.g. ima4, MAC3) at sniff time so fallback extractors can try.
+        val hdrBuf = ByteArray(8)
+        for (i in 0 until 4) {
+            if (!input.peekFully(hdrBuf, 0, 8, true)) return true
+            val chunkId = String(hdrBuf, 0, 4, Charsets.ISO_8859_1)
+            val chunkSize = u32(hdrBuf, 4)
+            if (chunkId == "COMM" && chunkSize >= 22L) {
+                val commHead = ByteArray(22)
+                if (!input.peekFully(commHead, 0, 22, true)) return true
+                val comp = String(commHead, 18, 4, Charsets.ISO_8859_1)
+                return comp in SUPPORTED_AIFC_COMPRESSIONS
+            }
+            val skip = chunkSize + (chunkSize and 1L)
+            if (skip !in 0L..1024L || !input.advancePeekPosition(skip.toInt(), true)) return true
         }
         return true
     }
@@ -419,11 +425,11 @@ class AiffExtractor : Extractor {
                 )
             }
             "sowt" -> {
-                val (enc, bps) = when (bytesPerSample) {
-                    1 -> C.ENCODING_PCM_8BIT to 8
-                    2 -> C.ENCODING_PCM_16BIT to 16
-                    3 -> C.ENCODING_PCM_24BIT to 24
-                    4 -> C.ENCODING_PCM_32BIT to 32
+                val (kind, enc, bps) = when (bytesPerSample) {
+                    1 -> Triple(SampleKind.SIGNED_8BIT, C.ENCODING_PCM_8BIT, 8)
+                    2 -> Triple(SampleKind.PCM_LE, C.ENCODING_PCM_16BIT, 16)
+                    3 -> Triple(SampleKind.PCM_LE, C.ENCODING_PCM_24BIT, 24)
+                    4 -> Triple(SampleKind.PCM_LE, C.ENCODING_PCM_32BIT, 32)
                     else -> throw ParserException.createForUnsupportedContainerFeature("Unsupported AIFC sowt bit depth: $rawBits")
                 }
                 AiffSpec(
@@ -433,7 +439,7 @@ class AiffExtractor : Extractor {
                     inputBytesPerFrame = channels * bytesPerSample,
                     outputBytesPerFrame = channels * bytesPerSample,
                     totalFrames = totalFrames,
-                    kind = SampleKind.PCM_LE,
+                    kind = kind,
                     pcmEncoding = enc,
                     mimeType = MimeTypes.AUDIO_RAW,
                 )
