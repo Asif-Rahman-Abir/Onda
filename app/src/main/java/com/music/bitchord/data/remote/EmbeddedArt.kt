@@ -52,6 +52,8 @@ object EmbeddedArt {
             matchesAscii(magic, 0, "FORM") &&
                 (matchesAscii(magic, 8, "AIFF") || matchesAscii(magic, 8, "AIFC")) -> aiff(reader)
             matchesAscii(magic, 0, "wvpk") || matchesAscii(magic, 0, "MAC ") -> apeTag(reader)
+            magic[0] == 0x1A.toByte() && magic[1] == 0x45.toByte() &&
+                magic[2] == 0xDF.toByte() && magic[3] == 0xA3.toByte() -> matroska(reader)
             else -> null
         }
     }.getOrNull()
@@ -658,6 +660,113 @@ object EmbeddedArt {
         var v = 0L
         for (k in 0 until 8) v = (v shl 8) or (bytes[at + k].toLong() and 0xFF)
         return v
+    }
+
+    private fun matroska(reader: Reader): Picture? {
+        val c = Cursor(reader)
+        fun readId(limit: Long): Long? {
+            if (c.position >= limit) return null
+            val b0 = c.bytes(1)
+            if (b0.isEmpty()) return null
+            val first = b0[0].toInt() and 0xFF
+            var w = 1
+            var mask = 0x80
+            while (mask != 0 && (first and mask) == 0) { mask = mask shr 1; w++ }
+            if (mask == 0 || w > 4 || c.position + (w - 1) > limit) return null
+            var v = first.toLong()
+            if (w > 1) {
+                val rest = c.bytes(w - 1)
+                if (rest.size < w - 1) return null
+                for (b in rest) v = (v shl 8) or (b.toLong() and 0xFF)
+            }
+            return v
+        }
+        fun readSz(limit: Long): Long? {
+            if (c.position >= limit) return null
+            val b0 = c.bytes(1)
+            if (b0.isEmpty()) return null
+            val first = b0[0].toInt() and 0xFF
+            var w = 1
+            var mask = 0x80
+            while (mask != 0 && (first and mask) == 0) { mask = mask shr 1; w++ }
+            if (mask == 0 || w > 8 || c.position + (w - 1) > limit) return null
+            var v = (first and (mask - 1)).toLong()
+            if (w > 1) {
+                val rest = c.bytes(w - 1)
+                if (rest.size < w - 1) return null
+                for (b in rest) v = (v shl 8) or (b.toLong() and 0xFF)
+            }
+            val maxVal = (1L shl (7 * w)) - 1L
+            return if (v == maxVal) -1L else v
+        }
+        val size = reader.size
+        if (readId(size) != 0x1A45DFA3L) return null
+        val ebmlSz = readSz(size) ?: return null
+        if (ebmlSz < 0L) return null
+        c.seek(c.position + ebmlSz)
+        if (readId(size) != 0x18538067L) return null
+        val segSz = readSz(size) ?: return null
+        val segEnd = if (segSz < 0L) size else minOf(size, c.position + segSz)
+        var elems = 0
+        while (c.position < segEnd && ++elems <= MAX_CHUNKS) {
+            val id = readId(segEnd) ?: break
+            val sz = readSz(segEnd) ?: break
+            if (sz < 0L) break
+            val next = c.position + sz
+            if (next > segEnd) break
+            if (id == 0x1941A469L && sz in 1L..MAX_WALK_BYTES.toLong()) { // Attachments
+                val attEnd = next
+                var best: Picture? = null
+                var attCount = 0
+                while (c.position < attEnd && ++attCount <= 64) {
+                    val aid = readId(attEnd) ?: break
+                    val asz = readSz(attEnd) ?: break
+                    if (asz < 0L) break
+                    val anext = c.position + asz
+                    if (anext > attEnd) break
+                    if (aid == 0x61A7L) { // AttachedFile
+                        var fileName: String? = null
+                        var mime: String? = null
+                        var data: ByteArray? = null
+                        while (c.position < anext) {
+                            val fid = readId(anext) ?: break
+                            val fsz = readSz(anext) ?: break
+                            if (fsz < 0L) break
+                            val fnext = c.position + fsz
+                            if (fnext > anext) break
+                            when (fid) {
+                                0x466EL -> if (fsz in 1L..1024L) {
+                                    fileName = String(c.bytes(fsz.toInt()), Charsets.UTF_8).trim()
+                                }
+                                0x4660L -> if (fsz in 1L..256L) {
+                                    mime = String(c.bytes(fsz.toInt()), Charsets.UTF_8).trim()
+                                }
+                                0x465CL -> if (fsz in 1L..MAX_PICTURE_BYTES.toLong()) {
+                                    data = c.bytes(fsz.toInt())
+                                }
+                            }
+                            c.seek(fnext)
+                        }
+                        val picBytes = data
+                        val isImage = mime?.startsWith("image/", ignoreCase = true) == true ||
+                            (picBytes != null && sniffMime(picBytes) != null)
+                        if (isImage && picBytes != null) {
+                            val candidate = picture(picBytes, mime)
+                            if (candidate != null) {
+                                if (fileName?.contains("cover", ignoreCase = true) == true ||
+                                    fileName?.contains("front", ignoreCase = true) == true
+                                ) return candidate
+                                if (best == null) best = candidate
+                            }
+                        }
+                    }
+                    c.seek(anext)
+                }
+                if (best != null) return best
+            }
+            c.seek(next)
+        }
+        return null
     }
 
     private fun picture(bytes: ByteArray, mime: String?): Picture? {

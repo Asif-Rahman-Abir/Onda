@@ -189,6 +189,7 @@ object WebDavRepository {
             fileSizeBytes = entry.sizeBytes,
             coverUrl = coverUrl,
             fastTags = fastTags,
+            lastModifiedMs = entry.lastModifiedMs,
         )
     }
 

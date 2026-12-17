@@ -376,8 +376,19 @@ internal class LocalLibraryViewModelDelegate(
                 indexed[OfflinePlaylists.likeKey(song)]?.let { row ->
                     song.copy(
                         thumbnailUrl = row.thumbnailUrl,
-                        localAlbumArtist = row.localAlbumArtist,
-                        localDiscNumber = row.localDiscNumber,
+                        localPath = row.localPath ?: song.localPath,
+                        localDateAddedSeconds = row.localDateAddedSeconds ?: song.localDateAddedSeconds,
+                        localDateModifiedSeconds = row.localDateModifiedSeconds ?: song.localDateModifiedSeconds,
+                        trackNumber = row.trackNumber ?: song.trackNumber,
+                        sourceHiRes = row.sourceHiRes,
+                        localAlbumArtist = row.localAlbumArtist ?: song.localAlbumArtist,
+                        localDiscNumber = row.localDiscNumber ?: song.localDiscNumber,
+                        localSampleRateHz = row.localSampleRateHz ?: song.localSampleRateHz,
+                        localBitsPerSample = row.localBitsPerSample ?: song.localBitsPerSample,
+                        localChannels = row.localChannels ?: song.localChannels,
+                        localFormat = row.localFormat ?: song.localFormat,
+                        localGenre = row.localGenre ?: song.localGenre,
+                        localYear = row.localYear ?: song.localYear,
                         localAlbumArtwork = row.localAlbumArtwork,
                     )
                 } ?: song

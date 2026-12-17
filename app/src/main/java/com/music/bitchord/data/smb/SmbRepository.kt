@@ -136,6 +136,7 @@ object SmbRepository {
             fileSizeBytes = entry.size,
             coverUrl = coverUrl,
             fastTags = fastTags,
+            lastModifiedMs = entry.lastModifiedMs,
         )
     }
 

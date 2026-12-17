@@ -1,5 +1,6 @@
 package com.music.bitchord.data.remote
 
+import com.music.bitchord.data.AudioFileFormats
 import com.music.bitchord.data.FastAudioTagReader
 import com.music.bitchord.data.model.Song
 import java.util.Locale
@@ -125,9 +126,10 @@ internal object RemoteTagMetadata {
         fileSizeBytes: Long,
         coverUrl: String?,
         fastTags: FastAudioTagReader.FastTags?,
+        lastModifiedMs: Long = 0L,
     ): Song {
         val ext = extension.lowercase(Locale.ROOT)
-        val formatLabel = ext.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT)
+        val formatLabel = AudioFileFormats.displayFormat(ext, fastTags?.codec)
 
         val title = fastTags?.title.cleanTag() ?: inferred.title.ifBlank { baseSong.title }
         val artist = fastTags?.artist.cleanTag() ?: inferred.artist ?: UNKNOWN_ARTIST
@@ -141,9 +143,10 @@ internal object RemoteTagMetadata {
         val sr = fastTags?.sampleRateHz
         val bps = fastTags?.bitsPerSample
         val ch = fastTags?.channels
-        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps)
+        val hiRes = FastAudioTagReader.isHiResAudio(ext, sr, bps, fastTags?.codec, fastTags?.isLossless)
         val genre = fastTags?.genre.cleanTag()
         val year = fastTags?.year?.takeIf { it in 1000..2999 }
+        val modSec = lastModifiedMs.takeIf { it > 0L }?.div(1_000L)
 
         return baseSong.copy(
             title = title,
@@ -154,6 +157,8 @@ internal object RemoteTagMetadata {
             localDiscNumber = discNumber,
             durationText = durationText,
             thumbnailUrl = coverUrl,
+            localDateAddedSeconds = modSec ?: baseSong.localDateAddedSeconds,
+            localDateModifiedSeconds = modSec ?: baseSong.localDateModifiedSeconds,
             sourceHiRes = hiRes,
             localSampleRateHz = sr,
             localBitsPerSample = bps,

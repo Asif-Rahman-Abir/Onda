@@ -49,6 +49,8 @@ internal class RemoteTagCache(private val cacheFileName: String) {
         val replayGainAlbumDb: Float? = null,
         val replayGainTrackPeak: Float? = null,
         val replayGainAlbumPeak: Float? = null,
+        val codec: String? = null,
+        val isLossless: Boolean? = null,
     ) {
         fun toFastTags(): FastAudioTagReader.FastTags = FastAudioTagReader.FastTags(
             title = title,
@@ -67,6 +69,8 @@ internal class RemoteTagCache(private val cacheFileName: String) {
             replayGainAlbumDb = replayGainAlbumDb,
             replayGainTrackPeak = replayGainTrackPeak,
             replayGainAlbumPeak = replayGainAlbumPeak,
+            codec = codec,
+            isLossless = isLossless,
         )
     }
 
@@ -184,6 +188,8 @@ internal class RemoteTagCache(private val cacheFileName: String) {
                 replayGainAlbumDb = tags?.replayGainAlbumDb,
                 replayGainTrackPeak = tags?.replayGainTrackPeak,
                 replayGainAlbumPeak = tags?.replayGainAlbumPeak,
+                codec = tags?.codec,
+                isLossless = tags?.isLossless,
             )
             entries[id] = entry
             val iter = entries.entries.iterator()

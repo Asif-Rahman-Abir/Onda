@@ -37,10 +37,20 @@ internal fun Song.normalizedDateAddedSeconds(): Long? =
 internal fun Song.normalizedDateModifiedSeconds(): Long? =
     localDateModifiedSeconds?.takeIf { it > 0L }
 
-internal fun Song.normalizedFilename(): String =
-    localPath?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-        ?: localUri?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-        ?: title
+internal fun Song.normalizedFilename(): String {
+    localPath?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf { it.isNotBlank() }?.let { return it }
+    val uriTail = localUri?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    if (uriTail != null) {
+        val decoded = runCatching { java.net.URLDecoder.decode(uriTail, "UTF-8") }.getOrDefault(uriTail)
+            .substringAfterLast('/')
+            .substringAfterLast(':')
+        // Avoid sorting MediaStore content:// URIs by their bare numeric row ID (`1000042`).
+        if (decoded.isNotBlank() && !decoded.all { it.isDigit() }) {
+            return decoded
+        }
+    }
+    return title
+}
 
 private val HUMAN_DURATION_HOURS = Regex("""(?i)\b(\d+)\s*(?:hours?|hrs?|hr|h)\b""")
 private val HUMAN_DURATION_MINUTES = Regex("""(?i)\b(\d+)\s*(?:minutes?|mins?|min|m)\b""")
@@ -203,12 +213,12 @@ internal fun List<LocalGroup>.sortedLocalGroups(
         LocalMusicSort.TRACK_NUMBER_DESC -> sortedWith(byTitle.reversed())
         LocalMusicSort.ARTIST_ASC -> sortedWith(
             compareBy<LocalGroup> { it.subtitle.isBlank() }
-                .thenBy { it.subtitle.trim().lowercase(Locale.ROOT) }
+                .thenComparator { a, b -> alphabet.compare(a.subtitle.trim(), b.subtitle.trim()) }
                 .then(byTitle),
         )
         LocalMusicSort.ARTIST_DESC -> sortedWith(
             compareBy<LocalGroup> { it.subtitle.isBlank() }
-                .thenByDescending { it.subtitle.trim().lowercase(Locale.ROOT) }
+                .thenComparator { a, b -> alphabet.compare(b.subtitle.trim(), a.subtitle.trim()) }
                 .then(byTitle),
         )
         LocalMusicSort.YEAR_DESC -> map { g -> g to (g.songs.mapNotNull { it.normalizedYear() }.maxOrNull() ?: Int.MIN_VALUE) }

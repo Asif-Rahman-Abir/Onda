@@ -274,14 +274,26 @@ enum class LocalFolderTab {
                 LocalMusicSort.YEAR_ASC,
                 LocalMusicSort.DATE_ADDED,
                 LocalMusicSort.DATE_ADDED_OLDEST,
+                LocalMusicSort.DATE_MODIFIED,
+                LocalMusicSort.DATE_MODIFIED_OLDEST,
                 LocalMusicSort.TRACK_COUNT_DESC,
                 LocalMusicSort.TRACK_COUNT_ASC,
             )
-            ARTISTS, ALBUM_ARTISTS, GENRES, FOLDERS -> listOf(
+            ARTISTS, ALBUM_ARTISTS, GENRES -> listOf(
                 LocalMusicSort.TITLE_ASC,
                 LocalMusicSort.TITLE_DESC,
                 LocalMusicSort.DATE_ADDED,
                 LocalMusicSort.DATE_ADDED_OLDEST,
+                LocalMusicSort.TRACK_COUNT_DESC,
+                LocalMusicSort.TRACK_COUNT_ASC,
+            )
+            FOLDERS -> listOf(
+                LocalMusicSort.TITLE_ASC,
+                LocalMusicSort.TITLE_DESC,
+                LocalMusicSort.DATE_ADDED,
+                LocalMusicSort.DATE_ADDED_OLDEST,
+                LocalMusicSort.DATE_MODIFIED,
+                LocalMusicSort.DATE_MODIFIED_OLDEST,
                 LocalMusicSort.TRACK_COUNT_DESC,
                 LocalMusicSort.TRACK_COUNT_ASC,
             )

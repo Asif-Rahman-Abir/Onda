@@ -350,6 +350,7 @@ private fun AppUpdateAndSortDialogs(
     val scope = rememberCoroutineScope()
     val modals = shell.chromeModals
     val librarySort by AppSettings.librarySort.collectAsStateWithLifecycle()
+    val libraryShelfSorts by AppSettings.libraryShelfSorts.collectAsStateWithLifecycle()
 
     if (shell.showUpdateDialog && onboardingComplete) {
         updateNotice?.let { update ->
@@ -389,12 +390,15 @@ private fun AppUpdateAndSortDialogs(
     }
 
     if (modals.librarySortMenuOpen) {
+        val activeShelfTitle = (viewModel.navigator.entries.lastOrNull()?.route as? AppRoute.LibraryShowAll)?.shelf?.title
+        val effectiveLibrarySort = activeShelfTitle?.let { libraryShelfSorts[it] } ?: librarySort
         BackHandler { modals.librarySortMenuOpen = false }
         FrostedLibrarySortMenu(
             hazeState = shell.hazeState,
-            selected = librarySort,
+            selected = effectiveLibrarySort,
             onSelect = { option, dismiss ->
-                AppSettings.setLibrarySort(option)
+                AppSettings.setLibrarySortForShelf(activeShelfTitle, option)
+                shell.libraryShowAllGridState.requestScrollToItem(0)
                 if (dismiss) modals.librarySortMenuOpen = false
             },
             onDismiss = { modals.librarySortMenuOpen = false },
@@ -402,19 +406,25 @@ private fun AppUpdateAndSortDialogs(
     }
 
     if (shell.songSortMenuOpen) {
+        val browseId = detail?.browseId
+        val isImportedOnlinePlaylist = browseId != null &&
+            com.music.bitchord.data.spotify.LocalPlaylistStore.isImportedPlaylist(browseId)
+        val isCacheRelease = browseId == com.music.bitchord.ui.screens.CACHE_FOLDER_BROWSE_ID ||
+            LocalGroups.folderOf(browseId) == com.music.bitchord.ui.screens.CACHE_FOLDER_BROWSE_ID
         BackHandler { shell.songSortMenuOpen = false }
         FrostedSortMenu(
             hazeState = shell.hazeState,
             selected = songSort,
-            isLocalRelease = detail?.browseId?.startsWith("local:") == true,
+            isLocalRelease = browseId?.startsWith("local:") == true && !isImportedOnlinePlaylist,
             isAlbum = detail?.type == BrowseType.ALBUM,
             isLocalArtist = isLocalArtistDetail,
-            isLocalAlbumArtist = LocalGroups.isAlbumArtist(detail?.browseId),
-            offerTrackNumber = (detail?.songs as? UiState.Success)?.data
+            isLocalAlbumArtist = LocalGroups.isAlbumArtist(browseId),
+            isCacheRelease = isCacheRelease,
+            offerTrackNumber = !isCacheRelease && (detail?.songs as? UiState.Success)?.data
                 .orEmpty()
                 .any { it.trackNumber != null },
             onSelect = { option, dismiss ->
-                detail?.browseId?.let { AppSettings.setDetailSongSort(it, option) }
+                browseId?.let { AppSettings.setDetailSongSort(it, option) }
                 detailListState.requestScrollToItem(0)
                 if (dismiss) shell.songSortMenuOpen = false
             },

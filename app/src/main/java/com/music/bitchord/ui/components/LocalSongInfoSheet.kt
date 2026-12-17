@@ -431,9 +431,10 @@ private fun loadLocalSongDetails(context: Context, song: Song): LocalSongDetails
         }.getOrNull()?.takeIf { it > 0L }
     }
 
-    val hiRes = base.isHiRes || FastAudioTagReader.isHiResAudio(ext, sr, bps)
+    val hiRes = base.isHiRes || FastAudioTagReader.isHiResAudio(ext, sr, bps, fast?.codec, fast?.isLossless)
+    val resolvedFormat = com.music.bitchord.data.AudioFileFormats.displayFormat(ext, fast?.codec)
     return base.copy(
-        format = base.format ?: ext?.uppercase(Locale.ROOT),
+        format = resolvedFormat ?: base.format ?: ext?.uppercase(Locale.ROOT),
         sampleRateHz = sr,
         bitsPerSample = bps,
         channels = ch,

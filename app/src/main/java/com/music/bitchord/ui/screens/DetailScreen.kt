@@ -412,10 +412,30 @@ fun DetailScreen(
         externalFallbackLabel = externalFallbackLabel,
         internalStorageLabel = internalStorageLabel,
     )
-    val localArtistAlbums = remember(localArtistPage, localRoot, rawSongs) {
+    val locale = LocalConfiguration.current.locales[0]
+    val trackAlphabet = remember(locale) { LocalAlphabet(locale, ignoreThe = false) }
+    val groupAlphabet = remember(locale, folder?.state?.tab) {
+        LocalAlphabet(locale, ignoreThe = folder?.state?.tab in setOf(
+            LocalFolderTab.ALBUMS, LocalFolderTab.ARTISTS, LocalFolderTab.ALBUM_ARTISTS,
+        ))
+    }
+    val artistAlbumAlphabet = remember(locale) { LocalAlphabet(locale, ignoreThe = true) }
+    val localArtistAlbums = remember(localArtistPage, localRoot, rawSongs, songSort, artistAlbumAlphabet) {
         if (localArtistPage) {
-            LocalGroups.albumsOf(localRoot ?: "local:all", rawSongs, emptyList())
+            val base = LocalGroups.albumsOf(localRoot ?: "local:all", rawSongs, emptyList())
                 .filter { it.songs.firstOrNull()?.albumName != null }
+            val albumSort = when (songSort) {
+                SongSort.YEAR_DESC -> LocalMusicSort.YEAR_DESC
+                SongSort.YEAR_ASC -> LocalMusicSort.YEAR_ASC
+                SongSort.TITLE_ASC, SongSort.ALBUM_ASC -> LocalMusicSort.TITLE_ASC
+                SongSort.TITLE_DESC, SongSort.ALBUM_DESC -> LocalMusicSort.TITLE_DESC
+                SongSort.DATE_ADDED_DESC -> LocalMusicSort.DATE_ADDED
+                SongSort.DATE_ADDED_ASC -> LocalMusicSort.DATE_ADDED_OLDEST
+                SongSort.DATE_MODIFIED_DESC -> LocalMusicSort.DATE_MODIFIED
+                SongSort.DATE_MODIFIED_ASC -> LocalMusicSort.DATE_MODIFIED_OLDEST
+                else -> null
+            }
+            if (albumSort != null) base.sortedLocalGroups(albumSort, artistAlbumAlphabet) else base
         } else emptyList()
     }
     val localArtistAlbumById = remember(localArtistAlbums) {
@@ -464,13 +484,6 @@ fun DetailScreen(
     var showAllLocalArtistSongs by remember(page.browseId) { mutableStateOf(false) }
     BackHandler(enabled = showAllLocalArtistSongs && !searching && activeShelf == null) {
         showAllLocalArtistSongs = false
-    }
-    val locale = LocalConfiguration.current.locales[0]
-    val trackAlphabet = remember(locale) { LocalAlphabet(locale, ignoreThe = false) }
-    val groupAlphabet = remember(locale, folder?.state?.tab) {
-        LocalAlphabet(locale, ignoreThe = folder?.state?.tab in setOf(
-            LocalFolderTab.ALBUMS, LocalFolderTab.ARTISTS, LocalFolderTab.ALBUM_ARTISTS,
-        ))
     }
     val artistId = remember(localArtistPage, rawSongs, page.title) {
         if (!localArtistPage) null else rawSongs.asSequence()
@@ -1222,6 +1235,14 @@ fun DetailScreen(
                     }
                 } else {
                     val playlistPullState = rememberPullToRefreshState()
+                    val headerSongs = remember(folderTree, songs, songSort, trackAlphabet, newestFirstDateOrder) {
+                        val recursive = folderTree?.allRecursiveSongs ?: return@remember songs
+                        if (songSort == SongSort.DEFAULT) {
+                            recursive
+                        } else {
+                            recursive.sortedForDetail(songSort, trackAlphabet, newestFirstDateOrder)
+                        }
+                    }
                     val headerBundle = DetailHeaderBundle(
                         isArtistLayout = isArtistLayout,
                         page = page,
@@ -1238,9 +1259,9 @@ fun DetailScreen(
                         collageCovers = collageCovers,
                         fallbackRemoteCover = remoteGroupCover,
                         canvas = visibleCanvas,
-                        songs = folderTree?.allRecursiveSongs ?: songs,
-                        onPlay = { onPlay(folderTree?.allRecursiveSongs ?: songs) },
-                        onShuffle = { onShuffle(folderTree?.allRecursiveSongs ?: songs) },
+                        songs = headerSongs,
+                        onPlay = { onPlay(headerSongs) },
+                        onShuffle = { onShuffle(headerSongs) },
                         showActions = !(localPage && searching),
                         onArtistClick = onArtistClick.takeIf { folder == null },
                         onToggleLibrary = onToggleLibrary,

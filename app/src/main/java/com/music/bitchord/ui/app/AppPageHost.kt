@@ -364,6 +364,7 @@ private fun AppRoutePage(
         }
         pageRoute is AppRoute.LibraryShowAll -> {
             val shelf = pageRoute.shelf
+            val libraryShelfSorts by AppSettings.libraryShelfSorts.collectAsStateWithLifecycle()
             LibraryGridPage(
                 shelf = shelf,
                 gridState = shell.libraryShowAllGridState,
@@ -374,6 +375,7 @@ private fun AppRoutePage(
                 } else {
                     null
                 },
+                sortOverride = libraryShelfSorts[shelf.title],
                 contentPadding = listPadding,
             )
         }
