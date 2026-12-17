@@ -474,6 +474,15 @@ internal fun SettingsAppearanceSection(
                             onClick = { onOpenChoice(SettingsChoiceKind.VINYL_APPEARANCE) },
                         )
                     }
+                    val vinylFullDiscTitle = stringResource(R.string.vinyl_landscape_full_disc)
+                    row(vinylFullDiscTitle, "vinyl", "landscape", "full disc", "record", "centered", "rotate") {
+                        SettingsRow(
+                            icon = SfIcons.Album,
+                            title = vinylFullDiscTitle,
+                            subtitle = nowPlayingLayoutLabel(NowPlayingLayout.VINYL),
+                            onClick = { onOpenChoice(SettingsChoiceKind.VINYL_LAYOUT_SETTINGS) },
+                        )
+                    }
                     val posterVisTitle = stringResource(R.string.poster_visualizer)
                     row(posterVisTitle, "poster", "visualizer", "bars", "equalizer", "spectrum") {
                         SettingsRow(

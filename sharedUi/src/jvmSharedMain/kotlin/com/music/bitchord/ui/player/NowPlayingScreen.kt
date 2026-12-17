@@ -1640,7 +1640,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
     if (!layoutPreview) StatusBarIcons(dark = false)
     // Composed only while the player is, so closing it brings the bar back.
     // The layout below reads [stableStatusBarInsets] and keeps its place.
-    HideStatusBar(hideStatusBar)
+    if (!layoutPreview) HideStatusBar(hideStatusBar)
 
     val media = rememberNowPlayingMediaState(args, prefs, modals, remoteArt)
     with(media) {
@@ -2037,7 +2037,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
     // A music video sits in the card's place at its own 16:9, never full bleed.
     val heroMode = !videoPresentation && (
         spotifyCanvasOnPhone ||
-            (fullBleedArt && playerFillsWindow(windowWidth))
+            (fullBleedArt && fullBleedArtworkAvailable(windowWidth))
         )
 
     // Whether there's a still image to blow out — a placeholder tile is a card
@@ -3107,6 +3107,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         { VolumeRow({ volume.level.value }, onVolumeChange, onVolumeChangeFinished) }
                     },
                     quality = { PlaybackQualityLabel(song = song, isLoading = isLoading, reserveSpace = true) },
+                    bestPart = { BestPartPill(song, position, null, onSeek, overlayOpen = { overlayOpen.value }) },
                     actions = playerActions,
                     landscape = sideways,
                     onToggleRotate = onToggleRotate,
@@ -3144,11 +3145,12 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                 )
             }
         } else if (landscape) {
+            val landscapeFullBleed = fullBleedArt && !videoPresentation
             // Paused always wins outright over a scrub in progress — see
-            // [ARTWORK_PAUSE_SHRINK_SCALE]. Keep video mode unscaled.
+            // [ARTWORK_PAUSE_SHRINK_SCALE]. Keep video and full-bleed modes unscaled.
             val landscapeArtScale by animateFloatAsState(
                 targetValue = when {
-                    videoPresentation -> ARTWORK_EXPANDED_SCALE
+                    videoPresentation || landscapeFullBleed -> ARTWORK_EXPANDED_SCALE
                     !isPlaying -> ARTWORK_PAUSE_SHRINK_SCALE
                     scrub.scrubbing -> ARTWORK_DRAG_SHRINK_SCALE
                     else -> ARTWORK_EXPANDED_SCALE
@@ -3192,12 +3194,13 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
             // lands. Laid out at full size and drawn scaled, so asked for as the
             // radius that comes out right once it has been scaled.
             val landscapeArtShape: () -> Shape = {
+                val targetCorner = if (landscapeFullBleed) 0.dp else LANDSCAPE_ART_CORNER
                 val t = dockT()
                 if (dock == null || t >= 1f) {
-                    dockFrame.cornerShape(LANDSCAPE_ART_CORNER)
+                    dockFrame.cornerShape(targetCorner)
                 } else {
                     val scale = landscapeDockPose()?.scale?.takeIf { it > 0f } ?: 1f
-                    dockFrame.cornerShape(lerp(dock.miniArtCorner(), LANDSCAPE_ART_CORNER, t) / scale)
+                    dockFrame.cornerShape(lerp(dock.miniArtCorner(), targetCorner, t) / scale)
                 }
             }
 
@@ -3209,6 +3212,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         else -> PlayerPane.Main
                     },
                     artworkAspect = if (videoPresentation) videoAspectState.value.coerceIn(1.2f, 2.4f) else 1f,
+                    fullBleed = landscapeFullBleed,
                     background = { backgroundModifier ->
                         // The whole screen is the sheets' frost source: there is
                         // no full-bleed banner here to be it instead.
@@ -3292,6 +3296,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                             nextCover = defaultCoverSwipe.nextRequest ?: defaultCoverSwipe.nextArt,
                             prevKey = defaultCoverSwipe.previousSong?.swipeIdentity,
                             nextKey = defaultCoverSwipe.nextSong?.swipeIdentity,
+                            fullBleed = landscapeFullBleed,
                             modifier = artworkModifier
                                 .onSizeChanged { defaultCoverSwipe.artworkWidthPx = it.width.toFloat() }
                                 .then(
@@ -3345,20 +3350,35 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                 },
                         ) {
                             // The stats belong to the player, not to the sleeve, so
-                            // they leave it along with the rest of the player.
+                            // they leave it along with the rest of the player. In
+                            // full-bleed mode they sit above the bottom actions row
+                            // inside [leftFooterOverlay] so they never overlap it.
+                            if (!landscapeFullBleed) {
+                                SleeveNerdStats(
+                                    song = song,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                        // Faded with the player rather than flown with
+                                        // the sleeve: the cover in the bar has none.
+                                        .graphicsLayer { alpha = if (panelOpen) 0f else dockFade() },
+                                    bestPart = { BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value }) },
+                                )
+                            }
+                        }
+                    },
+                    actions = { compactToFit -> playerActions(compactToFit) },
+                    leftFooterOverlay = if (landscapeFullBleed) {
+                        {
                             SleeveNerdStats(
                                 song = song,
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                                    // Faded with the player rather than flown with
-                                    // the sleeve: the cover in the bar has none.
+                                    .fillMaxWidth()
                                     .graphicsLayer { alpha = if (panelOpen) 0f else dockFade() },
                                 bestPart = { BestPartPill(song, position, playerHaze, onSeek, overlayOpen = { overlayOpen.value }) },
                             )
                         }
-                    },
-                    actions = { playerActions(false) },
+                    } else null,
                     mainPane = { compact ->
                         LandscapeMainPane(
                             compact = compact,
@@ -5497,6 +5517,7 @@ private fun PosterLyricsSlot(
     titleTargetCoords: (() -> androidx.compose.ui.layout.LayoutCoordinates?)?,
     landscape: Boolean,
 ) {
+    if (hideLyricsPreview) return
     val interactiveLyrics by PlayerSettings.posterInteractiveLyrics.collectAsStateWithLifecycle()
     if (interactiveLyrics) {
         PosterLyricSpotlight(

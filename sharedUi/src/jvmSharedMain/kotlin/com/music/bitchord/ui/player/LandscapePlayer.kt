@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +24,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -44,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,19 +56,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.music.bitchord.ui.components.ExplicitBadge
 import com.music.bitchord.ui.components.menuAnchor
+import com.music.bitchord.ui.graphics.FADE_CURVE_STOPS
+import com.music.bitchord.ui.graphics.smootherStep
 import com.music.bitchord.ui.haptics.Haptic
 import com.music.bitchord.ui.icons.BitChordIcons
 import com.music.bitchord.ui.theme.stableStatusBarInsets
@@ -122,6 +135,65 @@ private val LandscapeArtShape = RoundedCornerShape(LANDSCAPE_ART_CORNER)
 /** Room above the landscape columns for the sheet's drag handle. */
 private val LANDSCAPE_HANDLE_STRIP = 24.dp
 
+/** Horizontal dissolve width on the inner edge of the left-half full-bleed artwork. */
+private const val LANDSCAPE_FULL_BLEED_RIGHT_FADE = 0.22f
+
+@Composable
+private fun LandscapeRightPane(
+    pane: PlayerPane,
+    compact: Boolean,
+    gutter: Dp,
+    mainPane: @Composable (compact: Boolean) -> Unit,
+    lyricsPane: @Composable () -> Unit,
+    queuePane: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedContent(
+        targetState = pane,
+        transitionSpec = {
+            fadeIn(
+                tween(
+                    LANDSCAPE_PANE_FADE_IN_MS,
+                    delayMillis = LANDSCAPE_PANE_FADE_IN_DELAY_MS,
+                ),
+            ) togetherWith fadeOut(tween(LANDSCAPE_PANE_FADE_OUT_MS))
+        },
+        contentAlignment = Alignment.Center,
+        modifier = modifier,
+        label = "landscapePane",
+    ) { shown ->
+        when (shown) {
+            PlayerPane.Main -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = gutter),
+                contentAlignment = Alignment.Center,
+            ) {
+                mainPane(compact)
+            }
+            // The lyric sheet and the queue both reach back across
+            // [PLAYER_GUTTER] on their own (see
+            // [bleedHorizontally]), so that is the padding they
+            // get: their scroll areas then run exactly to the
+            // column's edges.
+            PlayerPane.Lyrics -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = PLAYER_GUTTER),
+            ) {
+                lyricsPane()
+            }
+            PlayerPane.Queue -> Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = PLAYER_GUTTER),
+            ) {
+                queuePane()
+            }
+        }
+    }
+}
+
 /**
  * The player in a landscape window — a tablet, or a phone on its side. See
  * [landscapePlayerAvailable].
@@ -147,125 +219,190 @@ private val LANDSCAPE_HANDLE_STRIP = 24.dp
 internal fun LandscapePlayerLayout(
     pane: PlayerPane,
     background: @Composable (Modifier) -> Unit,
-    /** The sleeve; handed a modifier that already fixes its square size. */
+    /** The sleeve; handed a modifier that already fixes its size. */
     artwork: @Composable (Modifier) -> Unit,
     /** The row under the sleeve, emitted into its column. */
-    actions: @Composable () -> Unit,
+    actions: @Composable (compactToFit: Boolean) -> Unit,
+    /** Optional stats/best-part strip placed above [actions] in full-bleed mode. */
+    leftFooterOverlay: (@Composable () -> Unit)? = null,
     /** Credits and transport. [compact] is a phone-height window. */
     mainPane: @Composable (compact: Boolean) -> Unit,
     lyricsPane: @Composable () -> Unit,
     queuePane: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     artworkAspect: Float = 1f,
+    /** Left-half edge-to-edge cover art (top, bottom, start) dissolving into the right panel. */
+    fullBleed: Boolean = false,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         background(Modifier.fillMaxSize())
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                // The status bar counted whether or not it is showing, so the
-                // layout holds still when the player hides it.
-                .windowInsetsPadding(WindowInsets.safeDrawing.union(stableStatusBarInsets())),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            val compact = maxHeight < LANDSCAPE_COMPACT_HEIGHT
-            val gutter = if (compact) LANDSCAPE_GUTTER_COMPACT else PLAYER_GUTTER
+        if (fullBleed) {
+            val safeInsets = WindowInsets.safeDrawing.union(stableStatusBarInsets()).asPaddingValues()
+            val layoutDir = LocalLayoutDirection.current
+            val safeTop = safeInsets.calculateTopPadding()
+            val safeBottom = safeInsets.calculateBottomPadding()
+            val safeStart = safeInsets.calculateStartPadding(layoutDir)
+            val safeEnd = safeInsets.calculateEndPadding(layoutDir)
 
-            Row(
-                modifier = Modifier
-                    .widthIn(max = LANDSCAPE_PLAYER_MAX_WIDTH)
-                    .fillMaxSize()
-                    .padding(
-                        top = LANDSCAPE_HANDLE_STRIP,
-                        bottom = landscapeFooterBottomPadding(maxHeight),
-                    ),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .padding(horizontal = gutter),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // The sleeve is square (or widescreen in video mode) and takes
-                    // whichever axis runs out first once the row below has had its height.
-                    BoxWithConstraints(
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val safeHeight = (maxHeight - safeTop - safeBottom).coerceAtLeast(0.dp)
+                val compact = safeHeight < LANDSCAPE_COMPACT_HEIGHT
+                val gutter = if (compact) LANDSCAPE_GUTTER_COMPACT else PLAYER_GUTTER
+                val footerBottom = landscapeFooterBottomPadding(safeHeight)
+                val halfWidth = maxWidth / 2
+                val narrowLeftFooter = (halfWidth - safeStart - gutter * 2) < 290.dp
+                val footerGutter = if (narrowLeftFooter) minOf(gutter, 10.dp) else gutter
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
+                            .fillMaxHeight(),
+                    ) {
+                        artwork(Modifier.fillMaxSize())
+                        // Subtle bottom scrim so the stats, best-part pill, and
+                        // lyrics / output / queue row stay legible over bright art.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(144.dp + safeBottom)
+                                .background(
+                                    Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.45f to Color.Black.copy(alpha = 0.30f),
+                                        1f to Color.Black.copy(alpha = 0.65f),
+                                    ),
+                                ),
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(
+                                    start = safeStart + footerGutter,
+                                    end = footerGutter,
+                                    bottom = safeBottom + footerBottom,
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            leftFooterOverlay?.invoke()
+                            actions(narrowLeftFooter)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(
+                                top = safeTop + LANDSCAPE_HANDLE_STRIP,
+                                end = safeEnd,
+                                bottom = safeBottom + footerBottom,
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        val ratio = artworkAspect.coerceIn(0.5f, 2.5f)
-                        val fitW = minOf(maxWidth, maxHeight * ratio)
-                        val fitH = fitW / ratio
-                        artwork(Modifier.size(fitW, fitH))
+                        LandscapeRightPane(
+                            pane = pane,
+                            compact = compact,
+                            gutter = gutter,
+                            mainPane = mainPane,
+                            lyricsPane = lyricsPane,
+                            queuePane = queuePane,
+                            modifier = Modifier
+                                .widthIn(max = LANDSCAPE_PLAYER_MAX_WIDTH / 2)
+                                .fillMaxSize(),
+                        )
                     }
-                    Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
-                    actions()
                 }
 
-                AnimatedContent(
-                    targetState = pane,
-                    transitionSpec = {
-                        fadeIn(
-                            tween(
-                                LANDSCAPE_PANE_FADE_IN_MS,
-                                delayMillis = LANDSCAPE_PANE_FADE_IN_DELAY_MS,
-                            ),
-                        ) togetherWith fadeOut(tween(LANDSCAPE_PANE_FADE_OUT_MS))
-                    },
-                    contentAlignment = Alignment.Center,
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = safeTop)
+                        .offset(y = 8.dp)
+                        .width(38.dp)
+                        .height(5.dp)
+                        .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
+                        .clip(RoundedCornerShape(3.dp))
+                        .additiveChrome(LocalPlayerChrome.current)
+                        .background(chromeWhite(0.70f)),
+                )
+            }
+        } else {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // The status bar counted whether or not it is showing, so the
+                    // layout holds still when the player hides it.
+                    .windowInsetsPadding(WindowInsets.safeDrawing.union(stableStatusBarInsets())),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                val compact = maxHeight < LANDSCAPE_COMPACT_HEIGHT
+                val gutter = if (compact) LANDSCAPE_GUTTER_COMPACT else PLAYER_GUTTER
+
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    label = "landscapePane",
-                ) { shown ->
-                    when (shown) {
-                        PlayerPane.Main -> Box(
+                        .widthIn(max = LANDSCAPE_PLAYER_MAX_WIDTH)
+                        .fillMaxSize()
+                        .padding(
+                            top = LANDSCAPE_HANDLE_STRIP,
+                            bottom = landscapeFooterBottomPadding(maxHeight),
+                        ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(horizontal = gutter),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // The sleeve is square (or widescreen in video mode) and takes
+                        // whichever axis runs out first once the row below has had its height.
+                        BoxWithConstraints(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = gutter),
+                                .weight(1f)
+                                .fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            mainPane(compact)
+                            val ratio = artworkAspect.coerceIn(0.5f, 2.5f)
+                            val fitW = minOf(maxWidth, maxHeight * ratio)
+                            val fitH = fitW / ratio
+                            artwork(Modifier.size(fitW, fitH))
                         }
-                        // The lyric sheet and the queue both reach back across
-                        // [PLAYER_GUTTER] on their own (see
-                        // [bleedHorizontally]), so that is the padding they
-                        // get: their scroll areas then run exactly to the
-                        // column's edges.
-                        PlayerPane.Lyrics -> Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = PLAYER_GUTTER),
-                        ) {
-                            lyricsPane()
-                        }
-                        PlayerPane.Queue -> Box(
-                            Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = PLAYER_GUTTER),
-                        ) {
-                            queuePane()
-                        }
+                        Spacer(Modifier.height(if (compact) 12.dp else 24.dp))
+                        actions(false)
                     }
-                }
-            }
 
-            // The sheet closes from a downward drag anywhere nothing else
-            // claims, as it does in portrait; this is only the promise.
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = 8.dp)
-                    .width(38.dp)
-                    .height(5.dp)
-                    .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
-                    .clip(RoundedCornerShape(3.dp))
-                    .additiveChrome(LocalPlayerChrome.current)
-                    .background(chromeWhite(0.70f)),
-            )
+                    LandscapeRightPane(
+                        pane = pane,
+                        compact = compact,
+                        gutter = gutter,
+                        mainPane = mainPane,
+                        lyricsPane = lyricsPane,
+                        queuePane = queuePane,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                }
+
+                // The sheet closes from a downward drag anywhere nothing else
+                // claims, as it does in portrait; this is only the promise.
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = 8.dp)
+                        .width(38.dp)
+                        .height(5.dp)
+                        .shadow(2.dp, RoundedCornerShape(3.dp), clip = false)
+                        .clip(RoundedCornerShape(3.dp))
+                        .additiveChrome(LocalPlayerChrome.current)
+                        .background(chromeWhite(0.70f)),
+                )
+            }
         }
     }
 }
@@ -320,11 +457,15 @@ internal fun LandscapeArtwork(
     nextCover: Any? = null,
     prevKey: String? = null,
     nextKey: String? = null,
+    fullBleed: Boolean = false,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
-    val casts = artLoaded || canvasRendered || videoRendered
+    val bleed = fullBleed && !videoRendered
+    val casts = !bleed && (artLoaded || canvasRendered || videoRendered)
     val effectiveAutoMixFrames = if (videoRendered) null else autoMixFrames
     val effectiveCanvasPair = if (videoRendered) null else canvasPair
+    var canvasCover by remember(canvas) { mutableFloatStateOf(0f) }
+    val fadeEndLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
     Box(modifier = modifier) {
         Box(
             modifier = Modifier
@@ -338,7 +479,13 @@ internal fun LandscapeArtwork(
                     shape = sleeveShape()
                     clip = true
                 }
-                .background(Color.Black.copy(alpha = if (videoRendered) 1f else 0.18f)),
+                .background(
+                    when {
+                        videoRendered -> Color.Black
+                        bleed -> Color.Transparent
+                        else -> Color.Black.copy(alpha = 0.18f)
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (!artLoaded && !canvasRendered && !videoRendered) {
@@ -349,45 +496,88 @@ internal fun LandscapeArtwork(
                     modifier = Modifier.fillMaxSize(0.36f),
                 )
             }
-            val swipeOffset = if (!videoRendered) coverOffsetFraction?.invoke() ?: 0f else 0f
-            if (kotlin.math.abs(swipeOffset) > 0.001f) {
-                if (prevKey != null) {
-                    key(prevKey) {
-                        LayoutArtwork(
-                            prevCover,
-                            Modifier.fillMaxSize().graphicsLayer {
-                                translationX = (-1f + swipeOffset) * size.width
-                            },
-                        )
-                    }
-                }
-                if (nextKey != null) {
-                    key(nextKey) {
-                        LayoutArtwork(
-                            nextCover,
-                            Modifier.fillMaxSize().graphicsLayer {
-                                translationX = (1f + swipeOffset) * size.width
-                            },
-                        )
-                    }
-                }
-            }
-            AutoMixPlayerCover(
-                art = art,
-                frames = effectiveAutoMixFrames.baseUnderCanvas(effectiveCanvasPair),
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        val o = if (!videoRendered) coverOffsetFraction?.invoke() ?: 0f else 0f
-                        translationX = o * size.width
-                    }
-                    .drawWithContent {
-                        if (!videoRendered && (artLoaded || !canvasRendered)) drawContent()
-                        if (!videoRendered && !hideCanvas && canvas?.source == CanvasSource.APPLE && transitionStillVisible()) {
-                            transitionStill()?.let { drawCropped(it, if (artLoaded) transitionAlpha() else 1f) }
+                    .then(
+                        if (bleed) {
+                            Modifier
+                                .graphicsLayer {
+                                    compositingStrategy = CompositingStrategy.Offscreen
+                                    alpha = if (!hideCanvas && !transitionStillVisible() && canvasRendered) {
+                                        1f - canvasCover
+                                    } else {
+                                        1f
+                                    }
+                                }
+                                .drawWithCache {
+                                    val w = size.width
+                                    val fadeBrush = if (w > 0f) {
+                                        val startX = if (fadeEndLeft) w * LANDSCAPE_FULL_BLEED_RIGHT_FADE else w * (1f - LANDSCAPE_FULL_BLEED_RIGHT_FADE)
+                                        val endX = if (fadeEndLeft) 0f else w
+                                        Brush.horizontalGradient(
+                                            colorStops = Array(FADE_CURVE_STOPS + 1) { i ->
+                                                val t = i / FADE_CURVE_STOPS.toFloat()
+                                                t to Color.Black.copy(alpha = 1f - smootherStep(t))
+                                            },
+                                            startX = startX,
+                                            endX = endX,
+                                        )
+                                    } else null
+                                    onDrawWithContent {
+                                        drawContent()
+                                        // Only dissolve at rest so the miniature flying to the
+                                        // square mini-player cover stays crisp and opaque.
+                                        if (fadeBrush != null && shadowFraction() >= 0.99f) {
+                                            drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                                        }
+                                    }
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
+                val swipeOffset = if (!videoRendered) coverOffsetFraction?.invoke() ?: 0f else 0f
+                if (kotlin.math.abs(swipeOffset) > 0.001f) {
+                    if (prevKey != null) {
+                        key(prevKey) {
+                            LayoutArtwork(
+                                prevCover,
+                                Modifier.fillMaxSize().graphicsLayer {
+                                    translationX = (-1f + swipeOffset) * size.width
+                                },
+                            )
                         }
-                    },
-            )
+                    }
+                    if (nextKey != null) {
+                        key(nextKey) {
+                            LayoutArtwork(
+                                nextCover,
+                                Modifier.fillMaxSize().graphicsLayer {
+                                    translationX = (1f + swipeOffset) * size.width
+                                },
+                            )
+                        }
+                    }
+                }
+                AutoMixPlayerCover(
+                    art = art,
+                    frames = effectiveAutoMixFrames.baseUnderCanvas(effectiveCanvasPair),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val o = if (!videoRendered) coverOffsetFraction?.invoke() ?: 0f else 0f
+                            translationX = o * size.width
+                        }
+                        .drawWithContent {
+                            if (!videoRendered && (artLoaded || !canvasRendered)) drawContent()
+                            if (!videoRendered && !hideCanvas && canvas?.source == CanvasSource.APPLE && transitionStillVisible()) {
+                                transitionStill()?.let { drawCropped(it, if (artLoaded) transitionAlpha() else 1f) }
+                            }
+                        },
+                )
+            }
             CanvasPresentationHost(canvas, effectiveCanvasPair?.incomingClip) { clip, standby ->
                 CanvasArtworkPlayer(
                     canvas = clip,
@@ -401,6 +591,8 @@ internal fun LandscapeArtwork(
                         else if (transitionStillVisible()) 0f
                         else if (artLoaded) transitionAlpha() else 1f
                     },
+                    onCoverChanged = { if (!standby) canvasCover = it },
+                    rightFade = if (bleed) LANDSCAPE_FULL_BLEED_RIGHT_FADE else 0f,
                     captureStill = !standby && !hideCanvas && clip.source == CanvasSource.APPLE && captureStill,
                     onStillCaptured = { image, position ->
                         if (!standby && clip.source == CanvasSource.APPLE) onStillCaptured(image, position)
@@ -420,7 +612,41 @@ internal fun LandscapeArtwork(
             }
             val incoming = effectiveAutoMixFrames?.incoming
             if (incoming != null && effectiveCanvasPair?.liveOutgoing == true && !effectiveCanvasPair.liveIncoming) {
-                AutoMixIncomingStill(incoming, effectiveCanvasPair::reveal, effectiveCanvasPair.generation)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (bleed) {
+                                Modifier
+                                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                    .drawWithCache {
+                                        val w = size.width
+                                        val fadeBrush = if (w > 0f) {
+                                            val startX = if (fadeEndLeft) w * LANDSCAPE_FULL_BLEED_RIGHT_FADE else w * (1f - LANDSCAPE_FULL_BLEED_RIGHT_FADE)
+                                            val endX = if (fadeEndLeft) 0f else w
+                                            Brush.horizontalGradient(
+                                                colorStops = Array(FADE_CURVE_STOPS + 1) { i ->
+                                                    val t = i / FADE_CURVE_STOPS.toFloat()
+                                                    t to Color.Black.copy(alpha = 1f - smootherStep(t))
+                                                },
+                                                startX = startX,
+                                                endX = endX,
+                                            )
+                                        } else null
+                                        onDrawWithContent {
+                                            drawContent()
+                                            if (fadeBrush != null && shadowFraction() >= 0.99f) {
+                                                drawRect(brush = fadeBrush, blendMode = BlendMode.DstIn)
+                                            }
+                                        }
+                                    }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    AutoMixIncomingStill(incoming, effectiveCanvasPair::reveal, effectiveCanvasPair.generation)
+                }
             }
             video?.invoke(this)
         }

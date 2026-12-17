@@ -273,11 +273,13 @@ private val SLEEVE_SHADOW = 18.dp
 
 /**
  * The tallest a full-bleed sleeve may be, as a fraction of the page's height.
- * A square the page's width that would stand taller than this — a landscape
- * window, a wide tablet — keeps the framed sleeve, so the title is never
- * pushed off the bottom of the screen.
+ * Wide and landscape windows cap the hero height here so the title, actions,
+ * and opening tracks stay visible above the fold while still running full-bleed.
  */
 internal const val FULL_BLEED_MAX_HEIGHT = 0.62f
+
+/** Tighter hero height cap on compact phone landscape screens (< 480dp tall). */
+internal const val FULL_BLEED_COMPACT_MAX_HEIGHT = 0.48f
 
 /** How much of a full-bleed sleeve's foot dissolves into the page — the player's banner's share. */
 private const val FULL_BLEED_FADE_FRACTION = 0.42f
@@ -384,6 +386,7 @@ internal class DetailHeaderBundle(
     val signature: ArtistSignature?,
     val sleeveSize: Dp,
     val fullBleed: Boolean,
+    val fullBleedMaxHeight: Dp = Dp.Unspecified,
     val showSleeve: Boolean,
     val compactLandscape: Boolean,
     val isSyncing: Boolean,
@@ -416,6 +419,7 @@ internal fun DetailHeaderSlot(bundle: DetailHeaderBundle) {
             palette = bundle.palette,
             sleeveSize = bundle.sleeveSize,
             fullBleed = bundle.fullBleed,
+            fullBleedMaxHeight = bundle.fullBleedMaxHeight,
             showSleeve = bundle.showSleeve,
             compactLandscape = bundle.compactLandscape,
             isSyncing = bundle.isSyncing,
@@ -447,6 +451,7 @@ private fun ReleaseHeader(
      * one. Everything under it is unchanged.
      */
     fullBleed: Boolean,
+    fullBleedMaxHeight: Dp = Dp.Unspecified,
     showSleeve: Boolean,
     localArtistPhoto: String?,
     collageCovers: List<String> = emptyList(),
@@ -524,12 +529,13 @@ private fun ReleaseHeader(
     }
     var artFailed by remember(effectivePageThumb, singleCoverUrl, effectiveArtistPhoto) { mutableStateOf(false) }
     // A placeholder is a sleeve or it is nothing, as on the player: blown out
-    // to the page's width it would only tint the top of the screen.
-    // Full-bleed stays gated on synchronously known page art (never flipping
-    // asynchronously after Frame 0 or hiding the Liked Songs heart sleeve).
-    val bleed = showSleeve && fullBleed && !isLikedOffline && effectivePageThumb != null && collageCovers.size < 4 && !artFailed
+    // to the page's width it would only tint the top of the screen. Every page
+    // that has real artwork (single cover, fallback cover, 4-cover collage, or
+    // the Offline Liked Songs gradient + heart) honors the full-bleed toggle.
+    val hasBleedArt = isLikedOffline || collageCovers.size >= 4 || singleCoverUrl != null
+    val bleed = showSleeve && fullBleed && hasBleedArt && !artFailed
 
-    if (compactLandscape && showSleeve && page.browseId.startsWith("local:")) {
+    if (compactLandscape && showSleeve && !bleed && page.browseId.startsWith("local:")) {
         val sideSleeveSize = 96.dp
         val buttonSize = 42.dp
         Row(
@@ -737,20 +743,25 @@ private fun ReleaseHeader(
                     .fillMaxWidth()
                     // Laid out shorter than it draws, so the title rides up into
                     // the dissolve rather than starting under a band of page
-                    // colour where the sleeve has already gone.
+                    // colour where the sleeve has already gone. Capped against
+                    // [fullBleedMaxHeight] so wide and landscape windows keep
+                    // the title, actions, and tracks above the fold.
                     .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
+                        val maxH = if (fullBleedMaxHeight != Dp.Unspecified) {
+                            fullBleedMaxHeight.roundToPx().coerceAtLeast(1)
+                        } else {
+                            constraints.maxWidth
+                        }
+                        val boxHeight = minOf(constraints.maxWidth, maxH)
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = boxHeight, maxHeight = boxHeight),
+                        )
                         val height = (placeable.height - FULL_BLEED_TITLE_OVERLAP.roundToPx()).coerceAtLeast(0)
                         layout(placeable.width, height) { placeable.place(0, 0) }
-                    }
-                    .aspectRatio(1f),
+                    },
             ) {
                 var canvasCover by remember(canvas) { mutableStateOf(0f) }
-                AsyncImage(
-                    model = rememberHighResArtRequest(effectivePageThumb, maxPx = sleeveMaxPx),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    onState = { artFailed = it is AsyncImagePainter.State.Error },
+                Box(
                     modifier = Modifier
                         .matchParentSize()
                         // The mask below erases part of what this layer drew,
@@ -778,7 +789,51 @@ private fun ReleaseHeader(
                             )
                         }
                         .background(palette.elevated),
-                )
+                ) {
+                    when {
+                        isLikedOffline -> {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFFE91E63), Color(0xFF8E24AA)),
+                                        ),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Favorite,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .padding(bottom = if (compactLandscape) 14.dp else FULL_BLEED_TITLE_OVERLAP * 0.5f)
+                                        .size(minOf(sleeveSize * 0.45f, if (compactLandscape) 64.dp else 104.dp)),
+                                )
+                            }
+                        }
+                        collageCovers.size >= 4 -> {
+                            ArtworkCollageSleeve(
+                                covers = collageCovers,
+                                decodePx = (sleeveMaxPx / 2).coerceAtLeast(CARD_ART_PX),
+                                modifier = Modifier.matchParentSize(),
+                                onAllFailed = { artFailed = true },
+                                fallback = {
+                                    Box(Modifier.fillMaxSize().background(palette.elevated))
+                                },
+                            )
+                        }
+                        else -> {
+                            AsyncImage(
+                                model = rememberHighResArtRequest(singleCoverUrl, maxPx = sleeveMaxPx),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                onState = { artFailed = it is AsyncImagePainter.State.Error },
+                                modifier = Modifier.matchParentSize(),
+                            )
+                        }
+                    }
+                }
                 // Beside the still rather than inside its layer: a clip's
                 // TextureView takes no Compose mask, so it dissolves itself.
                 canvas?.let { clip ->

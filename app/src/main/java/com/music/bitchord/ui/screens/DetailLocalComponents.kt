@@ -322,6 +322,7 @@ internal fun ArtworkCollageSleeve(
     covers: List<String>,
     modifier: Modifier = Modifier,
     decodePx: Int = CARD_ART_PX,
+    onAllFailed: (() -> Unit)? = null,
     fallback: @Composable () -> Unit = {},
 ) {
     val c0 = covers.getOrNull(0)
@@ -354,6 +355,12 @@ internal fun ArtworkCollageSleeve(
         }
     } else null
     var singleFallbackLoaded by remember(singleFallbackCover, decodePx) { mutableStateOf(false) }
+    val allFailed = allSettled && !allLoaded && singleFallbackCover == null
+    if (onAllFailed != null) {
+        androidx.compose.runtime.LaunchedEffect(allFailed) {
+            if (allFailed) onAllFailed()
+        }
+    }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         if (!allLoaded && !singleFallbackLoaded) {

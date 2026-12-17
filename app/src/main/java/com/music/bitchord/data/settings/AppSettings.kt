@@ -2400,6 +2400,7 @@ object AppSettings {
         playerTheme.value = theme
         canvasOverCellular.value = coverOverCellular
         spotifyCanvasAutoHide.value = canvasAutoHide
+        updateEffectiveSpotifyCanvasSettings()
         nowPlayingLayout.value = layout
     }
 
@@ -2777,8 +2778,10 @@ object AppSettings {
     }
 
     fun setReplayGenres(value: Boolean) {
+        if (replayGenres.value == value) return
         replayGenres.value = value
         prefs.edit().putBoolean(KEY_REPLAY_GENRES, value).apply()
+        com.music.bitchord.data.stats.ArtistFacts.onGenresPreferenceChanged(value)
     }
 
     fun setFilterNonMusicAudio(value: Boolean) {

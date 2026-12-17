@@ -143,6 +143,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.crossfade
 import com.music.bitchord.data.model.Song
@@ -232,6 +233,7 @@ internal fun AlternateNowPlaying(
     lyrics: @Composable () -> Unit,
     volume: (@Composable () -> Unit)?,
     quality: @Composable () -> Unit,
+    bestPart: @Composable () -> Unit = {},
     actions: @Composable (compactToFit: Boolean) -> Unit,
     modifier: Modifier = Modifier,
     preview: Boolean = false,
@@ -292,6 +294,7 @@ internal fun AlternateNowPlaying(
             lyrics = lyrics,
             volume = volume,
             quality = quality,
+            bestPart = bestPart,
             actions = actions,
             modifier = modifier,
             preview = preview,
@@ -354,6 +357,7 @@ private class AlternateNowPlayingArgs(
     val lyrics: @Composable () -> Unit,
     val volume: (@Composable () -> Unit)?,
     val quality: @Composable () -> Unit,
+    val bestPart: @Composable () -> Unit,
     val actions: @Composable (compactToFit: Boolean) -> Unit,
     val modifier: Modifier,
     val preview: Boolean,
@@ -531,6 +535,7 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
     var dockRoot by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var posterCurveHeight by remember { mutableStateOf<Dp?>(null) }
     var posterSeekFooter by remember { mutableStateOf(POSTER_SEEK_FOOTER) }
+    var posterLeftBleed by remember { mutableStateOf(0) }
     var dockRestOrigin by remember { mutableStateOf<Offset?>(null) }
     var artworkSource by remember(pane) { mutableStateOf<LayoutCoordinates?>(null) }
     var artworkAngle by remember(pane) { mutableStateOf<(() -> Float)?>(null) }
@@ -545,7 +550,9 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
     // Share only the final sub-pixel frames with the actual cover once the flying cover is locked.
     fun liveCoverAlpha(): Float {
         if (dock == null || !dock.hasMiniArt() || artworkSource?.isAttached != true) return 1f
-        return ((dock.openFraction() - 0.96f) / 0.04f).coerceIn(0f, 1f)
+        val f = dock.openFraction()
+        if (f >= 0.995f) return 1f
+        return ((f - 0.96f) / 0.035f).coerceIn(0f, 1f)
     }
     Box(modifier.fillMaxSize().onGloballyPositioned { coordinates ->
         val offset = dock?.offset()?.toInt()?.toFloat() ?: return@onGloballyPositioned
@@ -829,10 +836,13 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
                                     } else {
                                         val drag = onScrub.takeIf { canSeek && pane == PlayerPane.Main }
                                         val layoutDirection = LocalLayoutDirection.current
-                                        val leftBleed = if (preview) 0 else (
+                                        val leftBleed = if (preview || layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) 0 else (
                                             playerSafeInsets.getLeft(density, layoutDirection) -
                                                 inheritedInsets.getLeft(density, layoutDirection)
                                             ).coerceAtLeast(0)
+                                        if (pane == PlayerPane.Main && posterLeftBleed != leftBleed) {
+                                            SideEffect { posterLeftBleed = leftBleed }
+                                        }
                                         Box(Modifier.fillMaxSize().then(gesture).then(artHold)) {
                                             PosterArtworkSideways(
                                                 leftBleed = leftBleed,
@@ -940,7 +950,7 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
                                                             ) {
                                                                 previous(); play(); next(); favorite(); menu(); rotatePill?.invoke()
                                                             }
-                                                            if (!preview) SleeveNerdStats(song, Modifier.fillMaxWidth(), reserveSpace = false)
+                                                            if (!preview) SleeveNerdStats(song, Modifier.fillMaxWidth(), reserveSpace = false, bestPart = bestPart)
                                                             volume?.invoke()
                                                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                                                 quality()
@@ -1387,7 +1397,7 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
                                                     .padding(horizontal = 20.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
                                             ) {
-                                                if (!preview) SleeveNerdStats(song, Modifier.fillMaxWidth(), reserveSpace = true)
+                                                if (!preview) SleeveNerdStats(song, Modifier.fillMaxWidth(), reserveSpace = true, bestPart = bestPart)
                                                 volume?.invoke()
                                                 quality()
                                                 actions(false)
@@ -1432,7 +1442,7 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
             Box(
                 Modifier
                     .then(if (landscape) Modifier.align(Alignment.TopCenter).width(96.dp) else Modifier.fillMaxWidth())
-                    .then(if (preview) Modifier else Modifier.windowInsetsPadding(WindowInsets.statusBars))
+                    .then(if (preview) Modifier else Modifier.windowInsetsPadding(stableStatusBarInsets()))
                     .height(alternatePlayerHandleHeight).then(topHold),
             ) {
                 val handleShape = RoundedCornerShape(100)
@@ -1449,7 +1459,7 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
             }
         }
     }
-        if (dock != null && artworkSource != null && dockRoot != null && dockRestOrigin != null) {
+        if (dock != null && dock.hasMiniArt() && artworkSource != null && dockRoot != null && dockRestOrigin != null) {
             val circular = vinyl && pane == PlayerPane.Main
             val curved = !vinyl && pane == PlayerPane.Main
             val roll = remember(pane) { DockCoverRotation() }
@@ -1462,21 +1472,25 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
                     val offset = dock.offset()?.toInt()?.toFloat()
                     val fraction = dock.openFraction()
                     val frame = if (root != null && source != null && root.isAttached && source.isAttached &&
-                        atRest != null && offset != null && fraction < 1f
+                        atRest != null && offset != null && fraction < 0.995f
                     ) {
+                        val liveOrigin = root.localToScreen(Offset.Zero)
+                        val rest = if (liveOrigin.isSpecified) liveOrigin - Offset(0f, offset) else atRest
                         val sourceInRoot = root.localPositionOf(source, Offset.Zero)
-                        val origin = atRest + sourceInRoot
-                        val size = Size(source.size.width.toFloat(), source.size.height.toFloat())
-                        dock.artworkInFlight(Rect(origin, size))
+                        val bleedPx = if (curved && landscape) posterLeftBleed.toFloat() else 0f
+                        val origin = rest + sourceInRoot - Offset(bleedPx, 0f)
+                        val size = Size(source.size.width.toFloat() + bleedPx, source.size.height.toFloat())
+                        dock.artworkInFlight(Rect(origin, size))?.let { it to rest }
                     } else null
-                    if (frame == null || atRest == null || offset == null) {
+                    if (frame == null || offset == null) {
                         val invisible = measurable.measure(Constraints.fixed(0, 0))
                         layout(0, 0) { invisible.place(0, 0) }
                     } else {
+                        val (rect, rest) = frame
                         // The layout's coordinates may still describe the preceding placement.
-                        val at = frame.topLeft - atRest - Offset(0f, offset)
+                        val at = rect.topLeft - rest - Offset(0f, offset)
                         val work = measurable.measure(Constraints.fixed(
-                            frame.width.roundToInt().coerceAtLeast(1), frame.height.roundToInt().coerceAtLeast(1),
+                            rect.width.roundToInt().coerceAtLeast(1), rect.height.roundToInt().coerceAtLeast(1),
                         ))
                         layout(constraints.maxWidth, constraints.maxHeight) {
                             work.place(at.x.roundToInt(), at.y.roundToInt())
@@ -1498,7 +1512,7 @@ private fun AlternateNowPlayingBody(args: AlternateNowPlayingArgs): Unit = with(
                     val curveFraction = (dock.openFraction() / 0.85f).coerceIn(0f, 1f)
                     val mask = Path().apply {
                         if (landscape) {
-                            addPosterSidewaysMask(size, 42.dp.toPx() * curveFraction)
+                            addPosterSidewaysMask(size, 42.dp.toPx() * curveFraction, posterLeftBleed.toFloat() * curveFraction)
                         } else {
                             addPosterMask(size, posterSeekFooter.toPx() * curveFraction, curveFraction, posterCurveHeight?.toPx())
                         }
@@ -1874,9 +1888,13 @@ internal fun PosterArtwork(
     val accent = LocalPlayerAccent.current
     val ink = if (accent.luminance() < 0.33f) lerp(accent, Color.White, 0.48f) else lerp(accent, Color.White, 0.25f)
     val timeColor = accent.copy(alpha = 0.65f)
+    val showTotalDuration by PlayerSettings.showTotalDuration.collectAsStateWithLifecycle()
     val measurer = rememberTextMeasurer()
     val timeStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-    val endpointLabel = if (durationMs > 0L) measurer.measure(formatTime(durationMs), timeStyle) else null
+    val endpointLabel = if (durationMs > 0L) {
+        val sample = if (showTotalDuration) formatTime(durationMs) else "-${formatTime(durationMs)}"
+        measurer.measure(sample, timeStyle)
+    } else null
     var seeking by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val gap = with(density) { 9.dp.toPx() }
@@ -1959,8 +1977,14 @@ internal fun PosterArtwork(
                     drawPath(played, ink, style = Stroke(width, cap = StrokeCap.Round))
                 }
                 if (endpointLabel != null && measure.length > 0f) {
-                    val elapsed = measurer.measure(formatTime((durationMs * progress).toLong()), timeStyle)
-                    for ((at, label) in listOf(0f to elapsed, measure.length to endpointLabel)) {
+                    val elapsedMs = (durationMs * progress).toLong()
+                    val elapsed = measurer.measure(formatTime(elapsedMs), timeStyle)
+                    val endLabel = if (showTotalDuration) {
+                        endpointLabel
+                    } else {
+                        measurer.measure("-${formatTime((durationMs - elapsedMs).coerceAtLeast(0L))}", timeStyle)
+                    }
+                    for ((at, label) in listOf(0f to elapsed, measure.length to endLabel)) {
                         val point = measure.getPosition(at)
                         val tangent = measure.getTangent(at)
                         val angle = (atan2(tangent.y, tangent.x) * 180f / PI).toFloat()
@@ -2049,9 +2073,13 @@ private fun PosterArtworkSideways(
     val accent = LocalPlayerAccent.current
     val ink = if (accent.luminance() < 0.33f) lerp(accent, Color.White, 0.48f) else lerp(accent, Color.White, 0.25f)
     val timeColor = accent.copy(alpha = 0.72f)
+    val showTotalDuration by PlayerSettings.showTotalDuration.collectAsStateWithLifecycle()
     val measurer = rememberTextMeasurer()
     val timeStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
-    val endpointLabel = if (durationMs > 0L) measurer.measure(formatTime(durationMs), timeStyle) else null
+    val endpointLabel = if (durationMs > 0L) {
+        val sample = if (showTotalDuration) formatTime(durationMs) else "-${formatTime(durationMs)}"
+        measurer.measure(sample, timeStyle)
+    } else null
     var seeking by remember { mutableStateOf(false) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val gap = with(density) { 9.dp.toPx() }
@@ -2144,7 +2172,13 @@ private fun PosterArtworkSideways(
                             drawPath(played, ink, style = Stroke(width, cap = StrokeCap.Round))
                         }
                         if (endpointLabel != null && measure.length > 0f) {
-                            val elapsed = measurer.measure(formatTime((durationMs * progress).toLong()), timeStyle)
+                            val elapsedMs = (durationMs * progress).toLong()
+                            val elapsed = measurer.measure(formatTime(elapsedMs), timeStyle)
+                            val endLabel = if (showTotalDuration) {
+                                endpointLabel
+                            } else {
+                                measurer.measure("-${formatTime((durationMs - elapsedMs).coerceAtLeast(0L))}", timeStyle)
+                            }
                             val botPt = measure.getPosition(0f)
                             val topPt = measure.getPosition(measure.length)
                             val bottomPosition = posterTimeLabelPosition(
@@ -2152,11 +2186,11 @@ private fun PosterArtworkSideways(
                                 size, elapsed.size.width, elapsed.size.height, labelMargin,
                             )
                             val topPosition = posterTimeLabelPosition(
-                                Offset(topPt.x + gap * 0.35f, topPt.y - endpointLabel.size.height - labelGap),
-                                size, endpointLabel.size.width, endpointLabel.size.height, labelMargin,
+                                Offset(topPt.x + gap * 0.35f, topPt.y - endLabel.size.height - labelGap),
+                                size, endLabel.size.width, endLabel.size.height, labelMargin,
                             )
                             drawText(elapsed, color = timeColor, topLeft = bottomPosition)
-                            drawText(endpointLabel, color = timeColor, topLeft = topPosition)
+                            drawText(endLabel, color = timeColor, topLeft = topPosition)
                         }
                     }
                 },
