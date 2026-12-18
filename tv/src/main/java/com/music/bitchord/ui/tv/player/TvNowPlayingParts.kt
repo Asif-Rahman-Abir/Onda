@@ -164,7 +164,7 @@ fun TvPlayerBackground(
                                 Color.Transparent,
                             ),
                             center = Offset(size.width * 0.28f, size.height * 0.48f),
-                            radius = size.maxDimension * 0.85f,
+                            radius = (size.maxDimension * 0.85f).coerceAtLeast(1f),
                         ),
                     )
                     drawRect(
@@ -1002,6 +1002,7 @@ private fun TvScrubber(
                 .drawBehind {
                     val now = frame.longValue
                     val shown = scrubTarget ?: livePosition(position, isPlaying, now, durationMs)
+                    if (size.width <= 0f) return@drawBehind
                     val fraction = if (durationMs > 0) (shown.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
                     val h = thickness.toPx()
                     val top = (size.height - h) / 2f
@@ -1019,7 +1020,11 @@ private fun TvScrubber(
                         cornerRadius = radius,
                     )
                     if (focused) {
-                        val x = (size.width * fraction).coerceIn(h, size.width - h)
+                        val x = if (size.width > 2f * h) {
+                            (size.width * fraction).coerceIn(h, size.width - h)
+                        } else {
+                            size.width / 2f
+                        }
                         drawCircle(Color.White, radius = h * 1.15f, center = Offset(x, size.height / 2f))
                     }
                 },

@@ -66,13 +66,21 @@ object OfflinePlaylists {
 
     private const val PREF_NAME = "bitchord_offline_playlists"
     private const val KEY_PLAYLISTS = "playlists_json"
+    private const val KEY_PLAYLISTS_CORRUPT = "playlists_json_corrupt"
     private const val KEY_DISMISSED_SOURCES = "dismissed_sources_json"
+
+    private data class LoadResult(
+        val playlists: List<OfflinePlaylist>,
+        val lockWrites: Boolean,
+    )
 
     private var prefs: SharedPreferences? = null
     private val lock = Any()
     private val io = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var initStarted = false
     private var loadedFromDisk = false
+    @Volatile
+    private var writesLocked = false
     private var loadGeneration = 0L
     private var persistCollectorJob: Job? = null
     private var dismissedCollectorJob: Job? = null
@@ -100,6 +108,7 @@ object OfflinePlaylists {
         synchronized(lock) {
             if (initStarted) return
             initStarted = true
+            writesLocked = false
             this.likedTitle = likedTitle
             gen = ++loadGeneration
             publish(_playlists.value)
@@ -107,7 +116,7 @@ object OfflinePlaylists {
         io.launch {
             val store = appContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val diskDismissed = loadDismissedSources(store)
-            val diskPlaylists = load(store)
+            val diskResult = loadWithProtection(store)
             val baseline: List<OfflinePlaylist>
             val dismissedBaseline: Set<String>
             val hadPendingMutations: Boolean
@@ -116,7 +125,8 @@ object OfflinePlaylists {
             synchronized(lock) {
                 if (loadGeneration != gen) return@launch
                 prefs = store
-                var merged = ensureLikedFirst(diskPlaylists)
+                writesLocked = diskResult.lockWrites
+                var merged = ensureLikedFirst(diskResult.playlists)
                 hadPendingMutations = pendingMutations.isNotEmpty()
                 for (op in pendingMutations) merged = op(merged)
                 pendingMutations.clear()
@@ -170,6 +180,7 @@ object OfflinePlaylists {
             dismissedCollectorJob?.cancel()
             dismissedCollectorJob = null
             initStarted = true
+            writesLocked = false
             likedTitle = title
             pendingMutations.clear()
             pendingDismissedAdds.clear()
@@ -178,8 +189,11 @@ object OfflinePlaylists {
                 prefs = testPrefs
                 dismissedSources = loadDismissedSources(testPrefs)
                 _dismissedSourcesFlow.value = dismissedSources
+                val result = diskLoader?.let { LoadResult(it(), lockWrites = false) }
+                    ?: loadWithProtection(testPrefs)
+                writesLocked = result.lockWrites
                 loadedFromDisk = true
-                publish(diskLoader?.invoke() ?: load(testPrefs))
+                publish(result.playlists)
                 return null
             }
             prefs = null
@@ -190,7 +204,8 @@ object OfflinePlaylists {
         }
         return io.launch {
             val diskDismissed = loadDismissedSources(testPrefs)
-            val diskPlaylists = diskLoader?.invoke() ?: load(testPrefs)
+            val diskResult = diskLoader?.let { LoadResult(it(), lockWrites = false) }
+                ?: loadWithProtection(testPrefs)
             val baseline: List<OfflinePlaylist>
             val dismissedBaseline: Set<String>
             val hadPending: Boolean
@@ -199,7 +214,8 @@ object OfflinePlaylists {
             synchronized(lock) {
                 if (loadGeneration != gen) return@launch
                 prefs = testPrefs
-                var merged = ensureLikedFirst(diskPlaylists)
+                writesLocked = diskResult.lockWrites
+                var merged = ensureLikedFirst(diskResult.playlists)
                 hadPending = pendingMutations.isNotEmpty()
                 for (op in pendingMutations) merged = op(merged)
                 pendingMutations.clear()
@@ -660,15 +676,35 @@ object OfflinePlaylists {
         clipEndMs = clipEndMs,
     )
 
-    private fun load(store: SharedPreferences): List<OfflinePlaylist> {
-        val raw = store.getString(KEY_PLAYLISTS, null) ?: return emptyList()
-        return runCatching {
-            val array = JSONArray(raw)
-            (0 until array.length()).map { i ->
+    private fun quarantineRaw(store: SharedPreferences, raw: String): Boolean =
+        runCatching {
+            store.edit().putString(KEY_PLAYLISTS_CORRUPT, raw).commit()
+        }.getOrDefault(false)
+
+    private fun loadWithProtection(store: SharedPreferences): LoadResult {
+        val raw = store.getString(KEY_PLAYLISTS, null) ?: return LoadResult(emptyList(), lockWrites = false)
+        val array = try {
+            JSONArray(raw)
+        } catch (e: Exception) {
+            DebugLog.w("BitChord", "Offline playlists unreadable: ${e.message}")
+            return LoadResult(emptyList(), lockWrites = !quarantineRaw(store, raw))
+        }
+        val list = ArrayList<OfflinePlaylist>(array.length())
+        var skippedMalformedRow = false
+        for (i in 0 until array.length()) {
+            try {
                 val obj = array.getJSONObject(i)
                 val songs = obj.getJSONArray("songs")
                 val id = obj.getString("id")
-                val rawSongs = (0 until songs.length()).mapNotNull { songFrom(songs.getJSONObject(it)) }
+                val rawSongs = (0 until songs.length()).mapNotNull { idx ->
+                    val songObj = songs.optJSONObject(idx)
+                    if (songObj == null) {
+                        skippedMalformedRow = true
+                        null
+                    } else {
+                        songFrom(songObj)
+                    }
+                }
                 val newestFirst = id == LIKED_ID
                 val datedSongs = if (rawSongs.any { it.playlistAddedOrdinal == null }) {
                     rawSongs.mapIndexed { idx, s ->
@@ -676,25 +712,36 @@ object OfflinePlaylists {
                         s.copy(playlistAddedOrdinal = s.playlistAddedOrdinal ?: fallback)
                     }
                 } else rawSongs
-                OfflinePlaylist(
-                    id = id,
-                    title = obj.optString("title"),
-                    songs = datedSongs,
-                    sourceKey = obj.optString("sourceKey").takeIf { it.isNotEmpty() },
-                    sourceModifiedMs = if (obj.has("sourceModifiedMs") && !obj.isNull("sourceModifiedMs")) {
-                        obj.optLong("sourceModifiedMs")
-                    } else null,
-                    userModified = obj.optBoolean("userModified", false),
-                    customCoverPath = obj.optString("customCoverPath").takeIf { it.isNotEmpty() },
+                list.add(
+                    OfflinePlaylist(
+                        id = id,
+                        title = obj.optString("title"),
+                        songs = datedSongs,
+                        sourceKey = obj.optString("sourceKey").takeIf { it.isNotEmpty() },
+                        sourceModifiedMs = if (obj.has("sourceModifiedMs") && !obj.isNull("sourceModifiedMs")) {
+                            obj.optLong("sourceModifiedMs")
+                        } else null,
+                        userModified = obj.optBoolean("userModified", false),
+                        customCoverPath = obj.optString("customCoverPath").takeIf { it.isNotEmpty() },
+                    ),
                 )
+            } catch (e: Exception) {
+                skippedMalformedRow = true
+                DebugLog.w("BitChord", "Skipping malformed offline playlist row $i: ${e.message}")
             }
-        }.getOrElse {
-            DebugLog.w("BitChord", "Offline playlists unreadable: ${it.message}")
-            emptyList()
         }
+        return LoadResult(
+            playlists = list,
+            lockWrites = skippedMalformedRow && !quarantineRaw(store, raw),
+        )
+    }
+
+    internal fun persistNowForTesting(store: SharedPreferences) {
+        persist(store, _playlists.value)
     }
 
     private fun persist(store: SharedPreferences, list: List<OfflinePlaylist>) {
+        if (writesLocked) return
         runCatching {
             val array = JSONArray()
             list.forEach { playlist ->
