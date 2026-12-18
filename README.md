@@ -6,9 +6,7 @@
     <img src="https://img.shields.io/badge/Android-8.0%2B%20(Phone%20%7C%20TV)-1F2937?style=flat-square" alt="Android 8.0+ Phone and TV" />
     <a href="https://github.com/dabestakoh/ReChord/actions/workflows/preview-apk.yml"><img src="https://img.shields.io/badge/Preview-Develop%20APK-374151?style=flat-square" alt="Develop Preview APK" /></a>
   </p>
-  <p>
-    <a href="#highlights">Highlights</a> · <a href="#download">Download</a> · <a href="#credits">Credits</a> · <a href="#license">License</a> · <a href="#build-from-source">Build</a> · <a href="#support">Support</a>
-  </p>
+  <p><a href="#highlights">Highlights</a> · <a href="#download">Download</a> · <a href="#credits">Credits</a> · <a href="#contributors">Contributors</a> · <a href="#license">License</a> · <a href="#build-from-source">Build</a> · <a href="#support">Support</a></p>
 </div>
 
 > [!IMPORTANT]
@@ -28,41 +26,22 @@
 
 <sub>Vinyl (black) and Poster skin concepts inspired by <a href="https://github.com/realidkroo/Mochy-Music">Mochy Music</a> (<a href="https://github.com/realidkroo">@realidkroo</a>); Tape deck skin contributed by <a href="https://github.com/jomzxc">@jomzxc</a>.</sub>
 
-<details>
-<summary>More screenshots — Landscape, Android TV, Home, Vinyl Studio &amp; Audio Pipeline</summary>
+<details><summary>More screenshots — Landscape, Android TV, Home, Vinyl Studio &amp; Audio Pipeline</summary>
 
 <table width="100%">
   <tr><th align="center" width="25%">Landscape Default</th><th align="center" width="25%">Landscape Vinyl</th><th align="center" width="25%">Landscape Poster</th><th align="center" width="25%">Landscape Tape deck</th></tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/landscape-default.jpg" alt="Now Playing Default Landscape" width="210" /></td>
-    <td align="center"><img src="docs/screenshots/landscape-vinyl.jpg" alt="Now Playing Vinyl Landscape" width="210" /></td>
-    <td align="center"><img src="docs/screenshots/landscape-poster.jpg" alt="Now Playing Poster Landscape" width="210" /></td>
-    <td align="center"><img src="docs/screenshots/landscape-tapedeck.jpg" alt="Now Playing Tape deck Landscape" width="210" /></td>
-  </tr>
+  <tr><td align="center"><img src="docs/screenshots/landscape-default.jpg" alt="Now Playing Default Landscape" width="210" /></td><td align="center"><img src="docs/screenshots/landscape-vinyl.jpg" alt="Now Playing Vinyl Landscape" width="210" /></td><td align="center"><img src="docs/screenshots/landscape-poster.jpg" alt="Now Playing Poster Landscape" width="210" /></td><td align="center"><img src="docs/screenshots/landscape-tapedeck.jpg" alt="Now Playing Tape deck Landscape" width="210" /></td></tr>
 </table>
 <table width="100%">
   <tr><th align="center" width="33%">Android TV — Vinyl</th><th align="center" width="33%">Android TV — Poster</th><th align="center" width="33%">Android TV — Tape deck</th></tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/tv-vinyl.jpg" alt="Android TV Vinyl skin" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/tv-poster.jpg" alt="Android TV Poster skin with Interactive Lyrics" width="260" /></td>
-    <td align="center"><img src="docs/screenshots/tv-tapedeck.jpg" alt="Android TV Tape deck skin" width="260" /></td>
-  </tr>
+  <tr><td align="center"><img src="docs/screenshots/tv-vinyl.jpg" alt="Android TV Vinyl skin" width="260" /></td><td align="center"><img src="docs/screenshots/tv-poster.jpg" alt="Android TV Poster skin with Interactive Lyrics" width="260" /></td><td align="center"><img src="docs/screenshots/tv-tapedeck.jpg" alt="Android TV Tape deck skin" width="260" /></td></tr>
   <tr><th align="center">Home</th><th align="center">Queue (Familiar / Discovery)</th><th align="center">Vinyl Studio</th></tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/home.jpg" alt="ReChord Home screen" width="220" /></td>
-    <td align="center"><img src="docs/screenshots/queue-autoplay.jpg" alt="Queue with Familiar and Discovery Autoplay" width="220" /></td>
-    <td align="center"><img src="docs/screenshots/vinyl-studio.jpg" alt="Vinyl Studio 16 finishes" width="220" /></td>
-  </tr>
+  <tr><td align="center"><img src="docs/screenshots/home.jpg" alt="ReChord Home screen" width="220" /></td><td align="center"><img src="docs/screenshots/queue-autoplay.jpg" alt="Queue with Familiar and Discovery Autoplay" width="220" /></td><td align="center"><img src="docs/screenshots/vinyl-studio.jpg" alt="Vinyl Studio 16 finishes" width="220" /></td></tr>
   <tr><th align="center">Fidelity Score</th><th align="center">USB DAC Pipeline</th><th align="center">Local Music</th></tr>
-  <tr>
-    <td align="center"><img src="docs/screenshots/audio-pipeline-fidelity.jpg" alt="Audio Pipeline Fidelity Score" width="220" /></td>
-    <td align="center"><img src="docs/screenshots/audio-pipeline-dac.jpg" alt="Audio Pipeline USB DAC Output" width="220" /></td>
-    <td align="center"><img src="docs/screenshots/local-music.jpg" alt="Local Music Hi-Res library" width="220" /></td>
-  </tr>
+  <tr><td align="center"><img src="docs/screenshots/audio-pipeline-fidelity.jpg" alt="Audio Pipeline Fidelity Score" width="220" /></td><td align="center"><img src="docs/screenshots/audio-pipeline-dac.jpg" alt="Audio Pipeline USB DAC Output" width="220" /></td><td align="center"><img src="docs/screenshots/local-music.jpg" alt="Local Music Hi-Res library" width="220" /></td></tr>
 </table>
 
 <sub>Audio Fidelity UI &amp; score inspired by <a href="https://github.com/OreoMuncher45/Auris">Auris</a> by <a href="https://github.com/OreoMuncher45">@OreoMuncher45</a>.</sub>
-
 </details>
 
 ## Highlights
@@ -106,6 +85,12 @@ Requires Android Studio, Android SDK, NDK 27, and JDK 17 ([CONTRIBUTING.md](CONT
 - **[Auris](https://github.com/OreoMuncher45/Auris)** by **[@OreoMuncher45](https://github.com/OreoMuncher45)** *(GPL-3.0)* — **Behavioral inspiration & adapted components** for the **Audio Fidelity UI & score**, **skeleton loading**, and **startup optimization**.
 - **Community Contributors** — **[@jomzxc](https://github.com/jomzxc)** (**Tape deck** skin & image optimization) and **[@OwPor](https://github.com/OwPor)** (safe atomic tag writes & playlist recovery).
 - **Third-Party Components** — Full third-party copyrights and licenses live in **[NOTICE](NOTICE)**.
+
+## Contributors
+
+<a href="https://github.com/dabestakoh/ReChord/graphs/contributors"><img src="https://raw.githubusercontent.com/dabestakoh/ReChord/contributors/contributors.svg" alt="ReChord Contributors" /></a>
+
+<sub>ReChord fork contributors (auto-updated). Full list including upstream BitChord contributors: <a href="MAINTAINERS.md">MAINTAINERS.md</a>.</sub>
 
 ## License
 
