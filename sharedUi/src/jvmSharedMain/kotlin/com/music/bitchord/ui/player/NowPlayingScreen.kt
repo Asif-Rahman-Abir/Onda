@@ -1328,6 +1328,7 @@ private class NowPlayingPrefs(
     val portraitOriginHeight: Dp,
     val fullBleedArt: Boolean,
     val playerTheme: PlayerTheme,
+    val posterAnimatedArtwork: Boolean,
 )
 
 @Composable
@@ -1348,6 +1349,7 @@ private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
     val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
     val savedFullBleed by PlayerSettings.fullBleedArtwork.collectAsStateWithLifecycle()
     val savedPlayerTheme by PlayerSettings.playerTheme.collectAsStateWithLifecycle()
+    val posterAnimatedArtwork by PlayerSettings.posterAnimatedArtwork.collectAsStateWithLifecycle()
 
     val lyricSlotHeight = with(density) {
         MaterialTheme.typography.titleMedium.lineHeight.takeIf { it.isSpecified }?.toDp() ?: 24.dp
@@ -1395,6 +1397,7 @@ private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
         portraitOriginHeight = portraitOriginHeight,
         fullBleedArt = args.previewFullBleedArtwork ?: savedFullBleed,
         playerTheme = args.previewPlayerTheme ?: savedPlayerTheme,
+        posterAnimatedArtwork = posterAnimatedArtwork,
     )
 }
 
@@ -1493,8 +1496,13 @@ private fun rememberNowPlayingMediaState(
         val videoPresentation = videoAllowed && (videoMode || fullVideoMode)
         val squareVideo = videoMode && VideoThumbnails.square
         val fullCanvasWindow = playerFillsWindow(windowWidth)
-        val sessionCanvas = if (!layoutPreview && !alternateLayout && !videoPresentation) {
-            rememberCanvasArtwork(song)?.nowPlayingRendition(fullCanvasWindow)
+        val posterCanvasAllowed = layout == NowPlayingLayout.POSTER &&
+            posterAnimatedArtwork &&
+            !reduceAnimation &&
+            !layoutPreview &&
+            !videoPresentation
+        val sessionCanvas = if (!layoutPreview && (!alternateLayout || posterCanvasAllowed) && !videoPresentation) {
+            rememberCanvasArtwork(song)?.nowPlayingRendition(fullCanvasWindow && !alternateLayout)
         } else null
         val coverEntry = remember(song.videoId, song.queueEntryId, queue, queueIndex) {
             coverOccurrence(song, queue, queueIndex)
@@ -1548,7 +1556,7 @@ private fun rememberNowPlayingMediaState(
         val canvasRendered = canvasRenderedState.value && !staticCanvasMix
         RememberDisplayedAutoMixCanvas(canvasPair, coverEntry, canvas, canvasRendered)
         val canvasFrameState = remember(coverEntry, remoteArt, canvas?.url) { mutableStateOf<ImageBitmap?>(null) }
-        val canvasOwnsAmbient = pair?.started != true
+        val canvasOwnsAmbient = !alternateLayout && pair?.started != true
         val ambientCanvasKey = canvas?.url?.takeIf { canvasOwnsAmbient }?.let { Triple(coverEntry, remoteArt, it) }
         val spotifyCanvasControlsOpenState = remember(canvas?.url) { mutableStateOf(true) }
         val spotifyCanvasDeckHeightState = remember(canvas?.url) { mutableStateOf(0.dp) }
@@ -1817,7 +1825,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
     val lyricsShareEnabled = lyricsShareAvailable
     val lyricPicker = rememberLyricsPicker(
         song = song,
-        lines = lyrics,
+        lines = lyricsTranslation.primaryLines.takeIf { !lyrics.isNullOrEmpty() },
         subLines = lyricsTranslation.subLines,
         artworkUrl = remoteArt,
         haptics = haptics,
@@ -2091,7 +2099,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
     // ignored [fullBleedArt] entirely, so turning the setting off still left a
     // clip running the full screen. CanvasArtworkPlayer masks itself on every
     // API level now, and both layers answer to this.
-    val spotifyCanvasOnPhone = canvas?.source == CanvasSource.SPOTIFY &&
+    val spotifyCanvasOnPhone = !alternateLayout && canvas?.source == CanvasSource.SPOTIFY &&
         playerFillsWindow(windowWidth)
     // Spotify Canvas is the player background on a phone, independent of the
     // still-art full-bleed preference. Other providers and static artwork keep
@@ -2955,7 +2963,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                     modifier = panelModifier,
                 ) { particleProgress ->
                     LyricsPanel(
-                        lines = lyrics.orEmpty(),
+                        lines = lyricsTranslation.primaryLines,
                         subLines = lyricsTranslation.subLines,
                         trackKey = song.videoId,
                         playhead = lyricsPlayhead,
@@ -3082,6 +3090,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                     artwork = art.request.takeIf { remoteArt != null },
                     artworkUrl = remoteArt,
                     artPx = artPx,
+                    posterCanvas = canvas.takeIf { layout == NowPlayingLayout.POSTER && posterAnimatedArtwork && !reduceAnimation },
                     isPlaying = isPlaying,
                     isLoading = isLoading || audioVersionSwitching,
                     liked = likeStatus == LikeStatus.LIKE,
@@ -3134,7 +3143,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                         key(song.videoId) {
                             if (layout == NowPlayingLayout.POSTER) {
                                 PosterLyricsSlot(
-                                    spotlightLines = (if (lyricsTranslation.subLines != null) lyrics.orEmpty() else lyricsTranslation.displayedLyrics)
+                                    spotlightLines = lyricsTranslation.primaryLines
                                         .takeIf { syncedLyricsEnabled }.orEmpty(),
                                     spotlightSubLines = lyricsTranslation.subLines.takeIf { syncedLyricsEnabled },
                                     subAlpha = if (lyricsTranslation.showingRomanization) 0.74f else 0.56f,
@@ -5152,7 +5161,7 @@ private fun NowPlayingScreenBody(args: NowPlayingArgs): Unit = with(args) {
                                         .then(if (!frostOff) Modifier.hazeSource(queueHaze, zIndex = 1f) else Modifier),
                                 ) { particleProgress ->
                                     LyricsPanel(
-                                        lines = lyrics.orEmpty(),
+                                        lines = lyricsTranslation.primaryLines,
                                         subLines = lyricsTranslation.subLines,
                                         trackKey = song.videoId,
                                         playhead = lyricsPlayhead,

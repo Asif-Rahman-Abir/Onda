@@ -699,6 +699,7 @@ object AppSettings {
     val hideTapeDeckVolumeBar = MutableStateFlow(false)
     val posterVisualizer = MutableStateFlow(false)
     val posterInteractiveLyrics = MutableStateFlow(true)
+    val posterAnimatedArtwork = MutableStateFlow(true)
     val vinylLandscapeFullDisc = MutableStateFlow(false)
     val tapeDeckWholeReels = MutableStateFlow(true)
     val tapeDeckReelsLevel = MutableStateFlow(false)
@@ -792,8 +793,14 @@ object AppSettings {
      */
     val translationLanguage = MutableStateFlow("")
 
+    /** Automatically translates foreign-language lyrics when loaded. */
+    val autoTranslateLyrics = MutableStateFlow(false)
+
     /** Automatically romanizes non-Latin lyrics when loaded. Seeded on for fresh installs. */
     val autoRomanizeLyrics = MutableStateFlow(false)
+
+    /** Swaps translated/romanized lyrics into the main primary slot with the original smaller underneath. */
+    val swapTranslatedLyrics = MutableStateFlow(false)
 
     /**
      * Plays a looping video behind the cover art on the player when one is
@@ -1443,6 +1450,7 @@ object AppSettings {
         hideTapeDeckVolumeBar.value = prefs.getBoolean(KEY_HIDE_TAPE_DECK_VOLUME_BAR, false)
         posterVisualizer.value = prefs.getBoolean(KEY_POSTER_VISUALIZER, false)
         posterInteractiveLyrics.value = prefs.getBoolean(KEY_POSTER_INTERACTIVE_LYRICS, true)
+        posterAnimatedArtwork.value = prefs.getBoolean(KEY_POSTER_ANIMATED_ARTWORK, true)
         vinylLandscapeFullDisc.value = prefs.getBoolean(KEY_VINYL_LANDSCAPE_FULL_DISC, false)
         tapeDeckWholeReels.value = prefs.getBoolean(KEY_TAPE_DECK_WHOLE_REELS, true)
         tapeDeckReelsLevel.value = prefs.getBoolean(KEY_TAPE_DECK_REELS_LEVEL, false)
@@ -1498,7 +1506,9 @@ object AppSettings {
         lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
             .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
+        autoTranslateLyrics.value = prefs.getBoolean(KEY_AUTO_TRANSLATE_LYRICS, false)
         autoRomanizeLyrics.value = prefs.getBoolean(KEY_AUTO_ROMANIZE_LYRICS, false)
+        swapTranslatedLyrics.value = prefs.getBoolean(KEY_SWAP_TRANSLATED_LYRICS, false)
         if (highPerformanceMode.value) {
             reduceAnimation.value = false
             reduceDynamicBlur.value = false
@@ -2273,9 +2283,19 @@ object AppSettings {
         prefs.edit().putString(KEY_TRANSLATION_LANGUAGE, value).apply()
     }
 
+    fun setAutoTranslateLyrics(value: Boolean) {
+        autoTranslateLyrics.value = value
+        prefs.edit().putBoolean(KEY_AUTO_TRANSLATE_LYRICS, value).apply()
+    }
+
     fun setAutoRomanizeLyrics(value: Boolean) {
         autoRomanizeLyrics.value = value
         prefs.edit().putBoolean(KEY_AUTO_ROMANIZE_LYRICS, value).apply()
+    }
+
+    fun setSwapTranslatedLyrics(value: Boolean) {
+        swapTranslatedLyrics.value = value
+        prefs.edit().putBoolean(KEY_SWAP_TRANSLATED_LYRICS, value).apply()
     }
 
     fun setSyncedLyrics(value: Boolean) {
@@ -2470,6 +2490,12 @@ object AppSettings {
         if (posterInteractiveLyrics.value == enabled) return
         posterInteractiveLyrics.value = enabled
         prefs.edit().putBoolean(KEY_POSTER_INTERACTIVE_LYRICS, enabled).apply()
+    }
+
+    fun setPosterAnimatedArtwork(enabled: Boolean) {
+        if (posterAnimatedArtwork.value == enabled) return
+        posterAnimatedArtwork.value = enabled
+        prefs.edit().putBoolean(KEY_POSTER_ANIMATED_ARTWORK, enabled).apply()
     }
 
     fun setTapeDeckWholeReels(enabled: Boolean) {
@@ -3578,6 +3604,7 @@ object AppSettings {
     private const val KEY_HIDE_TAPE_DECK_VOLUME_BAR = "hide_tape_deck_volume_bar"
     private const val KEY_POSTER_VISUALIZER = "poster_visualizer"
     private const val KEY_POSTER_INTERACTIVE_LYRICS = "poster_interactive_lyrics"
+    private const val KEY_POSTER_ANIMATED_ARTWORK = "poster_animated_artwork"
     private const val KEY_VINYL_LANDSCAPE_FULL_DISC = "vinyl_landscape_full_disc"
     private const val KEY_TAPE_DECK_WHOLE_REELS = "tape_deck_whole_reels"
     private const val KEY_TAPE_DECK_REELS_LEVEL = "tape_deck_reels_level"
@@ -3604,7 +3631,9 @@ object AppSettings {
     private const val KEY_LYRICS_BLUR = "lyrics_blur"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
+    private const val KEY_AUTO_TRANSLATE_LYRICS = "auto_translate_lyrics"
     private const val KEY_AUTO_ROMANIZE_LYRICS = "auto_romanize_lyrics"
+    private const val KEY_SWAP_TRANSLATED_LYRICS = "swap_translated_lyrics"
     private const val KEY_ANIMATED_CANVAS = "animated_canvas"
     private const val KEY_CANVAS_OVER_CELLULAR = "canvas_over_cellular"
     private const val KEY_DISABLE_SPOTIFY_CANVAS = "disable_spotify_canvas"
