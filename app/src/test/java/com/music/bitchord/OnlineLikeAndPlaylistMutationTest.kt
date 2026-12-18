@@ -169,12 +169,88 @@ class OnlineLikeAndPlaylistMutationTest {
             Result.success(Unit)
         }
         val unresolved = sampleSong(SPOTIFY_PENDING_PREFIX + "abc")
+        val addonTrack = sampleSong("src:jiosaavn::999")
         OnlineLikeCoordinator.setLike(testContext, unresolved.videoId, LikeStatus.LIKE, LikeStatus.INDIFFERENT, unresolved)
+        OnlineLikeCoordinator.setLike(testContext, addonTrack.videoId, LikeStatus.LIKE, LikeStatus.INDIFFERENT, addonTrack)
         OnlineLikeCoordinator.setLike(testContext, "smb:192.168.1.10/a.flac", LikeStatus.LIKE, LikeStatus.INDIFFERENT, song = null)
         OnlineLikeCoordinator.setLike(testContext, "content://media/external/audio/1", LikeStatus.LIKE, LikeStatus.INDIFFERENT, song = null)
         assertFalse(called.get())
         assertNull(LikeState.overrides.value[unresolved.videoId])
+        assertNull(LikeState.overrides.value[addonTrack.videoId])
         assertNull(LikeState.overrides.value["smb:192.168.1.10/a.flac"])
+    }
+
+    @Test
+    fun optimisticPendingLike_surfacesInUncachedVllmReconcileAndClearsOnRollback() {
+        val browseId = YtMusicRepository.LIKED_MUSIC
+        val liked = sampleSong("newLike1")
+        val existing = sampleSong("oldLike1")
+        PlaylistSnapshotCache.recordPendingOnly(
+            listener = "acct:prof",
+            browseId = browseId,
+            mutation = PlaylistSnapshotCache.pendingAdded(liked, PlaylistInsertPosition.HEAD),
+        )
+        val merged = PlaylistSnapshotCache.reconcileSongs(
+            listener = "acct:prof",
+            browseId = browseId,
+            serverSongs = listOf(existing),
+            serverIsComplete = false,
+        )
+        assertEquals(listOf("newLike1", "oldLike1"), merged.map { it.videoId })
+
+        PlaylistSnapshotCache.clearPendingForVideo("acct:prof", browseId, "newLike1")
+        val afterRollback = PlaylistSnapshotCache.reconcileSongs(
+            listener = "acct:prof",
+            browseId = browseId,
+            serverSongs = listOf(existing),
+            serverIsComplete = false,
+        )
+        assertEquals(listOf("oldLike1"), afterRollback.map { it.videoId })
+    }
+
+    @Test
+    fun followUpCallerRollbackIsInvokedWhenInFlightJobStartedWithoutRollback() = runBlocking {
+        val firstEntered = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val attempt = AtomicInteger(0)
+        val secondRolledBack = AtomicBoolean(false)
+
+        OnlineLikeCoordinator.scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        OnlineLikeCoordinator.listenerProvider = { "acct:prof" }
+        OnlineLikeCoordinator.snapshotLikeWriter = { _, _, _, _, _ -> }
+        OnlineLikeCoordinator.rateApi = { _, _ ->
+            if (attempt.incrementAndGet() == 1) {
+                firstEntered.complete(Unit)
+                gate.await()
+                Result.success(Unit)
+            } else {
+                Result.failure(IOException("network down"))
+            }
+        }
+
+        val song = sampleSong("vidRaceRollback")
+        // First caller (e.g., notification) starts job with null onRollback.
+        OnlineLikeCoordinator.setLike(testContext, song.videoId, LikeStatus.LIKE, LikeStatus.INDIFFERENT, song, onRollback = null)
+        firstEntered.await()
+        // Second caller (e.g., MainViewModel) toggles while job is active and supplies onRollback.
+        OnlineLikeCoordinator.setLike(
+            testContext,
+            song.videoId,
+            LikeStatus.INDIFFERENT,
+            LikeStatus.LIKE,
+            song,
+            onRollback = { secondRolledBack.set(true) },
+        )
+        gate.complete(Unit)
+
+        var waited = 0
+        while (OnlineLikeCoordinator.hasPendingMutation(song.videoId) && waited < 100) {
+            delay(10)
+            waited++
+        }
+        assertFalse(OnlineLikeCoordinator.hasPendingMutation(song.videoId))
+        assertTrue(secondRolledBack.get())
+        assertEquals(LikeStatus.LIKE, LikeState.overrides.value[song.videoId])
     }
 
     @Test

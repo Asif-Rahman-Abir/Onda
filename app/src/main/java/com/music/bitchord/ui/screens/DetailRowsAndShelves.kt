@@ -642,10 +642,8 @@ internal fun List<HomeShelf>.topRelease(): ShelfItem? =
                 .thenByDescending { it.index },
         )?.value
 
-private val RELEASE_YEAR = Regex("""\b(19|20)\d{2}\b""")
-
-private fun ShelfItem.releaseYear(): Int? =
-    RELEASE_YEAR.find(subtitle)?.value?.toIntOrNull()
+internal fun ShelfItem.releaseYear(): Int? =
+    shelfItemReleaseYear(subtitle)
 
 /** "Recent Single" and "Recent EP" where the card says so, otherwise "Recent Album". */
 @androidx.annotation.StringRes
@@ -854,29 +852,104 @@ internal fun SectionCard(
     }
 }
 
+/**
+ * Persistence key for a detail page or Artist "Show all" shelf sort.
+ * Online Artist shelves persist independently per shelf title so sorting
+ * Albums by Year does not overwrite Singles or Videos; Local Artist and its
+ * single Albums shelf share [browseId] so both views stay in sync.
+ */
+internal fun detailSortKey(
+    browseId: String,
+    activeShelf: HomeShelf?,
+    isLocalArtist: Boolean,
+): String = if (activeShelf != null && !isLocalArtist) {
+    "$browseId|shelf:${activeShelf.title}"
+} else {
+    browseId
+}
+
+internal fun sortArtistShelfItems(
+    items: List<ShelfItem>,
+    sort: SongSort,
+    alphabet: LocalAlphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false),
+): List<ShelfItem> = when (sort) {
+    SongSort.TITLE_ASC -> items.withIndex().sortedWith(
+        Comparator<IndexedValue<ShelfItem>> { a, b ->
+            val cmp = alphabet.compare(a.value.title, b.value.title)
+            if (cmp != 0) cmp else a.index.compareTo(b.index)
+        },
+    ).map { it.value }
+    SongSort.TITLE_DESC -> items.withIndex().sortedWith(
+        Comparator<IndexedValue<ShelfItem>> { a, b ->
+            val cmp = alphabet.compare(b.value.title, a.value.title)
+            if (cmp != 0) cmp else a.index.compareTo(b.index)
+        },
+    ).map { it.value }
+    SongSort.YEAR_DESC -> items.withIndex().sortedWith(
+        compareBy<IndexedValue<ShelfItem>> { it.value.releaseYear() == null }
+            .thenByDescending { it.value.releaseYear() ?: Int.MIN_VALUE }
+            .thenBy { it.index },
+    ).map { it.value }
+    SongSort.YEAR_ASC -> items.withIndex().sortedWith(
+        compareBy<IndexedValue<ShelfItem>> { it.value.releaseYear() == null }
+            .thenBy { it.value.releaseYear() ?: Int.MAX_VALUE }
+            .thenBy { it.index },
+    ).map { it.value }
+    else -> items
+}
+
+internal fun filterArtistShelfItems(items: List<ShelfItem>, query: String): List<ShelfItem> {
+    val tokens = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return items
+    val terms = tokens.map { com.music.bitchord.data.SearchTerm(it) }
+    return items.filter { item ->
+        terms.all { term -> term.matches(item.title) || term.matches(item.subtitle) }
+    }
+}
+
 @Composable
 internal fun ArtistShelfGridPage(
     shelf: HomeShelf,
     palette: ArtworkPalette,
+    type: BrowseType,
+    searching: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+    autoFocusSearch: Boolean,
+    onSearchFocused: () -> Unit,
     onItemClick: (ShelfItem) -> Unit,
     onItemLongPress: ((ShelfItem) -> Unit)?,
     contentPadding: PaddingValues,
     modifier: Modifier = Modifier,
+    sort: SongSort = SongSort.DEFAULT,
+    applyShelfSort: Boolean = false,
+    alphabet: LocalAlphabet = LocalAlphabet(Locale.getDefault(), ignoreThe = false),
     fallbackSongsFor: (ShelfItem) -> List<Song> = { emptyList() },
 ) {
     val gridState = rememberLazyGridState()
-    val cardKeys = remember(shelf.items) { uniqueKeys(shelf.items) { it.browseId ?: it.videoId ?: it.title } }
+    val filteredItems = remember(shelf.items, sort, applyShelfSort, alphabet, query) {
+        val ordered = if (applyShelfSort) sortArtistShelfItems(shelf.items, sort, alphabet) else shelf.items
+        filterArtistShelfItems(ordered, query)
+    }
+    val cardKeys = remember(filteredItems) { uniqueKeys(filteredItems) { it.browseId ?: it.videoId ?: it.title } }
+    LaunchedEffect(query, sort) {
+        if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+            gridState.scrollToItem(0)
+        }
+    }
     BoxWithConstraints(modifier.fillMaxSize().background(palette.background)) {
         val layoutDir = LocalLayoutDirection.current
         val safeH = horizontalSafeInsets.asPaddingValues()
         val safeW = (maxWidth - safeH.calculateStartPadding(layoutDir) - safeH.calculateEndPadding(layoutDir))
             .coerceAtLeast(240.dp)
         val grid = libraryGrid(safeW - PAGE_GUTTER * 2)
+        val topInset = topBarContentPadding()
         LazyVerticalGrid(
             columns = GridCells.Fixed(grid.columns),
             state = gridState,
             contentPadding = PaddingValues(
-                top = topBarContentPadding(),
+                top = topInset + if (searching) SEARCH_BAR_HEIGHT else 0.dp,
                 bottom = contentPadding.calculateBottomPadding() + 16.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(LIBRARY_GRID_SPACING),
@@ -886,15 +959,51 @@ internal fun ArtistShelfGridPage(
                 .windowInsetsPadding(horizontalSafeInsets)
                 .padding(horizontal = PAGE_GUTTER),
         ) {
-            items(shelf.items.size, key = { cardKeys[it] }, contentType = { "card" }) { index ->
-                val item = shelf.items[index]
-                SectionCard(
-                    item = item,
+            if (!searching && shelf.title.isNotBlank()) {
+                item(key = "shelf-title", span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
+                    Text(
+                        text = shelf.title,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = palette.onBackground,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+            if (searching && query.isNotBlank() && filteredItems.isEmpty()) {
+                item(key = "no-matches", span = { GridItemSpan(maxLineSpan) }, contentType = "empty") {
+                    MessageState(stringResource(R.string.nothing_matches, query))
+                }
+            } else {
+                items(filteredItems.size, key = { cardKeys[it] }, contentType = { "card" }) { index ->
+                    val item = filteredItems[index]
+                    SectionCard(
+                        item = item,
+                        palette = palette,
+                        onClick = { onItemClick(item) },
+                        onLongPress = onItemLongPress?.let { { it(item) } },
+                        modifier = Modifier.fillMaxWidth(),
+                        fallbackSongs = fallbackSongsFor(item),
+                    )
+                }
+            }
+        }
+        if (searching) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(palette.background)
+                    .windowInsetsPadding(horizontalSafeInsets)
+                    .padding(top = topInset),
+            ) {
+                DetailSearchField(
+                    query = query,
+                    onQueryChange = onQueryChange,
+                    onClose = onCloseSearch,
+                    autoFocus = autoFocusSearch,
+                    onFocused = onSearchFocused,
                     palette = palette,
-                    onClick = { onItemClick(item) },
-                    onLongPress = onItemLongPress?.let { { it(item) } },
-                    modifier = Modifier.fillMaxWidth(),
-                    fallbackSongs = fallbackSongsFor(item),
+                    type = type,
                 )
             }
         }
