@@ -66,6 +66,12 @@ Get signed APKs from [Releases](https://github.com/dabestakoh/ReChord/releases) 
 | **Android TV Release** (`prodRelease`) | `com.music.rechord.tv` | Signed universal APK (`ReChordTV-*.apk`) for 32/64-bit TVs |
 | **Android TV Preview** (`devRelease`) | `com.rechord.preview.tv` | TV testing builds; installs side-by-side with TV Release |
 
+**Which APK should I download? (Android 8.0+ required)**
+- **Modern Android phones & tablets:** `ReChord-vX.Y.Z_arm64-v8a.apk`
+- **Older 32-bit Android phones:** `ReChord-vX.Y.Z_armeabi-v7a.apk`
+- **Not sure which CPU you have:** `ReChord-vX.Y.Z.apk` (Universal)
+- **Android TV / Google TV:** `ReChordTV-vX.Y.Z.apk`
+
 Every APK is built from this repository, where complete **Corresponding Source** is freely available under **GNU GPL-3.0**.
 
 ## Build from Source

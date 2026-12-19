@@ -211,6 +211,10 @@ jobs:
           release_notes="$(mktemp)"
           trap 'rm -f "$release_notes"' EXIT
           cat "$notes" > "$release_notes"
+          if ! grep -Fq "Which APK" "$release_notes"; then
+            printf '\n## Which APK should I download?\n\nRequires **Android 8.0 or newer**:\n- **Modern Android phones & tablets:** `ReChord-%s_arm64-v8a.apk`\n- **Older 32-bit Android phones:** `ReChord-%s_armeabi-v7a.apk`\n- **Not sure:** `ReChord-%s.apk` (Universal)\n- **Android TV / Google TV:** `ReChordTV-%s.apk`\n' \
+              "$RECHORD_TAG" "$RECHORD_TAG" "$RECHORD_TAG" "$RECHORD_TAG" >> "$release_notes"
+          fi
           if ! grep -Fq "GNU GPL-3.0" "$release_notes"; then
             printf '\n---\nLicensed under **GNU GPL-3.0** — built on [BitChord](https://github.com/kushagrasinghx/BitChord). Full Corresponding Source for `%s` is available in this tag ([LICENSE](https://github.com/%s/blob/%s/LICENSE) · [NOTICE](https://github.com/%s/blob/%s/NOTICE)).\n' \
               "$RECHORD_TAG" "$GITHUB_REPOSITORY" "$RECHORD_TAG" "$GITHUB_REPOSITORY" "$RECHORD_TAG" >> "$release_notes"

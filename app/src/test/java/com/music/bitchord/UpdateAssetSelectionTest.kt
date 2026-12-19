@@ -1,5 +1,6 @@
 package com.music.bitchord
 
+import android.content.Intent
 import com.music.bitchord.data.AppUpdateChecker
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -77,6 +78,22 @@ class UpdateAssetSelectionTest {
         assertEquals(
             "ReChordTV-v1.30.0.apk",
             AppUpdateChecker.selectUpdateApk(rechordRelease, listOf("x86_64"), "ReChordTV-")?.name,
+        )
+    }
+
+    @Test
+    fun `install intent uses ACTION_VIEW and adds NEW_TASK only for non-Activity contexts`() {
+        val activitySpec = AppUpdateChecker.buildInstallIntentSpec(isActivityContext = true)
+        assertEquals(Intent.ACTION_VIEW, activitySpec.action)
+        assertEquals("application/vnd.android.package-archive", activitySpec.mimeType)
+        assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, activitySpec.flags)
+
+        val appSpec = AppUpdateChecker.buildInstallIntentSpec(isActivityContext = false)
+        assertEquals(Intent.ACTION_VIEW, appSpec.action)
+        assertEquals("application/vnd.android.package-archive", appSpec.mimeType)
+        assertEquals(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK,
+            appSpec.flags,
         )
     }
 }
