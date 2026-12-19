@@ -119,6 +119,7 @@ import com.music.bitchord.data.model.HomeSections
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -766,6 +767,14 @@ internal class SettingsSearch(
         if (hit) anyMatch = true
         return hit
     }
+
+    /** Matches only when the user actually typed a non-blank query hitting [keywords]. */
+    fun matchesKeywordsOnly(vararg keywords: String?): Boolean {
+        if (needle.isEmpty()) return false
+        val hit = keywords.any { it?.contains(needle, ignoreCase = true) == true }
+        if (hit) anyMatch = true
+        return hit
+    }
 }
 
 /** Collects the rows of one group that survived the search. */
@@ -773,9 +782,14 @@ internal class SettingsGroupScope(
     private val search: SettingsSearch,
     private val header: String?,
 ) {
-    class Entry(val divided: Boolean, val content: @Composable () -> Unit)
+    class Entry(
+        val key: Any,
+        val divided: Boolean,
+        val content: @Composable () -> Unit,
+    )
 
     val entries = mutableListOf<Entry>()
+    private val usedKeys = HashMap<Any, Int>()
 
     /**
      * One searchable setting. [keywords] is everything somebody might type
@@ -786,15 +800,33 @@ internal class SettingsGroupScope(
      * [divided] is false for the rows drawn as part of the row above them
      * rather than as settings in their own right, so they keep hugging their
      * parent when both survive the filter.
+     *
+     * [key] provides a stable Compose slot identity across search query changes
+     * so filtered rows never inherit another row's slot table. When omitted, a
+     * deterministic key is derived from [keywords] (which may include localized
+     * titles) and deduplicated per group; pass an explicit [key] for rows whose
+     * keywords depend on runtime state or that hold animated/remembered state.
      */
     fun row(
         vararg keywords: String?,
         divided: Boolean = true,
+        key: Any? = null,
+        searchOnly: Boolean = false,
         content: @Composable () -> Unit,
     ) {
-        // The header counts for every row beneath it: searching "playback"
-        // should turn up the playback group entire, not nothing at all.
-        if (search.matches(header, *keywords)) entries += Entry(divided, content)
+        val baseKey: Any = key ?: keywords.filterNotNull().joinToString("\u0000")
+        val seen = usedKeys[baseKey] ?: 0
+        usedKeys[baseKey] = seen + 1
+        val uniqueKey: Any = if (seen == 0) baseKey else baseKey to seen
+        // Search-only rows stay hidden when browsing normally or matching only the group header.
+        val matched = if (searchOnly) {
+            search.matchesKeywordsOnly(*keywords)
+        } else {
+            // The header counts for every row beneath it: searching "playback"
+            // should turn up the playback group entire, not nothing at all.
+            search.matches(header, *keywords)
+        }
+        if (matched) entries += Entry(uniqueKey, divided, content)
     }
 }
 
@@ -831,15 +863,17 @@ internal inline fun SearchableSettingsGroup(
         topSpacing = if (inPageHeader) 0.dp else topSpacing,
     ) {
         scope.entries.forEachIndexed { index, entry ->
-            when {
-                index > 0 && entry.divided -> RowDivider()
-                // An undivided row is drawn tight to the top because something
-                // it belongs to is usually above it. Filtered down to itself it
-                // has nothing to sit under, so it is given that room back.
-                index == 0 && !entry.divided -> Spacer(Modifier.height(10.dp))
-            }
-            CompositionLocalProvider(LocalSubRowStandalone provides entry.divided) {
-                entry.content()
+            key(entry.key) {
+                when {
+                    index > 0 && entry.divided -> RowDivider()
+                    // An undivided row is drawn tight to the top because something
+                    // it belongs to is usually above it. Filtered down to itself it
+                    // has nothing to sit under, so it is given that room back.
+                    index == 0 && !entry.divided -> Spacer(Modifier.height(10.dp))
+                }
+                CompositionLocalProvider(LocalSubRowStandalone provides entry.divided) {
+                    entry.content()
+                }
             }
         }
     }

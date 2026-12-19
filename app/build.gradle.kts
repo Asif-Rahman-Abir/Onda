@@ -89,6 +89,9 @@ android {
             if (providers.gradleProperty("bitchordArm64Only").orNull == "true") {
                 include("arm64-v8a")
                 isUniversalApk = false
+            } else if (providers.gradleProperty("rechordEmulatorX86_64Only").orNull == "true") {
+                include("x86_64")
+                isUniversalApk = false
             } else {
                 include("armeabi-v7a", "arm64-v8a", "x86_64")
                 isUniversalApk = true
@@ -133,6 +136,9 @@ android {
                 storePassword = "android"
                 keyAlias = "androiddebugkey"
                 keyPassword = "android"
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
 
@@ -150,6 +156,9 @@ android {
                 storePassword = signing.getProperty("storePassword")
                 keyAlias = signing.getProperty("keyAlias")
                 keyPassword = signing.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -213,6 +222,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging {
+        jniLibs {
+            // CMake and FFmpeg only ship armeabi-v7a, arm64-v8a, and x86_64.
+            // Excluding third-party 32-bit x86 libs keeps the universal APK
+            // free of incomplete x86 binaries and ~38 MB smaller to install.
+            excludes += "lib/x86/**"
+        }
         resources {
             // SMBJ's BouncyCastle and jspecify both ship this descriptor.
             excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"

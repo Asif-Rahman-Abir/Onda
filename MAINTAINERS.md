@@ -26,8 +26,8 @@ Automatically updated from ReChord's maintainer and merged pull requests.
 Includes upstream BitChord contributors and ReChord contributors, automatically updated from GitHub contributor data.
 
 <!-- BEGIN CONTRIBUTORS -->
-- [@kushagrasinghx](https://github.com/kushagrasinghx)
 - [@dabestakoh](https://github.com/dabestakoh)
+- [@kushagrasinghx](https://github.com/kushagrasinghx)
 - [@Galaxyyss](https://github.com/Galaxyyss)
 - [@KabirSinghBhatia](https://github.com/KabirSinghBhatia)
 - [@Rudraksh88](https://github.com/Rudraksh88)
@@ -60,10 +60,12 @@ Includes upstream BitChord contributors and ReChord contributors, automatically 
 - [@hawk200545](https://github.com/hawk200545)
 - [@hasanbkaylan](https://github.com/hasanbkaylan)
 - [@chaudharyjatin115](https://github.com/chaudharyjatin115)
-- [@Eful97](https://github.com/Eful97)
-- [@avishekrezal](https://github.com/avishekrezal)
-- [@aryasarukkai](https://github.com/aryasarukkai)
 - [@AniXDex](https://github.com/AniXDex)
+- [@aryasarukkai](https://github.com/aryasarukkai)
+- [@avishekrezal](https://github.com/avishekrezal)
+- [@Eful97](https://github.com/Eful97)
+- [@jomzxc](https://github.com/jomzxc)
+- [@OwPor](https://github.com/OwPor)
 - [@yxyydev](https://github.com/yxyydev)
 - [@shteeeb](https://github.com/shteeeb)
 - [@nxfu](https://github.com/nxfu)
@@ -85,8 +87,6 @@ Includes upstream BitChord contributors and ReChord contributors, automatically 
 - [@BernoldM](https://github.com/BernoldM)
 - [@bazilbycom](https://github.com/bazilbycom)
 - [@Aimar-18](https://github.com/Aimar-18)
-- [@jomzxc](https://github.com/jomzxc)
-- [@OwPor](https://github.com/OwPor)
 <!-- END CONTRIBUTORS -->
 
 > Project rules and the full doc index: see [AGENTS.md](AGENTS.md#documentation-map).

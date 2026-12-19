@@ -206,11 +206,24 @@ object Downloads {
             json.decodeFromString(copiesSerializer, prefs.getString(KEY_SAVED_COPIES, null) ?: "{}")
         }.getOrDefault(emptyMap())
         val migratedCopies = migrateSavedCopies(loadedSaved, loadedCopies)
-        _savedCopies.value = migratedCopies
-        _saved.value = derivePrimarySaved(migratedCopies)
-        _savedMetadata.value = runCatching {
+        val loadedMetadata = runCatching {
             json.decodeFromString(metadataSerializer, prefs.getString(KEY_SAVED_METADATA, null) ?: "{}")
         }.getOrDefault(emptyMap())
+        val (auditedCopies, auditedMetadata) = pruneMismatchedDownloadLinks(migratedCopies, loadedMetadata)
+        _savedCopies.value = auditedCopies
+        _saved.value = derivePrimarySaved(auditedCopies)
+        _savedMetadata.value = auditedMetadata
+        if (auditedCopies != migratedCopies || auditedMetadata != loadedMetadata) {
+            val healedCount = migratedCopies.values.sumOf { it.size } - auditedCopies.values.sumOf { it.size }
+            Log.w(TAG, "self-healed $healedCount mismatched download link(s) on startup")
+            synchronized(recordLock) {
+                prefs.edit()
+                    .putString(KEY_SAVED, json.encodeToString(serializer, _saved.value))
+                    .putString(KEY_SAVED_COPIES, json.encodeToString(copiesSerializer, auditedCopies))
+                    .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, auditedMetadata))
+                    .apply()
+            }
+        }
         _collections.value = runCatching {
             json.decodeFromString(collectionSerializer, prefs.getString(KEY_SAVED_COLLECTIONS, null) ?: "{}")
         }.getOrDefault(emptyMap())
@@ -451,8 +464,18 @@ object Downloads {
     ): ExistingCopyMatch? {
         val id = song.videoId
         val wantFolder = preferredFolder.trim('/').lowercase(java.util.Locale.ROOT)
+        val sameIdCustomTagged = metadata[id]?.customTagged == true
         val sameIdCopies = copies[id].orEmpty().filter { copy ->
-            matchesStorageLocation(copy.uri, mode, customTreeUri) && exists(copy.uri)
+            matchesStorageLocation(copy.uri, mode, customTreeUri) &&
+                exists(copy.uri) &&
+                (sameIdCustomTagged || savedUriMatchesSong(
+                    copy.uri,
+                    song.title,
+                    song.artist,
+                    copy.displayName,
+                    videoId = id,
+                    relativeFolder = copy.relativeFolder,
+                ))
         }
         if (sameIdCopies.isNotEmpty()) {
             val picked = sameIdCopies.firstOrNull {
@@ -476,7 +499,16 @@ object Downloads {
             }
             if (!recordingDurationsMatch(song.durationText, meta.durationText)) continue
             val otherCopy = copies[otherId].orEmpty().firstOrNull { copy ->
-                matchesStorageLocation(copy.uri, mode, customTreeUri) && exists(copy.uri)
+                matchesStorageLocation(copy.uri, mode, customTreeUri) &&
+                    exists(copy.uri) &&
+                    (meta.customTagged || savedUriMatchesSong(
+                        copy.uri,
+                        song.title,
+                        song.artist,
+                        copy.displayName,
+                        videoId = otherId,
+                        relativeFolder = copy.relativeFolder,
+                    ))
             } ?: continue
             return ExistingCopyMatch(copy = otherCopy, matchedVideoId = otherId, sameVideoId = false)
         }
@@ -762,22 +794,423 @@ object Downloads {
      * has just been shown to be false is not worth keeping to be shown false
      * again on the next play.
      */
-    fun verifiedSavedUri(videoId: String): String? {
-        val copies = _savedCopies.value[videoId].orEmpty()
+    fun verifiedSavedUri(
+        videoId: String,
+        expectedTitle: String? = null,
+        expectedArtist: String? = null,
+    ): String? {
+        val meta = _savedMetadata.value[videoId]
+        val skipIdentityCheck = meta?.customTagged == true
+        val titleToCheck = expectedTitle?.takeIf { it.isNotBlank() } ?: meta?.title
+        val artistToCheck = expectedArtist?.takeIf { it.isNotBlank() } ?: meta?.artist
+        val allCopies = _savedCopies.value
+        val allMeta = _savedMetadata.value
+        val copies = allCopies[videoId].orEmpty()
         if (copies.isNotEmpty()) {
             for (copy in copies) {
-                if (!isMissingLocalFile(copy.uri)) return copy.uri
-                Log.d(TAG, "$videoId copy ${copy.uri} is gone; pruning it")
-                forgetCopy(videoId, copy.uri)
+                if (isMissingLocalFile(copy.uri)) {
+                    Log.d(TAG, "$videoId copy ${copy.uri} is gone; pruning it")
+                    forgetCopy(videoId, copy.uri)
+                    continue
+                }
+                if (!skipIdentityCheck && isClearWrongFileMismatch(
+                        uriString = copy.uri,
+                        expectedTitle = titleToCheck,
+                        expectedArtist = artistToCheck,
+                        displayName = copy.displayName,
+                        videoId = videoId,
+                        relativeFolder = copy.relativeFolder,
+                        uriOwnedByAnotherId = { anotherIdMatchesUri(videoId, copy.uri, allCopies, allMeta) },
+                    )
+                ) {
+                    Log.w(TAG, "$videoId copy ${copy.uri} mismatches '$titleToCheck'; unlinking pointer only")
+                    forgetCopy(videoId, copy.uri, removeAcrossAllIds = false)
+                    continue
+                }
+                return copy.uri
             }
             return null
         }
         val recorded = _saved.value[videoId] ?: return null
-        if (!isMissingLocalFile(recorded)) return recorded
-        Log.d(TAG, "$videoId was downloaded but the file is gone; forgetting it")
-        forget(videoId)
-        return null
+        if (isMissingLocalFile(recorded)) {
+            Log.d(TAG, "$videoId was downloaded but the file is gone; forgetting it")
+            forget(videoId)
+            return null
+        }
+        if (!skipIdentityCheck && isClearWrongFileMismatch(
+                uriString = recorded,
+                expectedTitle = titleToCheck,
+                expectedArtist = artistToCheck,
+                displayName = null,
+                videoId = videoId,
+                uriOwnedByAnotherId = { anotherIdMatchesUri(videoId, recorded, allCopies, allMeta) },
+            )
+        ) {
+            Log.w(TAG, "$videoId saved uri $recorded mismatches '$titleToCheck'; unlinking pointer only")
+            forgetCopy(videoId, recorded, removeAcrossAllIds = false)
+            return null
+        }
+        return recorded
     }
+
+    /**
+     * Checks whether a saved download's filename (or [displayName]) plausibly belongs to
+     * [expectedTitle]. Fails open on opaque URIs (`playlist.m3u8`, unlabelled `content://`,
+     * raw `videoId` filenames, or blank titles) so legitimate downloads are never rejected,
+     * while catching cross-linked wrong-song pointers like GitHub issue #80.
+     */
+    internal fun savedUriMatchesSong(
+        uriString: String,
+        expectedTitle: String?,
+        expectedArtist: String? = null,
+        displayName: String? = null,
+        videoId: String? = null,
+        relativeFolder: String? = null,
+    ): Boolean {
+        val title = expectedTitle?.trim().orEmpty()
+        if (title.isEmpty()) return true
+        val fileName = extractFilenameForIdentity(uriString, displayName) ?: return true
+        if (fileName.equals("playlist.m3u8", ignoreCase = true)) return true
+
+        val rawStem = stripAudioExtension(fileName).trim()
+        if (rawStem.isEmpty()) return true
+        if (!videoId.isNullOrBlank() && rawStem.equals(videoId, ignoreCase = true)) return true
+
+        val cleanedStem = rawStem
+            .replace(LEADING_TRACK_PREFIX_REGEX, "")
+            .replace(COLLISION_SUFFIX_REGEX, "")
+            .trim()
+        if (cleanedStem.isEmpty()) return true
+
+        val titleCoreRaw = stripTitlePackaging(title)
+        val compactCore = compactIdentity(titleCoreRaw)
+        val compactFull = compactIdentity(title)
+        val compactStem = compactIdentity(cleanedStem)
+        if (compactCore.isEmpty() || compactStem.isEmpty()) return true
+
+        if (compactStem.contains(compactCore)) return true
+        if (compactFull.isNotEmpty() && compactStem.contains(compactFull)) return true
+        if (compactStem.length >= 2 && compactCore.contains(compactStem)) return true
+
+        // Handle UTF-8 filename truncation (either whole stem or the title segment after " - ").
+        if (compactCore.length >= 6) {
+            if (compactStem.length >= 6 && compactCore.startsWith(compactStem)) return true
+            for (segment in cleanedStem.split(" - ")) {
+                val segCompact = compactIdentity(segment)
+                if (segCompact.length >= 6 && compactCore.startsWith(segCompact)) return true
+            }
+        }
+
+        // Use ONLY core title tokens (excluding bracketed packaging like "(Official Audio)")
+        // and require a strict majority (> 50%) so single shared words like "Bad" in
+        // "Bad Guy" vs "Bad Habits" cannot pass.
+        val coreTokens = identityTokens(titleCoreRaw)
+        val significantTitleTokens = coreTokens.filterNot { it in IDENTITY_STOPWORDS }
+        val effectiveTitleTokens = significantTitleTokens.ifEmpty { coreTokens }.distinct()
+        if (effectiveTitleTokens.isEmpty()) return true
+
+        val stemTokens = identityTokens(cleanedStem).toSet()
+        if (significantTitleTokens.isNotEmpty()) {
+            val matched = effectiveTitleTokens.count { it in stemTokens }
+            if (matched * 2 > effectiveTitleTokens.size) return true
+        }
+        // Cross-script localized titles (e.g. file saved as "01 - LiSA - 紅蓮華.flac" or
+        // "{albumartist}/{album}/{title}" -> "LiSA/LEO-NiNE/紅蓮華.flac" while YouTube later
+        // returns romanized "Gurenge" by "LiSA"): if the artist matches the filename stem OR
+        // parent folder path AND the title & stem carry different scripts, accept safely.
+        val artistSearchScope = artistContextCompact(cleanedStem, relativeFolder, uriString)
+        if (!expectedArtist.isNullOrBlank() &&
+            artistAppearsInStem(expectedArtist, artistSearchScope) &&
+            hasDifferentScript(titleCoreRaw, cleanedStem, expectedArtist)
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Decides whether a saved copy is unmistakably a cross-linked wrong-song file (safe to
+     * unlink automatically) vs. a legacy pre-update download whose title was edited by the user
+     * in the tag editor before [SavedSongMetadata.customTagged] existed.
+     *
+     * Returns true ONLY when the filename mismatches [expectedTitle] AND either:
+     *  - another saved `videoId` sharing this exact URI matches the filename, OR
+     *  - neither the filename stem nor its parent folder path names [expectedArtist]
+     *    (supporting `{albumartist}/{album}/{title}` templates as well as `Artist - Title`).
+     */
+    internal fun isClearWrongFileMismatch(
+        uriString: String,
+        expectedTitle: String?,
+        expectedArtist: String? = null,
+        displayName: String? = null,
+        videoId: String? = null,
+        relativeFolder: String? = null,
+        uriOwnedByAnotherId: Boolean = false,
+    ): Boolean = isClearWrongFileMismatch(
+        uriString = uriString,
+        expectedTitle = expectedTitle,
+        expectedArtist = expectedArtist,
+        displayName = displayName,
+        videoId = videoId,
+        relativeFolder = relativeFolder,
+        uriOwnedByAnotherId = { uriOwnedByAnotherId },
+    )
+
+    internal fun isClearWrongFileMismatch(
+        uriString: String,
+        expectedTitle: String?,
+        expectedArtist: String? = null,
+        displayName: String? = null,
+        videoId: String? = null,
+        relativeFolder: String? = null,
+        uriOwnedByAnotherId: () -> Boolean,
+    ): Boolean {
+        if (savedUriMatchesSong(uriString, expectedTitle, expectedArtist, displayName, videoId, relativeFolder)) {
+            return false
+        }
+        if (uriOwnedByAnotherId()) return true
+        val artist = expectedArtist?.trim().orEmpty()
+        if (artist.isEmpty()) return false
+        val fileName = extractFilenameForIdentity(uriString, displayName) ?: return false
+        val cleanedStem = stripAudioExtension(fileName)
+            .replace(LEADING_TRACK_PREFIX_REGEX, "")
+            .replace(COLLISION_SUFFIX_REGEX, "")
+            .trim()
+        // If the filename or parent folder path still names the same artist and no other
+        // videoId owns the URI, treat it as a legacy user-retitled file rather than unlinking.
+        val artistSearchScope = artistContextCompact(cleanedStem, relativeFolder, uriString)
+        return !artistAppearsInStem(artist, artistSearchScope)
+    }
+
+    private fun artistContextCompact(cleanedStem: String, relativeFolder: String?, uriString: String): String {
+        val parts = StringBuilder(cleanedStem)
+        if (!relativeFolder.isNullOrBlank()) {
+            parts.append(' ').append(relativeFolder)
+        }
+        if (uriString.startsWith("file://", ignoreCase = true) || uriString.startsWith("/")) {
+            val decoded = decodePercentSafe(uriString.substringBefore('?').substringBefore('#'))
+            val parent = decoded.substringBeforeLast('/', missingDelimiterValue = "")
+            val parentSegments = parent.split('/').filter { it.isNotBlank() }.takeLast(2)
+            for (seg in parentSegments) {
+                parts.append(' ').append(seg)
+            }
+        }
+        return compactIdentity(parts.toString())
+    }
+
+    private fun anotherIdMatchesUri(
+        videoId: String,
+        uri: String,
+        copies: Map<String, List<SavedCopy>>,
+        metadata: Map<String, SavedSongMetadata>,
+    ): Boolean {
+        for ((otherId, list) in copies) {
+            if (otherId == videoId) continue
+            val otherCopy = list.firstOrNull { it.uri == uri } ?: continue
+            val otherMeta = metadata[otherId] ?: continue
+            if (otherMeta.title.isNotBlank() &&
+                savedUriMatchesSong(
+                    otherCopy.uri,
+                    otherMeta.title,
+                    otherMeta.artist,
+                    otherCopy.displayName,
+                    videoId = otherId,
+                    relativeFolder = otherCopy.relativeFolder,
+                )
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun artistAppearsInStem(expectedArtist: String, compactStem: String): Boolean {
+        val full = compactIdentity(expectedArtist)
+        if (full.length >= 2 && compactStem.contains(full)) return true
+        return expectedArtist.split(IDENTITY_ARTIST_SPLIT_REGEX)
+            .map(::compactIdentity)
+            .any { part -> part.length >= 2 && compactStem.contains(part) }
+    }
+
+    private fun hasDifferentScript(title: String, stem: String, artist: String): Boolean {
+        val titleScript = dominantLetterScript(title) ?: return false
+        // Compare against the title portion of the stem (excluding the artist prefix when present)
+        val stemWithoutArtist = stem.split(" - ")
+            .filterNot { seg ->
+                val compact = compactIdentity(seg)
+                compact.isNotEmpty() && artistAppearsInStem(artist, compact) && compact.length <= compactIdentity(artist).length + 4
+            }
+            .joinToString(" ")
+            .ifBlank { stem }
+        val stemScript = dominantLetterScript(stemWithoutArtist) ?: return false
+        return titleScript != stemScript
+    }
+
+    private fun dominantLetterScript(raw: String): Character.UnicodeScript? {
+        val counts = HashMap<Character.UnicodeScript, Int>()
+        raw.codePoints().forEach { cp ->
+            if (Character.isLetter(cp)) {
+                val script = when (val s = Character.UnicodeScript.of(cp)) {
+                    Character.UnicodeScript.HIRAGANA -> Character.UnicodeScript.KATAKANA
+                    else -> s
+                }
+                if (script != Character.UnicodeScript.COMMON && script != Character.UnicodeScript.INHERITED) {
+                    counts[script] = (counts[script] ?: 0) + 1
+                }
+            }
+        }
+        return counts.maxByOrNull { it.value }?.key
+    }
+
+    /**
+     * Non-destructively unlinks any `videoId -> SavedCopy` whose stored metadata clearly
+     * mismatches its filename (and either disagrees on artist too or belongs to another
+     * `videoId` sharing the URI), leaving files on disk, custom-tagged / legacy-retitled
+     * songs, and valid entries untouched.
+     */
+    internal fun pruneMismatchedDownloadLinks(
+        copies: Map<String, List<SavedCopy>>,
+        metadata: Map<String, SavedSongMetadata>,
+    ): Pair<Map<String, List<SavedCopy>>, Map<String, SavedSongMetadata>> {
+        if (copies.isEmpty()) return copies to metadata
+        // Pre-index shared URIs once in O(N) so cold-start pruning never runs O(N^2) scans.
+        val copiesByUri = HashMap<String, MutableList<Pair<String, SavedCopy>>>(copies.size)
+        for ((id, list) in copies) {
+            for (copy in list) {
+                copiesByUri.getOrPut(copy.uri) { ArrayList(1) }.add(id to copy)
+            }
+        }
+        var changed = false
+        val nextCopies = LinkedHashMap<String, List<SavedCopy>>(copies.size)
+        val nextMetadata = LinkedHashMap<String, SavedSongMetadata>(metadata)
+
+        for ((id, list) in copies) {
+            val meta = metadata[id]
+            if (meta == null || meta.title.isBlank() || meta.customTagged) {
+                nextCopies[id] = list
+                continue
+            }
+            val kept = list.filterNot { copy ->
+                isClearWrongFileMismatch(
+                    uriString = copy.uri,
+                    expectedTitle = meta.title,
+                    expectedArtist = meta.artist,
+                    displayName = copy.displayName,
+                    videoId = id,
+                    relativeFolder = copy.relativeFolder,
+                    uriOwnedByAnotherId = {
+                        val shared = copiesByUri[copy.uri]
+                        shared != null && shared.size > 1 && shared.any { (otherId, otherCopy) ->
+                            if (otherId == id) return@any false
+                            val otherMeta = metadata[otherId] ?: return@any false
+                            otherMeta.title.isNotBlank() && savedUriMatchesSong(
+                                otherCopy.uri,
+                                otherMeta.title,
+                                otherMeta.artist,
+                                otherCopy.displayName,
+                                videoId = otherId,
+                                relativeFolder = otherCopy.relativeFolder,
+                            )
+                        }
+                    },
+                )
+            }
+            if (kept.size == list.size) {
+                nextCopies[id] = list
+                continue
+            }
+            changed = true
+            if (kept.isEmpty()) {
+                nextMetadata.remove(id)
+            } else {
+                nextCopies[id] = kept
+                if (kept.none { it.uri == meta.uri }) {
+                    nextMetadata[id] = meta.copy(uri = kept.first().uri)
+                }
+            }
+        }
+        return if (changed) nextCopies to nextMetadata else copies to metadata
+    }
+
+    private fun extractFilenameForIdentity(uriString: String, displayName: String?): String? {
+        if (!displayName.isNullOrBlank()) return displayName.trim()
+        val withoutQuery = uriString.substringBefore('?').substringBefore('#')
+        val decoded = decodePercentSafe(withoutQuery)
+        return when {
+            uriString.startsWith("file://", ignoreCase = true) || uriString.startsWith("/") -> {
+                decoded.substringAfterLast('/').trim().takeIf { it.isNotBlank() }
+            }
+            uriString.startsWith("content://", ignoreCase = true) -> {
+                val candidate = decoded.substringAfterLast('/').substringAfterLast(':').trim()
+                candidate.takeIf { it.isNotBlank() && IDENTITY_AUDIO_EXT_REGEX.containsMatchIn(it) }
+            }
+            else -> null
+        }
+    }
+
+    private fun stripAudioExtension(fileName: String): String {
+        val dot = fileName.lastIndexOf('.')
+        if (dot <= 0) return fileName
+        val ext = fileName.substring(dot + 1)
+        return if (ext.length in 2..5 && ext.all { it.isLetterOrDigit() }) fileName.substring(0, dot) else fileName
+    }
+
+    private fun stripTitlePackaging(title: String): String {
+        val noBrackets = title.replace(IDENTITY_BRACKET_REGEX, " ")
+        val head = noBrackets.substringBefore(" - ").trim()
+        return head.ifBlank { noBrackets.trim() }
+    }
+
+    private fun compactIdentity(raw: String): String {
+        val folded = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKD)
+        val sb = StringBuilder(folded.length)
+        for (ch in folded) {
+            if (Character.getType(ch) == Character.NON_SPACING_MARK.toInt()) continue
+            if (Character.isLetterOrDigit(ch)) sb.append(ch.lowercaseChar())
+        }
+        return sb.toString()
+    }
+
+    private fun identityTokens(raw: String): List<String> {
+        val folded = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKD)
+            .replace(IDENTITY_COMBINING_MARKS_REGEX, "")
+            .lowercase(java.util.Locale.ROOT)
+        return folded.split(IDENTITY_TOKEN_SPLIT_REGEX)
+            .filter { token -> token.length >= 2 || token.any { it.code > 127 && Character.isLetter(it) } }
+    }
+
+    private fun decodePercentSafe(raw: String): String {
+        if (!raw.contains('%')) return raw
+        val out = java.io.ByteArrayOutputStream(raw.length)
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '%' && i + 2 < raw.length) {
+                val hi = Character.digit(raw[i + 1], 16)
+                val lo = Character.digit(raw[i + 2], 16)
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi shl 4) or lo)
+                    i += 3
+                    continue
+                }
+            }
+            out.write(c.toString().toByteArray(Charsets.UTF_8))
+            i++
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    private val IDENTITY_AUDIO_EXT_REGEX = Regex("""\.(webm|opus|m4a|mp4|mp3|flac|ogg|wav|aac|alac|wma|aiff|m3u8)$""", RegexOption.IGNORE_CASE)
+    private val LEADING_TRACK_PREFIX_REGEX = Regex("""^\d{1,4}\s*[-._)]\s*""")
+    private val COLLISION_SUFFIX_REGEX = Regex("""\s*\(\d+\)\s*$""")
+    private val IDENTITY_BRACKET_REGEX = Regex("""\s*[\(\[][^\)\]]*[\)\]]""")
+    private val IDENTITY_COMBINING_MARKS_REGEX = Regex("""\p{Mn}+""")
+    private val IDENTITY_TOKEN_SPLIT_REGEX = Regex("""[^\p{L}\p{N}]+""")
+    private val IDENTITY_ARTIST_SPLIT_REGEX = Regex("""\s*(?:,|;|/|、|・)\s*|\s+(?:&|and|x|with|feat\.?|ft\.?|featuring)\s+""", RegexOption.IGNORE_CASE)
+    private val IDENTITY_STOPWORDS = setOf(
+        "the", "and", "for", "of", "in", "on", "to", "at", "by", "my", "me", "is", "it",
+        "la", "le", "el", "de", "da", "do", "du", "un", "en", "et", "feat", "ft",
+    )
 
     /** Whether any saved videoId outside [excludingIds] still references [uri]. */
     private fun isUriSharedOutside(
@@ -1369,11 +1802,11 @@ object Downloads {
         copies: (Map<String, List<SavedCopy>>) -> Map<String, List<SavedCopy>>,
         meta: (Map<String, SavedSongMetadata>) -> Map<String, SavedSongMetadata>,
     ) {
-        val copiesMap = _savedCopies.updateAndGet(copies)
-        val savedMap = _saved.updateAndGet { derivePrimarySaved(copiesMap) }
-        val metaMap = _savedMetadata.updateAndGet(meta)
-        if (!::prefs.isInitialized) return
         synchronized(recordLock) {
+            val copiesMap = _savedCopies.updateAndGet(copies)
+            val savedMap = _saved.updateAndGet { derivePrimarySaved(copiesMap) }
+            val metaMap = _savedMetadata.updateAndGet(meta)
+            if (!::prefs.isInitialized) return
             prefs.edit()
                 .putString(KEY_SAVED, json.encodeToString(serializer, savedMap))
                 .putString(KEY_SAVED_COPIES, json.encodeToString(copiesSerializer, copiesMap))
@@ -1402,37 +1835,39 @@ object Downloads {
                 byLocalUri[song.localUri!!] = song
             }
         }
-        var anyChanged = false
-        val updatedMeta = _savedMetadata.updateAndGet { map ->
-            var localChanged = false
-            val next = map.mapValues { (k, meta) ->
-                val updated = byVideoId[k] ?: byLocalUri[meta.uri]
-                if (updated != null) {
-                    val patched = meta.copy(
-                        title = updated.title,
-                        artist = updated.artist,
-                        albumName = updated.albumName,
-                        thumbnailUrl = if (includeArtwork) {
-                            updated.localAlbumArtwork ?: updated.thumbnailUrl
-                        } else {
-                            meta.thumbnailUrl
-                        },
-                    )
-                    if (patched != meta) localChanged = true
-                    patched
+        synchronized(recordLock) {
+            var anyChanged = false
+            val updatedMeta = _savedMetadata.updateAndGet { map ->
+                var localChanged = false
+                val next = map.mapValues { (k, meta) ->
+                    val updated = byVideoId[k] ?: byLocalUri[meta.uri]
+                    if (updated != null) {
+                        val titleOrArtistEdited = updated.title != meta.title || updated.artist != meta.artist
+                        val patched = meta.copy(
+                            title = updated.title,
+                            artist = updated.artist,
+                            albumName = updated.albumName,
+                            thumbnailUrl = if (includeArtwork) {
+                                updated.localAlbumArtwork ?: updated.thumbnailUrl
+                            } else {
+                                meta.thumbnailUrl
+                            },
+                            customTagged = meta.customTagged || titleOrArtistEdited,
+                        )
+                        if (patched != meta) localChanged = true
+                        patched
+                    } else {
+                        meta
+                    }
+                }
+                if (localChanged) {
+                    anyChanged = true
+                    next
                 } else {
-                    meta
+                    map
                 }
             }
-            if (localChanged) {
-                anyChanged = true
-                next
-            } else {
-                map
-            }
-        }
-        if (!anyChanged || !::prefs.isInitialized) return
-        synchronized(recordLock) {
+            if (!anyChanged || !::prefs.isInitialized) return
             prefs.edit()
                 .putString(KEY_SAVED_METADATA, json.encodeToString(metadataSerializer, updatedMeta))
                 .apply()
@@ -2738,6 +3173,8 @@ internal data class SavedSongMetadata(
     val downloadFormat: String? = null,
     /** Stable creation time for downloads that MediaStore does not index. */
     val dateAddedSeconds: Long? = null,
+    /** Set true when the user manually edited the track's title/artist tags without renaming the file. */
+    val customTagged: Boolean = false,
 )
 
 /**

@@ -11,8 +11,8 @@ Pre-authorized 3-tier routing—apply automatically without asking the user to c
 2. **No Code Before Approval:** Stay read-only (no edits, branch switches, or modifying commands) until explicit `/plan` approval.
 3. **Plain-English Chat:** Keep `implementation_plan.md` technical; write chat summaries in plain English (no Kotlin/Compose jargon).
 4. **Pre-Presentation Gap Audit (5/5):** Before every `/plan`, silently audit and close gaps across:
-   - (1) **Full-Pipeline Callers:** Producer → Cache/Schema → Writer → Consumer + sibling cards, dialogs, badges, search, CI, `:shared`/`:tv`/`web/`.
-   - (2) **Track & Mode Edges:** Online, Downloaded (`file://`), Local, SMB, WebDAV, split `.cue`, `LOCAL_ONLY` vs. `ONLINE_AND_LOCAL`.
+   - (1) **Full-Pipeline Callers & Sibling Parity:** Producer → Cache/Schema → Writer → Consumer + **every sibling provider, endpoint, ranking/sorting tiebreaker**, card, dialog, badge, search, CI, `:shared`/`:tv`/`web/`.
+   - (2) **Track, Mode, Runtime-State & International Edges:** Online, Downloaded (`file://`), Local, SMB, WebDAV, split `.cue`, `LOCAL_ONLY` vs. `ONLINE_AND_LOCAL`, **unset/late runtime fields (`duration = 0`, loading states), legacy/user-edited data, and cross-script/international inputs**.
    - (3) **Offline & Cache Hygiene:** Never cache offline/timeout errors; wire `trimMemory()` into `trimUiCaches()`; verify reconnect.
    - (4) **Persistence & Locales:** `AppSettings.exportPrefs()`, all 20 `strings.xml` catalogs (`LocaleStringsTest`), schema versions.
    - (5) **Safety & Budgets:** Escaping, `PlaybackService <= 2,550` lines, `<= 240` DEX registers.
@@ -32,7 +32,11 @@ Pre-authorized 3-tier routing—apply automatically without asking the user to c
 ## Execution Flow & Fallbacks
 1. **Investigate (`graphify-local` + `flash` + `agy-fast`):** Ensure `graphify-out/` matches `HEAD` (`graphify update .` if stale), trace reverse callers via `affected`/`import_cycles`, and gather `file:line` evidence/outlines (fallback: batched `rg` + ranged reads).
 2. **Plan (`pro`/`inherit`):** Run 5/5 Gap Audit, write `implementation_plan.md`, run `pro` UI reviewer on UI tasks, present plain-English summary + effort recommendation.
-3. **Implement & Verify:** Apply edits after approval; verify via `flash_lite` (`--console=plain --quiet`) + `android preview render` (fallback: `:app:compileDevDebugKotlin`).
-4. **Pre-Commit (`/neon-review`):** Brief 1st-pass reviewer (Claude Sonnet 5.5 when Gemini leads) with full scope + diff (self-audit if CLI fails), fix confirmed bugs, re-test, and **re-run full-diff review on the same 1st-pass reviewer until satisfied** before committing and emitting the approval-gated 2nd-pass Neon recommendation.
+3. **Implement:** Read the top imports block (`L1–L50`) of every file before adding new symbols/helpers, verify every import and signature, and apply approved code edits + unit tests (do NOT run slow full Gradle builds or emulator installs before code reviews finish).
+4. **Cross-Model Reviews (`/neon-review`) First:**
+   - **1st pass:** Brief the other model (`claude --model claude-sonnet-5-5 --permission-mode plan --effort medium` when Gemini leads; self-audit if CLI fails) with full scope + diff, review results, fix confirmed bugs, and **re-run full-diff review on that same 1st-pass reviewer until satisfied**.
+   - **2nd pass (approval-gated):** Emit the 2nd-pass Gemini Neon recommendation; if approved, run Neon, review results, and fix confirmed findings before compiling.
+5. **Compile & Unit Tests (Once, After Reviews):** Run targeted unit tests, `:tv:compileDevDebugKotlin` (when shared/`BuildConfig` changed), and the fast x86_64 emulator APK (`:app:assembleDevDebug -PrechordEmulatorX86_64Only=true "-Pbitchord.bundleWear=false"`) via `flash_lite` (`--console=plain --quiet`). For UI edits, run `android preview render` when useful.
+6. **Visible Emulator 3-Way Verification:** Confirm fresh `app-dev-x86_64-debug.apk` `LastWriteTime`, overwrite-install via `adb install -r` (**NEVER `adb uninstall`**), verify ART (`cmd package compile -m verify`), capture settled PNGs + `pro` UI Layout Reviewer, and check `adb logcat` (`0` crashes / `0` verification errors).
 
 > Part of the ReChord docs: see the [Documentation Map](../../../AGENTS.md#documentation-map).

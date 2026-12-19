@@ -543,10 +543,32 @@ object AudioCache {
         if (cache.getCachedSpans(preferred).isNotEmpty()) return null
         val siblings = listOf(videoId, "$videoId$ALT_SUFFIX", "$videoId$ALT_SUFFIX-noatmos")
             .filter { it != preferred }
-        if (isOffline()) return siblings.firstOrNull(::isComplete)
+        if (isOffline()) {
+            val jioEnabled = isJioSaavnEnabled()
+            return siblings.firstOrNull { key ->
+                isComplete(key) && isAllowedCachedOrigin(cachedOriginOf(key), jioEnabled, allowOther = true)
+            }
+        }
         if (preferred != videoId) return null
         return siblings.firstOrNull { key -> isComplete(key) && isKeptOrigin(key) }
     }
+
+    internal fun isAllowedCachedOrigin(
+        origin: Origin?,
+        jioSaavnEnabled: Boolean,
+        allowOther: Boolean,
+    ): Boolean = when (origin) {
+        Origin.JIOSAAVN -> jioSaavnEnabled
+        Origin.OTHER -> allowOther
+        Origin.YOUTUBE, null -> true
+    }
+
+    private fun isJioSaavnEnabled(): Boolean =
+        SourceRegistry.configs.value.any { it.kind == SourceKind.JIOSAAVN && it.enabled }
+
+    private fun cachedOriginOf(key: String): Origin? = runCatching {
+        cache.getContentMetadata(key).get(META_ORIGIN, null as String?)
+    }.getOrNull()?.let { name -> Origin.values().firstOrNull { it.name == name } }
 
     /**
      * Whether [key]'s bytes came from YouTube or JioSaavn — see [Origin]. An
@@ -1017,16 +1039,13 @@ object AudioCache {
      */
     fun completeCopyOf(mediaId: String): CompleteCopy? {
         if (!::cache.isInitialized || mediaId.isBlank()) return null
+        val jioEnabled = isJioSaavnEnabled()
         return keysOf(mediaId)
             .filterNot { it.endsWith("#watch") }
-            // Never an addon's own file. Those are kept to be *played* — see
-            // [keepsAddonCopy] — and an addon whose manifest says
-            // `allowDownloads: 0` plays but does not download. Copying its file
-            // out of the cache would be a download it was never asked about,
-            // so the network route decides instead, where that rule is applied.
-            .filterNot { key ->
-                runCatching { cache.getContentMetadata(key).get(META_ORIGIN, null as String?) }
-                    .getOrNull() == Origin.OTHER.name
+            // Never an addon's own file (allowDownloads policy) and never a
+            // cached JioSaavn copy while JioSaavn is disabled.
+            .filter { key ->
+                isAllowedCachedOrigin(cachedOriginOf(key), jioSaavnEnabled = jioEnabled, allowOther = false)
             }
             .mapNotNull { key ->
                 val length = runCatching { ContentMetadata.getContentLength(cache.getContentMetadata(key)) }
@@ -1114,10 +1133,12 @@ object AudioCache {
         if (!::cache.isInitialized) return
         scope.launch {
             var dropped = 0
+            val sourcesReady = SourceRegistry.configs.value.isNotEmpty()
             cache.keys.toList().forEach { key ->
                 val meta = runCatching { cache.getContentMetadata(key) }.getOrNull() ?: return@forEach
-                val foreign = meta.get(META_ORIGIN, null as String?) == Origin.OTHER.name &&
-                    !keepsAddonCopy(key)
+                val origin = meta.get(META_ORIGIN, null as String?)
+                val foreign = (origin == Origin.OTHER.name && !keepsAddonCopy(key)) ||
+                    (sourcesReady && origin == Origin.JIOSAAVN.name && !isJioSaavnEnabled())
                 val analysisOnly = !keepAnalysis &&
                     meta.get(META_ANALYSIS, null as String?) != null &&
                     meta.get(META_PLAYBACK, null as String?) == null &&
@@ -1293,7 +1314,7 @@ object AudioCache {
      */
     private const val CACHE_FORMAT = 1
     private const val KEY_MATCHING_SCHEMA = "matching_schema"
-    private const val MATCHING_SCHEMA = 3
+    private const val MATCHING_SCHEMA = 4
     private const val ALT_SUFFIX = "#alt"
     private const val HIFI_SUFFIX = "#hifi"
 
