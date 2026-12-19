@@ -139,8 +139,10 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.LineBreak
@@ -558,6 +560,9 @@ private data class TranslationParticle(
 
 internal const val LYRICS_LOADING_SENTINEL = "..."
 
+internal fun Density.lineHeightOrFallback(lineHeight: TextUnit, fallback: Dp): Dp =
+    if (lineHeight.isSp) lineHeight.toDp() else fallback
+
 /**
  * Source/status caption, with the provider chooser hung off the caption itself.
  *
@@ -583,7 +588,7 @@ internal fun LyricsStatusWithChange(
     ) {
         if (status == LYRICS_LOADING_SENTINEL) {
             val statusDotHeight = with(LocalDensity.current) {
-                MaterialTheme.typography.titleMedium.lineHeight.toDp()
+                lineHeightOrFallback(MaterialTheme.typography.titleMedium.lineHeight, 24.dp)
             }
             AnimatedLyricsDots(
                 color = LocalPlayerAccent.current.copy(alpha = 0.85f),

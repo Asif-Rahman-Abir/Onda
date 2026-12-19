@@ -151,7 +151,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.music.bitchord.ui.components.ExplicitBadge
@@ -1352,16 +1351,16 @@ private fun rememberNowPlayingPrefs(args: NowPlayingArgs): NowPlayingPrefs {
     val posterAnimatedArtwork by PlayerSettings.posterAnimatedArtwork.collectAsStateWithLifecycle()
 
     val lyricSlotHeight = with(density) {
-        MaterialTheme.typography.titleMedium.lineHeight.takeIf { it.isSpecified }?.toDp() ?: 24.dp
+        MaterialTheme.typography.titleMedium.lineHeight.takeIf { it.isSp }?.toDp() ?: 24.dp
     } + 8.dp
     val sideways = landscapePlayerAvailable(args.windowWidth, args.windowHeight)
     val compactPortrait = !sideways && args.windowHeight < 680.dp
     val portraitHeaderHeight = with(density) {
         val lineHeight = MaterialTheme.typography.titleLarge.lineHeight
-        maxOf(HEADER_HEIGHT, (lineHeight.takeIf { it.isSpecified }?.toDp() ?: 28.dp) * 2)
+        maxOf(HEADER_HEIGHT, (lineHeight.takeIf { it.isSp }?.toDp() ?: 28.dp) * 2)
     }
     val nerdLineHeight = with(density) {
-        MaterialTheme.typography.labelSmall.lineHeight.takeIf { it.isSpecified }?.toDp() ?: 16.dp
+        MaterialTheme.typography.labelSmall.lineHeight.takeIf { it.isSp }?.toDp() ?: 16.dp
     }
     val artTitleGap = when {
         !showNerdStats -> if (compactPortrait) 8.dp else ART_TITLE_GAP
