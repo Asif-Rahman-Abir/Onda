@@ -138,6 +138,7 @@ import com.music.bitchord.ui.viewmodel.AccountSessionViewModelDelegate
 import com.music.bitchord.ui.viewmodel.FeedViewModelDelegate
 import com.music.bitchord.ui.viewmodel.LocalLibraryViewModelDelegate
 import com.music.bitchord.ui.viewmodel.LyricsViewModelDelegate
+import com.music.bitchord.ui.viewmodel.PlaylistManagementViewModelDelegate
 import com.music.bitchord.ui.viewmodel.SearchViewModelDelegate
 
 /** What the Search tab searches: YouTube Music, or the Local Music folder on this device. */
@@ -192,9 +193,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _playlistOwned = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val playlistOwned: StateFlow<Map<String, Boolean>> = _playlistOwned.asStateFlow()
 
-    /** Guards against a second lookup while the first is still out. */
-    private val ownershipInFlight = mutableSetOf<String>()
-
     /**
      * Picker playlist list that hides playlists already confirmed non-owned
      * (`_playlistOwned[browseId] == false`), while keeping uninspected playlists
@@ -218,7 +216,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         playlistOwnedState = _playlistOwned,
         songMenuState = _songMenu,
         cancelLikedSync = { likedSyncJob?.cancel() },
-        clearOwnershipInFlight = { ownershipInFlight.clear() },
+        clearOwnershipInFlight = { playlistManagementDelegate.clearOwnershipInFlight() },
         resetFeedsForListenerChange = { clearExplore -> feedDelegate.resetForListenerChange(clearExplore) },
         reloadFeedsAndLibraryForAccount = {
             feedDelegate.reloadExploreIfRequested()
@@ -263,6 +261,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         fetchLibrary = ::fetchLibrary,
         text = ::text,
         friendlyError = { it.friendly() },
+    )
+
+    private val playlistManagementDelegate: PlaylistManagementViewModelDelegate = PlaylistManagementViewModelDelegate(
+        app = app,
+        scope = viewModelScope,
+        signedIn = signedIn,
+        libraryState = _library,
+        detailStack = _detailStack,
+        playlistsState = _playlists,
+        playlistOwnedState = _playlistOwned,
+        playlistCacheListener = accountDelegate::playlistCacheListener,
+        requireSignIn = ::requireSignIn,
+        markLibraryStale = { libraryStale = true },
+        setPlaylistTitle = ::setPlaylistTitle,
+        editPlaylistShelf = ::editPlaylistShelf,
+        showPlaylistEditFailure = ::showPlaylistEditFailure,
+        onDetailStackShrunk = { size -> navigator.onDetailStackShrunk(size) },
     )
 
     // ---- Delegated public StateFlows ----------------------------------------
@@ -1587,203 +1602,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /**
-     * Renames a playlist, and says so everywhere it is named — see
-     * [setPlaylistTitle]. Renaming is nearly always done from the playlist's
-     * own page or its card, so there is always something on screen still
-     * showing the old name.
-     */
-    fun renamePlaylist(playlist: UserPlaylist, title: String) {
-        if (!requireSignIn()) return
-        val name = title.trim()
-        if (name.isBlank() || name == playlist.title) return
-        viewModelScope.launch {
-            YtMusicRepository.renamePlaylist(playlist.playlistId, name).fold(
-                onSuccess = {
-                    setPlaylistTitle(playlist, name)
-                    playlistCacheListener()?.let { listener ->
-                        PlaylistSnapshotCache.updateMetadata(
-                            getApplication(), listener, playlist.browseId, title = name,
-                        )
-                    }
-                    libraryStale = true
-                },
-                onFailure = { showPlaylistEditFailure() },
-            )
-        }
-    }
+    fun renamePlaylist(playlist: UserPlaylist, title: String) =
+        playlistManagementDelegate.renamePlaylist(playlist, title)
 
     private fun applyLikedOrderIfNeeded(
         browseId: String,
         listener: String?,
         songs: List<Song>,
-    ): List<Song> {
-        if (browseId != YtMusicRepository.LIKED_MUSIC || listener == null) return songs
-        return LikedOrderStore.apply(getApplication(), listener, songs)
-    }
+    ): List<Song> = playlistManagementDelegate.applyLikedOrderIfNeeded(browseId, listener, songs)
 
-    fun hasCustomLikedOrder(): Boolean {
-        val listener = playlistCacheListener() ?: return false
-        return LikedOrderStore.hasCustomOrder(getApplication(), listener)
-    }
+    fun hasCustomLikedOrder(): Boolean = playlistManagementDelegate.hasCustomLikedOrder()
 
-    /**
-     * Loads the playlist's entries for the reorder screen, cache-first so cached
-     * playlists open immediately while a non-blocking background sync checks for
-     * upstream YouTube Music changes.
-     */
-    fun loadPlaylistEntries(playlist: UserPlaylist, onResult: (Result<List<Song>>) -> Unit) {
-        if (!requireSignIn()) return onResult(Result.failure(IllegalStateException("signed out")))
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            val listener = playlistCacheListener()
-            val isLiked = playlist.browseId == YtMusicRepository.LIKED_MUSIC
+    fun loadPlaylistEntries(playlist: UserPlaylist, onResult: (Result<List<Song>>) -> Unit) =
+        playlistManagementDelegate.loadPlaylistEntries(playlist, onResult)
 
-            if (isLiked) {
-                val cached = listener?.let { PlaylistSnapshotCache.read(app, it, playlist.browseId)?.songs }
-                val openSongs = _detailStack.value
-                    .firstOrNull { it.browseId == playlist.browseId }
-                    ?.let { (it.songs as? UiState.Success)?.data }
-                val fastSongs = cached ?: openSongs
-                if (fastSongs != null) {
-                    val ordered = dedupeSongsByVideoId(
-                        if (cached != null) applyLikedOrderIfNeeded(playlist.browseId, listener, cached)
-                        else fastSongs,
-                    )
-                    onResult(Result.success(ordered))
-                    if (listener != null) {
-                        PlaylistSnapshotCache.requestSync(app, listener, playlist.browseId, force = false)
-                    }
-                    return@launch
-                }
-                val fetched = YtMusicRepository.allSongs(playlist.browseId).map { rows ->
-                    val reconciled = PlaylistSnapshotCache.reconcileSongs(
-                        listener, playlist.browseId, rows, serverIsComplete = true,
-                    )
-                    dedupeSongsByVideoId(applyLikedOrderIfNeeded(playlist.browseId, listener, reconciled))
-                }
-                onResult(fetched)
-                return@launch
-            }
-
-            // Real owned playlist: instant cache-first when every row already carries setVideoId.
-            val cached = listener?.let { PlaylistSnapshotCache.read(app, it, playlist.browseId)?.songs }
-            if (!cached.isNullOrEmpty() && cached.all { !it.setVideoId.isNullOrBlank() }) {
-                onResult(Result.success(cached))
-                PlaylistSnapshotCache.requestSync(app, listener, playlist.browseId, force = false)
-                return@launch
-            }
-            onResult(YtMusicRepository.playlistEntries(playlist.browseId))
-        }
-    }
-
-    /**
-     * Saves a new running order for [playlist].
-     * - For Liked Music (`VLLM`), persists the user's custom order locally via
-     *   [LikedOrderStore] (YouTube Music does not support remote reordering of `LM`)
-     *   and updates the open page + Library immediately.
-     * - For real playlists, sends the fewest moves from [original] to [reordered]
-     *   to YouTube Music and updates the cache + open page immediately.
-     */
     fun reorderPlaylist(
         playlist: UserPlaylist,
         original: List<Song>,
         reordered: List<Song>,
         onResult: (Boolean) -> Unit = {},
-    ) {
-        if (!requireSignIn()) return onResult(false)
-        val app = getApplication<Application>()
-        if (playlist.browseId == YtMusicRepository.LIKED_MUSIC) {
-            val listener = playlistCacheListener() ?: return onResult(false)
-            viewModelScope.launch {
-                withContext(Dispatchers.IO) {
-                    LikedOrderStore.save(app, listener, reordered.map { it.videoId })
-                }
-                applyLikedSongsToUi(reordered)
-                onResult(true)
-            }
-            return
-        }
-        viewModelScope.launch {
-            YtMusicRepository.reorderPlaylist(
-                playlist.playlistId,
-                current = original.mapNotNull { it.setVideoId },
-                target = reordered.mapNotNull { it.setVideoId },
-            ).fold(
-                onSuccess = {
-                    libraryStale = true
-                    playlistCacheListener()?.let { listener ->
-                        val topFourChanged = original.take(4).map(::playlistEntryKey) !=
-                            reordered.take(4).map(::playlistEntryKey)
-                        val mutation = PlaylistSnapshotCache.mutate(app, listener, playlist.browseId) { rows ->
-                            if (rows.size == reordered.size &&
-                                rows.map(::playlistEntryKey).toSet() == reordered.map(::playlistEntryKey).toSet()
-                            ) reordered else rows
-                        }
-                        if (topFourChanged) {
-                            viewModelScope.launch {
-                                mutation.join()
-                                PlaylistSnapshotCache.requestSync(
-                                    app, listener, playlist.browseId, force = false, bypassProbeCooldown = true,
-                                )
-                            }
-                        }
-                    }
-                    _detailStack.value = _detailStack.value.map { page ->
-                        if (page.browseId != playlist.browseId || page.songs !is UiState.Success) {
-                            page
-                        } else {
-                            page.copy(songs = UiState.Success(reordered.withArtwork(page.thumbnailUrl)))
-                        }
-                    }
-                    onResult(true)
-                },
-                onFailure = {
-                    // If the playlist was concurrently edited elsewhere, force a fresh sync
-                    // so the cached order catches up with YouTube Music.
-                    playlistCacheListener()?.let { listener ->
-                        PlaylistSnapshotCache.requestSync(app, listener, playlist.browseId, force = true)
-                    }
-                    onResult(false)
-                },
-            )
-        }
-    }
+    ) = playlistManagementDelegate.reorderPlaylist(playlist, original, reordered, onResult)
 
-    /** Clears the local custom order for Liked Music and restores YouTube Music's default order immediately. */
-    fun resetLikedOrder(onResult: (Boolean) -> Unit = {}) {
-        val listener = playlistCacheListener() ?: return onResult(false)
-        val app = getApplication<Application>()
-        viewModelScope.launch {
-            val natural = withContext(Dispatchers.IO) {
-                LikedOrderStore.clear(app, listener)
-                PlaylistSnapshotCache.read(app, listener, YtMusicRepository.LIKED_MUSIC)?.songs
-            }
-            if (natural != null) {
-                applyLikedSongsToUi(natural)
-            } else {
-                PlaylistSnapshotCache.requestSync(app, listener, YtMusicRepository.LIKED_MUSIC, force = true)
-            }
-            onResult(true)
-        }
-    }
-
-    private fun applyLikedSongsToUi(songs: List<Song>) {
-        val library = (_library.value as? UiState.Success)?.data
-        if (library != null) {
-            val updatedLiked = songs.take(100)
-            if (library.likedSongs != updatedLiked) {
-                _library.value = UiState.Success(library.copy(likedSongs = updatedLiked))
-            }
-        }
-        _detailStack.value = _detailStack.value.map { page ->
-            if (page.browseId != YtMusicRepository.LIKED_MUSIC || page.songs !is UiState.Success) {
-                page
-            } else {
-                page.copy(songs = UiState.Success(songs.withArtwork(page.thumbnailUrl)))
-            }
-        }
-    }
+    fun resetLikedOrder(onResult: (Boolean) -> Unit = {}) =
+        playlistManagementDelegate.resetLikedOrder(onResult)
 
     fun updateOfflinePlaylistCoverInOpenPages(browseId: String, coverUrl: String?) =
         localDelegate.updateOfflinePlaylistCoverInOpenPages(browseId, coverUrl)
@@ -1796,96 +1637,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onLocalSongsMetadataUpdated(updatedSongs: Collection<Song>, includeArtwork: Boolean = false) =
         localDelegate.onLocalSongsMetadataUpdated(updatedSongs, includeArtwork = includeArtwork)
 
-    fun deletePlaylist(playlist: UserPlaylist, onDeleted: () -> Unit = {}) {
-        if (!requireSignIn()) return
-        if (!PlaylistMutationCoordinator.tryBeginDelete(playlist.browseId)) return
-        viewModelScope.launch {
-            try {
-                YtMusicRepository.deletePlaylist(playlist.playlistId).fold(
-                    onSuccess = {
-                        playlistCacheListener()?.let { listener ->
-                            PlaylistSnapshotCache.remove(getApplication(), listener, playlist.browseId)
-                        }
-                        _playlistOwned.update { it - playlist.browseId }
-                        _playlists.value = _playlists.value
-                            .filterNot { it.playlistId == playlist.playlistId }
-                        // The card in the library tab, which is the surface the
-                        // deletion was almost certainly ordered from — and which the
-                        // re-fetch that used to stand in for this left in place; see
-                        // [editPlaylistShelf].
-                        editPlaylistShelf { items ->
-                            items.filterNot { it.browseId == playlist.browseId }
-                        }
-                        // Its page may be the one open; a deleted playlist has
-                        // nothing left to show.
-                        _detailStack.value = _detailStack.value
-                            .filterNot { it.browseId == playlist.browseId }
-                        navigator.onDetailStackShrunk(_detailStack.value.size)
-                        libraryStale = true
-                        onDeleted()
-                    },
-                    onFailure = { showPlaylistEditFailure() },
-                )
-            } finally {
-                PlaylistMutationCoordinator.endDelete(playlist.browseId)
-            }
-        }
-    }
+    fun deletePlaylist(playlist: UserPlaylist, onDeleted: () -> Unit = {}) =
+        playlistManagementDelegate.deletePlaylist(playlist, onDeleted)
 
-    /**
-     * Whether [browseId] is a playlist this account can be asked to edit.
-     *
-     * Only ever yes for a playlist [playlistOwned] has confirmed the account
-     * made. "In this account's library" is not the same thing and cannot stand
-     * in for it: `FEmusic_liked_playlists` lists a playlist saved from someone
-     * else in exactly the shape it lists one this account created, so a lookup
-     * in [playlists] alone called a stranger's playlist editable and the menus
-     * offered Rename and Delete on it — neither of which YouTube would have
-     * honoured.
-     *
-     * Strict rather than permissive-until-proven, so that every surface gives
-     * the same answer for the same playlist. The permissive version was right on
-     * a playlist's own page — where the page load supplies the answer — and
-     * wrong on a card until that page had been opened once, which is a menu that
-     * changes its mind about what a playlist is depending on where it is held.
-     */
-    fun editablePlaylist(browseId: String?): UserPlaylist? {
-        if (browseId == null || _playlistOwned.value[browseId] != true) return null
-        return _playlists.value.firstOrNull { it.browseId == browseId }
-    }
+    fun editablePlaylist(browseId: String?): UserPlaylist? =
+        playlistManagementDelegate.editablePlaylist(browseId)
 
-    /**
-     * Finds out who made the playlist at [browseId], if it isn't already known.
-     *
-     * Only the playlist's own page states this, so a surface that has no page —
-     * a card in the library, a search result — has to ask for one. Which is why
-     * this is on demand rather than swept up front: the alternative is a request
-     * per playlist every time the library loads, for a question most of them
-     * will never be asked.
-     *
-     * Silent about anything that isn't a playlist in this account's library.
-     * Nothing else can be renamed or deleted whatever the answer, so asking
-     * would be a request spent to rule out what was never on offer.
-     */
-    fun resolvePlaylistOwnership(browseId: String?, force: Boolean = false) {
-        if (!_signedIn.value || browseId == null) return
-        if ((!force && browseId in _playlistOwned.value) || browseId in ownershipInFlight) return
-        if (_playlists.value.none { it.browseId == browseId }) return
-        ownershipInFlight += browseId
-        viewModelScope.launch {
-            YtMusicRepository.playlistOwned(browseId).onSuccess { owned ->
-                if (owned != null) setPlaylistOwned(browseId, owned)
-            }
-            // Released either way. A failed lookup that stayed marked would
-            // never be retried, leaving Rename off the user's own playlist for
-            // the rest of the session over one dropped request.
-            ownershipInFlight -= browseId
-        }
-    }
+    fun resolvePlaylistOwnership(browseId: String?, force: Boolean = false) =
+        playlistManagementDelegate.resolvePlaylistOwnership(browseId, force)
 
-    private fun setPlaylistOwned(browseId: String, owned: Boolean) {
-        _playlistOwned.value = _playlistOwned.value + (browseId to owned)
-    }
+    private fun setPlaylistOwned(browseId: String, owned: Boolean) =
+        playlistManagementDelegate.setPlaylistOwned(browseId, owned)
 
 
     /**
