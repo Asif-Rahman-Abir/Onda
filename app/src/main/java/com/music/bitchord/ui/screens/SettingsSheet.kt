@@ -510,6 +510,7 @@ fun SettingsScreen(
                     sourceSubtitle,
                     if (localOnly) "webdav" else "addon",
                     if (localOnly) "smb" else "lossless",
+                    key = "source",
                 ) {
                     SettingsRow(
                         icon = SfIcons.Extension,

@@ -706,6 +706,7 @@ internal fun SettingsPlaybackSection(
             row(
                 automixTitle, "crossfade", "smart fade", "mix",
                 artTransitionTitle.takeIf { smartFade }, miniArtTransitionTitle.takeIf { smartFade },
+                key = "automix",
             ) {
                 BypassedByBitPerfect(bitPerfectReady) {
                     SettingsRow(
