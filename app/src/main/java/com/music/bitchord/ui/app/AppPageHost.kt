@@ -1370,6 +1370,7 @@ internal fun SettingsAndIntegrationRoute(
                 onEditSignatureApi = { editingSignatureApi = true },
                 onConfirmBitPerfect = { confirmBitPerfect = it },
                 onConfirmFixedVolume = { confirmFixedVolume = true },
+                onConfirmJioSaavn = { confirmJioSaavn = true },
                 contentPadding = contentPadding,
             )
             else -> Unit

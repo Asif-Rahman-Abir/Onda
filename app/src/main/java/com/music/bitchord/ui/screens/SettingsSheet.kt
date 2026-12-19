@@ -191,6 +191,8 @@ import com.music.bitchord.playback.audio.bitperfect.DacMemory
 import com.music.bitchord.data.settings.AutomixPerformanceMode
 import com.music.bitchord.R
 import com.music.bitchord.data.sources.DeviceCodecs
+import com.music.bitchord.data.sources.SourceKind
+import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.data.settings.AudioQuality
 import com.music.bitchord.data.settings.DownloadQuality
 import com.music.bitchord.data.settings.ThemeMode
@@ -261,6 +263,8 @@ fun SettingsScreen(
     onOpenSection: (SettingsCategory) -> Unit = {},
     /** Opens a choice with more options than its row can show, as a page. */
     onOpenChoice: (SettingsChoiceKind) -> Unit = {},
+    /** Opens the full-window warning before JioSaavn is opted into from Settings search. */
+    onConfirmJioSaavn: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val prefs = rememberSettingsPrefs()
@@ -591,6 +595,7 @@ fun SettingsScreen(
                         onClick = { AppSettings.setDolbyAtmos(!dolbyAtmos) },
                     )
                 }
+                JioSaavnSearchRow(onConfirmJioSaavn = onConfirmJioSaavn)
                 }
             }
 
@@ -772,4 +777,35 @@ fun SettingsScreen(
         onDismissListenBrainzTokenDialog = { showListenBrainzTokenDialog = false },
     )
     }
+}
+
+private fun SettingsGroupScope.JioSaavnSearchRow(onConfirmJioSaavn: () -> Unit) {
+    row(SourceKind.JIOSAAVN.label, "saavn", key = "jiosaavn", searchOnly = true) {
+        JioSaavnToggleRow(onConfirmJioSaavn = onConfirmJioSaavn)
+    }
+}
+
+@Composable
+private fun JioSaavnToggleRow(onConfirmJioSaavn: () -> Unit) {
+    val configs by SourceRegistry.configs.collectAsStateWithLifecycle()
+    val jio = configs.firstOrNull { it.kind == SourceKind.JIOSAAVN } ?: return
+    val toggle: (Boolean) -> Unit = { enabled ->
+        if (enabled && !jio.enabled) {
+            onConfirmJioSaavn()
+        } else {
+            SourceRegistry.setEnabled(jio.id, enabled)
+        }
+    }
+    SettingsRow(
+        icon = SfIcons.GraphicEq,
+        title = SourceKind.JIOSAAVN.label,
+        subtitle = stringResource(R.string.jiosaavn_mismatch_warning),
+        trailing = {
+            IosSwitch(
+                checked = jio.enabled,
+                onCheckedChange = toggle,
+            )
+        },
+        onClick = { toggle(!jio.enabled) },
+    )
 }

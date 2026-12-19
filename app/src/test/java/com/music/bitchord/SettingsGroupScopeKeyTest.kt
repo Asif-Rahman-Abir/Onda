@@ -88,4 +88,21 @@ class SettingsGroupScopeKeyTest {
 
         assertEquals(collectAutomixKey(false), collectAutomixKey(true))
     }
+
+    @Test
+    fun searchOnlyRowStaysHiddenWhenBlankOrMatchingHeaderAndShowsOnExplicitKeyword() {
+        fun runSearch(query: String): Pair<List<Any>, Boolean> {
+            val search = SettingsSearch(query)
+            val scope = SettingsGroupScope(search, header = "Audio Quality")
+            scope.row("JioSaavn", "saavn", key = "jiosaavn", searchOnly = true) {}
+            return scope.entries.map { it.key } to search.anyMatch
+        }
+
+        assertEquals(emptyList<Any>() to false, runSearch(""))
+        assertEquals(emptyList<Any>() to false, runSearch("Audio Quality"))
+        assertEquals(emptyList<Any>() to false, runSearch("audio"))
+        assertEquals(listOf("jiosaavn") to true, runSearch("jiosaavn"))
+        assertEquals(listOf("jiosaavn") to true, runSearch("saavn"))
+        assertEquals(listOf("jiosaavn") to true, runSearch("JIO"))
+    }
 }

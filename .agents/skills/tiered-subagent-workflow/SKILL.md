@@ -11,8 +11,8 @@ Pre-authorized 3-tier routing—apply automatically without asking the user to c
 2. **No Code Before Approval:** Stay read-only (no edits, branch switches, or modifying commands) until explicit `/plan` approval.
 3. **Plain-English Chat:** Keep `implementation_plan.md` technical; write chat summaries in plain English (no Kotlin/Compose jargon).
 4. **Pre-Presentation Gap Audit (5/5):** Before every `/plan`, silently audit and close gaps across:
-   - (1) **Full-Pipeline Callers:** Producer → Cache/Schema → Writer → Consumer + sibling cards, dialogs, badges, search, CI, `:shared`/`:tv`/`web/`.
-   - (2) **Track & Mode Edges:** Online, Downloaded (`file://`), Local, SMB, WebDAV, split `.cue`, `LOCAL_ONLY` vs. `ONLINE_AND_LOCAL`.
+   - (1) **Full-Pipeline Callers & Sibling Parity:** Producer → Cache/Schema → Writer → Consumer + **every sibling provider, endpoint, ranking/sorting tiebreaker**, card, dialog, badge, search, CI, `:shared`/`:tv`/`web/`.
+   - (2) **Track, Mode, Runtime-State & International Edges:** Online, Downloaded (`file://`), Local, SMB, WebDAV, split `.cue`, `LOCAL_ONLY` vs. `ONLINE_AND_LOCAL`, **unset/late runtime fields (`duration = 0`, loading states), legacy/user-edited data, and cross-script/international inputs**.
    - (3) **Offline & Cache Hygiene:** Never cache offline/timeout errors; wire `trimMemory()` into `trimUiCaches()`; verify reconnect.
    - (4) **Persistence & Locales:** `AppSettings.exportPrefs()`, all 20 `strings.xml` catalogs (`LocaleStringsTest`), schema versions.
    - (5) **Safety & Budgets:** Escaping, `PlaybackService <= 2,550` lines, `<= 240` DEX registers.

@@ -767,6 +767,14 @@ internal class SettingsSearch(
         if (hit) anyMatch = true
         return hit
     }
+
+    /** Matches only when the user actually typed a non-blank query hitting [keywords]. */
+    fun matchesKeywordsOnly(vararg keywords: String?): Boolean {
+        if (needle.isEmpty()) return false
+        val hit = keywords.any { it?.contains(needle, ignoreCase = true) == true }
+        if (hit) anyMatch = true
+        return hit
+    }
 }
 
 /** Collects the rows of one group that survived the search. */
@@ -803,15 +811,22 @@ internal class SettingsGroupScope(
         vararg keywords: String?,
         divided: Boolean = true,
         key: Any? = null,
+        searchOnly: Boolean = false,
         content: @Composable () -> Unit,
     ) {
         val baseKey: Any = key ?: keywords.filterNotNull().joinToString("\u0000")
         val seen = usedKeys[baseKey] ?: 0
         usedKeys[baseKey] = seen + 1
         val uniqueKey: Any = if (seen == 0) baseKey else baseKey to seen
-        // The header counts for every row beneath it: searching "playback"
-        // should turn up the playback group entire, not nothing at all.
-        if (search.matches(header, *keywords)) entries += Entry(uniqueKey, divided, content)
+        // Search-only rows stay hidden when browsing normally or matching only the group header.
+        val matched = if (searchOnly) {
+            search.matchesKeywordsOnly(*keywords)
+        } else {
+            // The header counts for every row beneath it: searching "playback"
+            // should turn up the playback group entire, not nothing at all.
+            search.matches(header, *keywords)
+        }
+        if (matched) entries += Entry(uniqueKey, divided, content)
     }
 }
 
