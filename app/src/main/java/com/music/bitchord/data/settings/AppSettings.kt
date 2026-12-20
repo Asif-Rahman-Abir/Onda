@@ -982,6 +982,9 @@ object AppSettings {
     /** Preferred home screen feed source: "ytmusic" or "spotify". */
     val homeFeedSource = MutableStateFlow("ytmusic")
 
+    /** Streams downloaded tracks at the selected online quality when online, falling back offline. */
+    val onlineFirstDownloads = MutableStateFlow(false)
+
     // ── Library ─────────────────────────────────────────────────────────────
 
     /** Hides short clips, recorder output and non-music formats from Local Music. */
@@ -1535,6 +1538,7 @@ object AppSettings {
         aiBadgeEnabled.value = prefs.getBoolean(KEY_AI_BADGE_ENABLED, true)
         aiStrictMode.value = prefs.getBoolean(KEY_AI_STRICT_MODE, false)
         homeFeedSource.value = prefs.getString(KEY_HOME_FEED_SOURCE, "ytmusic").orEmpty().ifBlank { "ytmusic" }
+        onlineFirstDownloads.value = prefs.getBoolean(KEY_ONLINE_FIRST_DOWNLOADS, false)
         lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
             .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
@@ -2346,6 +2350,11 @@ object AppSettings {
         val normalized = if (source == "spotify") "spotify" else "ytmusic"
         homeFeedSource.value = normalized
         prefs.edit().putString(KEY_HOME_FEED_SOURCE, normalized).apply()
+    }
+
+    fun setOnlineFirstDownloads(value: Boolean) {
+        onlineFirstDownloads.value = value
+        prefs.edit().putBoolean(KEY_ONLINE_FIRST_DOWNLOADS, value).apply()
     }
 
     fun setLyricsOffsetMs(value: Int) {
@@ -3715,6 +3724,7 @@ object AppSettings {
     private const val KEY_AI_BADGE_ENABLED = "ai_badge_enabled"
     private const val KEY_AI_STRICT_MODE = "ai_strict_mode"
     private const val KEY_HOME_FEED_SOURCE = "home_feed_source"
+    private const val KEY_ONLINE_FIRST_DOWNLOADS = "online_first_downloads"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
     private const val KEY_AUTO_TRANSLATE_LYRICS = "auto_translate_lyrics"

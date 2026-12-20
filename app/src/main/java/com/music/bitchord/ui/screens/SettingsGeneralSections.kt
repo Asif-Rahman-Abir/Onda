@@ -1351,6 +1351,22 @@ internal fun SettingsYourDataSection(
                     },
                 )
             }
+            val onlineFirstState = AppSettings.onlineFirstDownloads.collectAsStateWithLifecycle().value
+            val onlineFirstTitle = stringResource(R.string.online_first_downloads)
+            row(onlineFirstTitle, "downloads", "quality", "online") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = onlineFirstTitle,
+                    subtitle = stringResource(R.string.online_first_downloads_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = onlineFirstState,
+                            onCheckedChange = AppSettings::setOnlineFirstDownloads,
+                        )
+                    },
+                    onClick = { AppSettings.setOnlineFirstDownloads(!onlineFirstState) },
+                )
+            }
             val exportDataTitle = stringResource(R.string.export_data)
             row(exportDataTitle, "backup") {
                 SettingsRow(

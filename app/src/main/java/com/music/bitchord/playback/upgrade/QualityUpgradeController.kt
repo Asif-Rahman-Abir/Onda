@@ -367,7 +367,7 @@ internal class QualityUpgradeController(host: QualityUpgradeControllerHost) : Qu
         val mime = format.sampleMimeType ?: return false
         val videoId = uri.getQueryParameter("v") ?: return false
         val downloaded = com.music.bitchord.download.Downloads.savedUri(context, videoId) != null
-        if (downloaded) return false
+        if (downloaded && !AppSettings.onlineFirstDownloads.value) return false
         val target = SourceResolver.targetIn(uri)
         val expectedSec = target.durationSec
         if (TrackMatcher.isSevereMismatch(expectedSec, durationSec)) {

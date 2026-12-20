@@ -1927,4 +1927,7 @@
     <string name="home_feed_source">Home screen source</string>
     <string name="home_feed_source_ytmusic">YouTube Music</string>
     <string name="home_feed_source_spotify">Spotify</string>
+    <string name="online_first_downloads">Online-first quality for downloads</string>
+    <string name="online_first_downloads_subtitle">Play downloaded tracks at your selected quality when online, falling back offline</string>
+    <string name="podcasts">Podcasts</string>
 </resources>

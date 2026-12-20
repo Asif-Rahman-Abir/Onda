@@ -417,6 +417,43 @@ private fun AppRoutePage(
             onSignIn = { shell.webSession = WebSessionMode.SIGN_IN },
             contentPadding = listPadding,
         )
+        pageRoute == AppRoute.Flow -> {
+            val flowListState = androidx.compose.foundation.lazy.rememberLazyListState()
+            val flowStatus = remember {
+                com.music.bitchord.data.flow.FlowStatus(
+                    unlocked = false,
+                    favTrackCount = 0,
+                    favArtistCount = 0,
+                )
+            }
+            com.music.bitchord.ui.screens.FlowScreen(
+                tracksState = com.music.bitchord.data.model.UiState.Success(emptyList()),
+                mood = com.music.bitchord.data.flow.FlowMood.FLOW,
+                tuner = com.music.bitchord.data.flow.FlowTuner(),
+                status = flowStatus,
+                bannedIds = emptySet(),
+                isSaved = false,
+                isGrowing = false,
+                rebuilding = false,
+                listState = flowListState,
+                onPlay = {},
+                onShuffle = {},
+                onSave = {},
+                onNewMix = {},
+                onToggleLike = {},
+                currentLiked = false,
+                onApply = { _, _, _, _ -> },
+                onUnban = {},
+                onBan = {},
+                onSongClick = { _, _ -> },
+                onSongLongPress = {},
+                onRetry = {},
+                contentPadding = listPadding,
+            )
+        }
+        pageRoute == AppRoute.Podcasts -> com.music.bitchord.ui.screens.PodcastsScreen(
+            contentPadding = listPadding,
+        )
         pageRoute == AppRoute.Replay -> ReplayScreen(
             state = replay,
             holder = account?.name.orEmpty(),

@@ -29,6 +29,8 @@ sealed interface AppRoute {
     data object Downloads : AppRoute
     data object Explore : AppRoute
     data object Radio : AppRoute
+    data object Flow : AppRoute
+    data object Podcasts : AppRoute
 
     /** Settings → Backup and Restore → Google Drive backup. */
     data object DriveBackup : AppRoute

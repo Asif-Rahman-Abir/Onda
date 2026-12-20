@@ -264,6 +264,8 @@ private fun resolveTopBarTitle(
     AppRoute.Downloads -> stringResource(R.string.downloads)
     AppRoute.Explore -> selectedMoodGenre?.title ?: exploreLabel
     AppRoute.Radio -> stringResource(R.string.radio)
+    AppRoute.Flow -> stringResource(R.string.flow)
+    AppRoute.Podcasts -> stringResource(R.string.podcasts)
     AppRoute.Discord -> "Discord"
     AppRoute.History -> stringResource(R.string.history)
     is AppRoute.LibraryShowAll -> route.shelf.title
