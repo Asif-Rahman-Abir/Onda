@@ -779,6 +779,18 @@ object AppSettings {
     /** Blurs unfocused lyric lines, keeping the active line sharp. */
     val lyricsBlur = MutableStateFlow(true)
 
+    /** Soft luminous bloom behind active lyric lines. */
+    val lyricsBloom = MutableStateFlow(true)
+
+    /** Subtle text shadow glow on active lyric lines and player titles. */
+    val lyricsTextGlow = MutableStateFlow(true)
+
+    /** Derives UI accent ink automatically from the current artwork, nudged for contrast. */
+    val automaticInk = MutableStateFlow(true)
+
+    /** Optional user-pinned accent color ARGB int (0 = unset / use theme or automatic ink). */
+    val customAccentColor = MutableStateFlow(0)
+
     /** Positive values delay synced lyrics; negative values bring them forward. */
     val lyricsOffsetMs = MutableStateFlow(0)
 
@@ -957,6 +969,18 @@ object AppSettings {
      * quarter of the page exist; off, the genre chart simply isn't drawn.
      */
     val replayGenres = MutableStateFlow(true)
+
+    /** Shows the Replay hero card row at the top of the Library tab. */
+    val showReplayCardInLibrary = MutableStateFlow(true)
+
+    /** Flags likely AI-generated uploads with a badge in song lists. */
+    val aiBadgeEnabled = MutableStateFlow(true)
+
+    /** Automatically skips tracks flagged as AI-generated when enabled. */
+    val aiStrictMode = MutableStateFlow(false)
+
+    /** Preferred home screen feed source: "ytmusic" or "spotify". */
+    val homeFeedSource = MutableStateFlow("ytmusic")
 
     // ── Library ─────────────────────────────────────────────────────────────
 
@@ -1503,6 +1527,14 @@ object AppSettings {
         glassPerformance.value = prefs.getBoolean(KEY_GLASS_PERFORMANCE, false)
         progressiveBlur.value = prefs.getBoolean(KEY_PROGRESSIVE_BLUR, false)
         lyricsBlur.value = prefs.getBoolean(KEY_LYRICS_BLUR, true)
+        lyricsBloom.value = prefs.getBoolean(KEY_LYRICS_BLOOM, true)
+        lyricsTextGlow.value = prefs.getBoolean(KEY_LYRICS_TEXT_GLOW, true)
+        automaticInk.value = prefs.getBoolean(KEY_AUTOMATIC_INK, true)
+        customAccentColor.value = prefs.getInt(KEY_CUSTOM_ACCENT_COLOR, 0)
+        showReplayCardInLibrary.value = prefs.getBoolean(KEY_SHOW_REPLAY_CARD_IN_LIBRARY, true)
+        aiBadgeEnabled.value = prefs.getBoolean(KEY_AI_BADGE_ENABLED, true)
+        aiStrictMode.value = prefs.getBoolean(KEY_AI_STRICT_MODE, false)
+        homeFeedSource.value = prefs.getString(KEY_HOME_FEED_SOURCE, "ytmusic").orEmpty().ifBlank { "ytmusic" }
         lyricsOffsetMs.value = prefs.getInt(KEY_LYRICS_OFFSET_MS, 0)
             .coerceIn(MIN_LYRICS_OFFSET_MS, MAX_LYRICS_OFFSET_MS)
         translationLanguage.value = prefs.getString(KEY_TRANSLATION_LANGUAGE, "").orEmpty()
@@ -2116,6 +2148,11 @@ object AppSettings {
         prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETE, true).apply()
     }
 
+    fun resetOnboarding() {
+        onboardingComplete.value = false
+        prefs.edit().putBoolean(KEY_ONBOARDING_COMPLETE, false).apply()
+    }
+
     fun setStopOnTaskRemoved(value: Boolean) {
         stopOnTaskRemoved.value = value
         prefs.edit().putBoolean(KEY_STOP_ON_TASK_REMOVED, value).apply()
@@ -2268,6 +2305,47 @@ object AppSettings {
     fun setLyricsBlur(value: Boolean) {
         lyricsBlur.value = value
         prefs.edit().putBoolean(KEY_LYRICS_BLUR, value).apply()
+    }
+
+    fun setLyricsBloom(value: Boolean) {
+        lyricsBloom.value = value
+        prefs.edit().putBoolean(KEY_LYRICS_BLOOM, value).apply()
+    }
+
+    fun setLyricsTextGlow(value: Boolean) {
+        lyricsTextGlow.value = value
+        prefs.edit().putBoolean(KEY_LYRICS_TEXT_GLOW, value).apply()
+    }
+
+    fun setAutomaticInk(value: Boolean) {
+        automaticInk.value = value
+        prefs.edit().putBoolean(KEY_AUTOMATIC_INK, value).apply()
+    }
+
+    fun setCustomAccentColor(argb: Int) {
+        customAccentColor.value = argb
+        prefs.edit().putInt(KEY_CUSTOM_ACCENT_COLOR, argb).apply()
+    }
+
+    fun setShowReplayCardInLibrary(value: Boolean) {
+        showReplayCardInLibrary.value = value
+        prefs.edit().putBoolean(KEY_SHOW_REPLAY_CARD_IN_LIBRARY, value).apply()
+    }
+
+    fun setAiBadgeEnabled(value: Boolean) {
+        aiBadgeEnabled.value = value
+        prefs.edit().putBoolean(KEY_AI_BADGE_ENABLED, value).apply()
+    }
+
+    fun setAiStrictMode(value: Boolean) {
+        aiStrictMode.value = value
+        prefs.edit().putBoolean(KEY_AI_STRICT_MODE, value).apply()
+    }
+
+    fun setHomeFeedSource(source: String) {
+        val normalized = if (source == "spotify") "spotify" else "ytmusic"
+        homeFeedSource.value = normalized
+        prefs.edit().putString(KEY_HOME_FEED_SOURCE, normalized).apply()
     }
 
     fun setLyricsOffsetMs(value: Int) {
@@ -3629,6 +3707,14 @@ object AppSettings {
     private const val KEY_GLASS_PERFORMANCE = "glass_performance"
     private const val KEY_PROGRESSIVE_BLUR = "progressive_blur"
     private const val KEY_LYRICS_BLUR = "lyrics_blur"
+    private const val KEY_LYRICS_BLOOM = "lyrics_bloom"
+    private const val KEY_LYRICS_TEXT_GLOW = "lyrics_text_glow"
+    private const val KEY_AUTOMATIC_INK = "automatic_ink"
+    private const val KEY_CUSTOM_ACCENT_COLOR = "custom_accent_color"
+    private const val KEY_SHOW_REPLAY_CARD_IN_LIBRARY = "show_replay_card_in_library"
+    private const val KEY_AI_BADGE_ENABLED = "ai_badge_enabled"
+    private const val KEY_AI_STRICT_MODE = "ai_strict_mode"
+    private const val KEY_HOME_FEED_SOURCE = "home_feed_source"
     private const val KEY_LYRICS_OFFSET_MS = "lyrics_offset_ms"
     private const val KEY_TRANSLATION_LANGUAGE = "translation_language"
     private const val KEY_AUTO_TRANSLATE_LYRICS = "auto_translate_lyrics"

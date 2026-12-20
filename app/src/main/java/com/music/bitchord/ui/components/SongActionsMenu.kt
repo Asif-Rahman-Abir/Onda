@@ -436,6 +436,27 @@ fun SongActionsMenu(
                 onClick = it,
             )
         }
+        if (!song.thumbnailUrl.isNullOrBlank() || !song.localUri.isNullOrBlank()) {
+            val coverContext = LocalContext.current
+            val coverScope = rememberCoroutineScope()
+            val savedMsg = stringResource(R.string.save_cover_art_saved)
+            val failedMsg = stringResource(R.string.save_cover_art_failed)
+            ActionRow(
+                icon = Icons.Rounded.Image,
+                label = stringResource(R.string.save_cover_art),
+                accent = palette.accent,
+                onClick = {
+                    coverScope.launch {
+                        val ok = com.music.bitchord.data.CoverArtSaver.save(coverContext, song)
+                        android.widget.Toast.makeText(
+                            coverContext,
+                            if (ok) savedMsg else failedMsg,
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
+            )
+        }
         onRemoveFromLibrary?.let {
             ActionRow(
                 icon = SfIcons.Trash,

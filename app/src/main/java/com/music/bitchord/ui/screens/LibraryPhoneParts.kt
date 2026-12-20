@@ -148,7 +148,7 @@ fun LibraryReplayEntry(
 ) {
     if (loading) {
         ReplayCardRowSkeleton()
-    } else if (cards.isNotEmpty()) {
+    } else if (cards.isNotEmpty() && com.music.bitchord.data.settings.AppSettings.showReplayCardInLibrary.value) {
         ReplayCardRow(
             cards = cards,
             holder = holder,

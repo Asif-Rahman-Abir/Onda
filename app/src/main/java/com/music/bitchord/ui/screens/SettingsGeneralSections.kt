@@ -575,6 +575,54 @@ internal fun SettingsAppearanceSection(
                             onClick = { AppSettings.setLyricsBlur(!lyricsBlur) },
                         )
                     }
+                    val lyricsBloomState = AppSettings.lyricsBloom.collectAsStateWithLifecycle().value
+                    val lyricsBloomTitle = stringResource(R.string.lyrics_bloom)
+                    row(lyricsBloomTitle, "lyrics", "bloom") {
+                        SettingsRow(
+                            icon = SfIcons.AutoAwesome,
+                            title = lyricsBloomTitle,
+                            subtitle = stringResource(R.string.lyrics_bloom_subtitle),
+                            trailing = {
+                                IosSwitch(
+                                    checked = lyricsBloomState,
+                                    onCheckedChange = AppSettings::setLyricsBloom,
+                                )
+                            },
+                            onClick = { AppSettings.setLyricsBloom(!lyricsBloomState) },
+                        )
+                    }
+                    val lyricsTextGlowState = AppSettings.lyricsTextGlow.collectAsStateWithLifecycle().value
+                    val lyricsTextGlowTitle = stringResource(R.string.lyrics_text_glow)
+                    row(lyricsTextGlowTitle, "lyrics", "glow") {
+                        SettingsRow(
+                            icon = SfIcons.AutoAwesome,
+                            title = lyricsTextGlowTitle,
+                            subtitle = stringResource(R.string.lyrics_text_glow_subtitle),
+                            trailing = {
+                                IosSwitch(
+                                    checked = lyricsTextGlowState,
+                                    onCheckedChange = AppSettings::setLyricsTextGlow,
+                                )
+                            },
+                            onClick = { AppSettings.setLyricsTextGlow(!lyricsTextGlowState) },
+                        )
+                    }
+                    val automaticInkState = AppSettings.automaticInk.collectAsStateWithLifecycle().value
+                    val automaticInkTitle = stringResource(R.string.automatic_ink)
+                    row(automaticInkTitle, "theme", "ink", "color") {
+                        SettingsRow(
+                            icon = SfIcons.BlurOn,
+                            title = automaticInkTitle,
+                            subtitle = stringResource(R.string.automatic_ink_subtitle),
+                            trailing = {
+                                IosSwitch(
+                                    checked = automaticInkState,
+                                    onCheckedChange = AppSettings::setAutomaticInk,
+                                )
+                            },
+                            onClick = { AppSettings.setAutomaticInk(!automaticInkState) },
+                        )
+                    }
                     val lyricsSourcesTitle = stringResource(R.string.lyrics_sources)
                     row(lyricsSourcesTitle, "lyrics", "lrclib") {
                         SettingsRow(
@@ -1228,6 +1276,79 @@ internal fun SettingsYourDataSection(
                         )
                     },
                     onClick = { AppSettings.setReplayGenres(!replayGenres) },
+                )
+            }
+            val showReplayCardState = AppSettings.showReplayCardInLibrary.collectAsStateWithLifecycle().value
+            val showReplayCardTitle = stringResource(R.string.show_replay_card_in_library)
+            row(showReplayCardTitle, "replay", "library", "card") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = showReplayCardTitle,
+                    subtitle = stringResource(R.string.show_replay_card_in_library_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = showReplayCardState,
+                            onCheckedChange = AppSettings::setShowReplayCardInLibrary,
+                        )
+                    },
+                    onClick = { AppSettings.setShowReplayCardInLibrary(!showReplayCardState) },
+                )
+            }
+            val replayOnboardingTitle = stringResource(R.string.replay_onboarding)
+            row(replayOnboardingTitle, "onboarding", "welcome", "guide") {
+                SettingsRow(
+                    icon = SfIcons.Language,
+                    title = replayOnboardingTitle,
+                    subtitle = stringResource(R.string.replay_onboarding_subtitle),
+                    onClick = { AppSettings.resetOnboarding() },
+                )
+            }
+            val aiBadgeState = AppSettings.aiBadgeEnabled.collectAsStateWithLifecycle().value
+            val aiBadgeTitle = stringResource(R.string.ai_badge_enabled)
+            row(aiBadgeTitle, "ai", "badge", "slop") {
+                SettingsRow(
+                    icon = SfIcons.AutoAwesome,
+                    title = aiBadgeTitle,
+                    subtitle = stringResource(R.string.ai_badge_enabled_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = aiBadgeState,
+                            onCheckedChange = AppSettings::setAiBadgeEnabled,
+                        )
+                    },
+                    onClick = { AppSettings.setAiBadgeEnabled(!aiBadgeState) },
+                )
+            }
+            val aiStrictState = AppSettings.aiStrictMode.collectAsStateWithLifecycle().value
+            val aiStrictTitle = stringResource(R.string.ai_strict_mode)
+            row(aiStrictTitle, "ai", "strict", "skip") {
+                SettingsRow(
+                    icon = SfIcons.BlurOn,
+                    title = aiStrictTitle,
+                    subtitle = stringResource(R.string.ai_strict_mode_subtitle),
+                    trailing = {
+                        IosSwitch(
+                            checked = aiStrictState,
+                            onCheckedChange = AppSettings::setAiStrictMode,
+                        )
+                    },
+                    onClick = { AppSettings.setAiStrictMode(!aiStrictState) },
+                )
+            }
+            val homeFeedSource = AppSettings.homeFeedSource.collectAsStateWithLifecycle().value
+            val homeFeedTitle = stringResource(R.string.home_feed_source)
+            val isSpotifyHome = homeFeedSource == "spotify"
+            row(homeFeedTitle, "home", "spotify", "youtube") {
+                SettingsRow(
+                    icon = SfIcons.Language,
+                    title = homeFeedTitle,
+                    subtitle = stringResource(
+                        if (isSpotifyHome) R.string.home_feed_source_spotify
+                        else R.string.home_feed_source_ytmusic,
+                    ),
+                    onClick = {
+                        AppSettings.setHomeFeedSource(if (isSpotifyHome) "ytmusic" else "spotify")
+                    },
                 )
             }
             val exportDataTitle = stringResource(R.string.export_data)

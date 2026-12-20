@@ -2041,9 +2041,15 @@ object Downloads {
     }
 
     /** Returns all downloaded songs whose files still exist on disk. */
+    @Volatile
+    private var downloadedSongsSnapshot: Pair<Int, List<Song>>? = null
+
     suspend fun getDownloadedSongs(context: Context): List<Song> = withContext(Dispatchers.IO) {
         val metaMap = _savedMetadata.value
-        val displayNamesByUri = displayNamesByUri(_savedCopies.value)
+        val copiesMap = _savedCopies.value
+        val snapshotKey = metaMap.hashCode() * 31 + copiesMap.hashCode()
+        downloadedSongsSnapshot?.takeIf { it.first == snapshotKey }?.let { return@withContext it.second }
+        val displayNamesByUri = displayNamesByUri(copiesMap)
         val (indexedByUri, indexedByPath) = buildIndexedLookup()
         val result = mutableListOf<Song>()
         val seenUris = mutableSetOf<String>()
@@ -2109,6 +2115,7 @@ object Downloads {
                 },
             )
         }
+        downloadedSongsSnapshot = snapshotKey to result
         result
     }
 

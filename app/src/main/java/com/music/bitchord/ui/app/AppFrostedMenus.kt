@@ -335,6 +335,10 @@ internal fun FolderMenuOverlay(
             onDismiss()
             viewModel.refreshLocalLibrary()
         }) else null,
+        onDownloadAll = if (isCacheFolder && folderSongs.isNotEmpty()) ({
+            onDismiss()
+            com.music.bitchord.download.Downloads.enqueueBatch(context, folderSongs, from = null)
+        }) else null,
         onFullRescan = if (isConfiguredLocal) ({
             onDismiss()
             viewModel.forceFullLocalRescan()
@@ -390,6 +394,7 @@ private fun FrostedFolderMenu(
     onCreatePlaylist: (() -> Unit)? = null,
     onImportPlaylist: (() -> Unit)? = null,
     onRefresh: (() -> Unit)?,
+    onDownloadAll: (() -> Unit)? = null,
     onFullRescan: (() -> Unit)? = null,
     onManageFolders: (() -> Unit)? = null,
     onClearLibrary: (() -> Unit)? = null,
@@ -404,7 +409,7 @@ private fun FrostedFolderMenu(
         val hasViewSection = onToggleLocalLayout != null || onToggleViewType != null || onToggleHiResOnly != null
         val hasSortSection = sorts.isNotEmpty()
         val hasActionsSection = onCustomizeCategories != null || onCreatePlaylist != null || onImportPlaylist != null ||
-            onRefresh != null || onFullRescan != null || onManageFolders != null || onClearLibrary != null
+            onRefresh != null || onDownloadAll != null || onFullRescan != null || onManageFolders != null || onClearLibrary != null
         onToggleLocalLayout?.let { toggleLayout ->
             FrostedMenuRow(
                 label = stringResource(if (isHubLayout) R.string.local_switch_to_tabs else R.string.local_switch_to_hub),
@@ -481,6 +486,13 @@ private fun FrostedFolderMenu(
                     label = stringResource(R.string.import_playlist),
                     checked = false,
                     onClick = importFile,
+                )
+            }
+            onDownloadAll?.let { downloadAll ->
+                FrostedMenuRow(
+                    label = stringResource(R.string.download_all_cached),
+                    checked = false,
+                    onClick = downloadAll,
                 )
             }
             onRefresh?.let { refresh ->
