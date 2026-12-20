@@ -59,13 +59,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK_PATH="$(find app/build/outputs/apk/dev/debug -name '*.apk' | head -n 1)"
-          if [ -z "$APK_PATH" ]; then
-            echo "::error::No APK found in app/build/outputs/apk/dev/debug"
+          ARM64_APK="app/build/outputs/apk/dev/debug/app-dev-arm64-v8a-debug.apk"
+          UNIVERSAL_APK="app/build/outputs/apk/dev/debug/app-dev-universal-debug.apk"
+          if [ -f "$ARM64_APK" ]; then
+            echo "path=$ARM64_APK" >> "$GITHUB_OUTPUT"
+            echo "Built APK: $ARM64_APK"
+          elif [ -f "$UNIVERSAL_APK" ]; then
+            echo "path=$UNIVERSAL_APK" >> "$GITHUB_OUTPUT"
+            echo "Built APK: $UNIVERSAL_APK"
+          else
+            echo "::error::No arm64-v8a or universal APK found in app/build/outputs/apk/dev/debug"
+            ls -la app/build/outputs/apk/dev/debug || true
             exit 1
           fi
-          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
-          echo "Built APK: $APK_PATH"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
