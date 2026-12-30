@@ -120,7 +120,7 @@ class PodcastCatalogTest {
                 runBlocking { PodcastCatalog.fetchPodcastEpisodes(server.url("/unavailable").toString()) }
             }
 
-            server.enqueue(MockResponse().setBody("<rss><channel>"))
+            server.enqueue(MockResponse().setBody("<rss><channel></rss>"))
             assertThrows(XmlPullParserException::class.java) {
                 runBlocking { PodcastCatalog.fetchPodcastEpisodes(server.url("/malformed").toString()) }
             }
