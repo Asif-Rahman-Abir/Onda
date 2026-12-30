@@ -75,6 +75,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1164,9 +1165,19 @@ fun TvDiscordDialog(onDismiss: () -> Unit) {
             value = token,
             onValueChange = { token = it },
             placeholder = "Discord Token",
+            visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.tvInitialFocus(),
         )
         Spacer(modifier = Modifier.height(16.dp))
+        TvDialogButton(
+            text = "Save",
+            enabled = token != savedToken,
+            onClick = {
+                AppSettings.setDiscordToken(token)
+                onDismiss()
+            },
+        )
+        Spacer(modifier = Modifier.height(6.dp))
         TvDialogButton(
             text = if (enabled) "Turn Off" else "Turn On",
             enabled = enabled || token.isNotBlank(),

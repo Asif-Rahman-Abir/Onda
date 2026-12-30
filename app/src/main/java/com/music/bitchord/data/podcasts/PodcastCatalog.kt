@@ -347,7 +347,10 @@ object PodcastCatalog {
                 val extension = AUDIO_EXTENSIONS.firstOrNull { name.endsWith(it, ignoreCase = true) }
                     ?: continue
                 val sourceName = name.substringBeforeLast('.')
-                val sourceKey = sourceName.lowercase(Locale.US)
+                val original = obj.optString("original").trim()
+                    .takeIf { it.isNotEmpty() && !obj.isNull("original") }
+                val sourceKey = (original?.substringBeforeLast('.')
+                    ?: sourceName).lowercase(Locale.US)
                 val title = obj.optString("title").trim().ifBlank {
                     sourceName.substringAfterLast('/').replace('_', ' ').trim()
                 }

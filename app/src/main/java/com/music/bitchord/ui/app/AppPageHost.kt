@@ -48,6 +48,7 @@ import com.music.bitchord.data.LocalGroups
 import com.music.bitchord.data.OfflinePlaylists
 import com.music.bitchord.data.PlaylistSnapshotCache
 import com.music.bitchord.data.YtMusicRepository
+import com.music.bitchord.data.flow.FlowRules
 import com.music.bitchord.data.innertube.InnertubeParser
 import com.music.bitchord.data.listentogether.ListenTogether
 import com.music.bitchord.data.model.Account
@@ -434,6 +435,8 @@ private fun AppRoutePage(
 
             var showFlowSave by remember { mutableStateOf(false) }
             var flowSavedIds by remember { mutableStateOf<List<String>?>(null) }
+            var flowHistoryRequested by remember { mutableStateOf(false) }
+            var previousFlowHistory by remember { mutableStateOf<List<Song>?>(null) }
             val favSongs = (libraryState as? UiState.Success)?.data?.likedSongs.orEmpty()
             val favArtistCount = (libraryState as? UiState.Success)?.data?.favoriteArtistCount ?: 0
             val historySongs = (historyState as? UiState.Success)?.data.orEmpty()
@@ -453,11 +456,22 @@ private fun AppRoutePage(
             val genreOf: (String) -> List<String> = remember {
                 { artist -> com.music.bitchord.data.stats.ArtistFacts.genresFor(artist) }
             }
-            LaunchedEffect(seedPool, favArtistCount) {
+            LaunchedEffect(Unit) {
+                if (historyState is UiState.Loading) viewModel.loadHistory()
+                flowHistoryRequested = true
+            }
+            LaunchedEffect(likeStatuses) {
+                com.music.bitchord.data.flow.FlowController.updateLikeStatuses(likeStatuses)
+            }
+            LaunchedEffect(seedPool, favArtistCount, flowHistoryRequested, historyState) {
+                if (!flowHistoryRequested || historyState is UiState.Loading) return@LaunchedEffect
+                val historyChanged = previousFlowHistory != historySongs
+                previousFlowHistory = historySongs
                 com.music.bitchord.data.flow.FlowController.loadOrBuild(
                     pool = seedPool,
                     likeStatuses = likeStatuses,
                     genreOf = genreOf,
+                    forceRebuild = historyChanged,
                     favArtistCount = favArtistCount,
                 )
             }
@@ -1013,6 +1027,7 @@ private fun HomeTabContent(
     exploreLabel: String,
 ) {
     val homeState by viewModel.home.collectAsStateWithLifecycle()
+    val libraryState by viewModel.library.collectAsStateWithLifecycle()
     val hideHomeVideos by AppSettings.hideHomeVideos.collectAsStateWithLifecycle()
     val homeSections by AppSettings.homeSectionOverrides.collectAsStateWithLifecycle()
     val visibleHomeState = remember(homeState, hideHomeVideos, homeSections) {
@@ -1028,6 +1043,11 @@ private fun HomeTabContent(
     val homeRecentlyPlayedLoading by viewModel.homeRecentlyPlayedLoading.collectAsStateWithLifecycle()
     val topPicksLoading by viewModel.topPicksLoading.collectAsStateWithLifecycle()
     val navigator = viewModel.navigator
+    val library = (libraryState as? UiState.Success)?.data
+    val flowUnlocked = FlowRules.isUnlocked(
+        favTrackCount = library?.likedSongs?.size ?: 0,
+        favArtistCount = library?.favoriteArtistCount ?: 0,
+    )
 
     HomeScreen(
         state = visibleHomeState,
@@ -1089,9 +1109,9 @@ private fun HomeTabContent(
             viewModel.onMixesShown()
         },
         flowTitle = stringResource(R.string.flow),
-        onFlowClick = {
-            navigator.push(AppRoute.Flow)
-        },
+        onFlowClick = if (flowUnlocked) {
+            { navigator.push(AppRoute.Flow) }
+        } else null,
         podcastsTitle = stringResource(R.string.podcasts),
         onPodcastsClick = {
             navigator.push(AppRoute.Podcasts)

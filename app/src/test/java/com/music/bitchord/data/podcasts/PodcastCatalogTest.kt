@@ -58,6 +58,31 @@ class PodcastCatalogTest {
     }
 
     @Test
+    fun audiobookDerivativeGroupsWithItsOriginalRecording() {
+        val files = JSONArray()
+            .put(
+                JSONObject()
+                    .put("name", "Disc/chapter-01.flac")
+                    .put("track", "1/1"),
+            )
+            .put(
+                JSONObject()
+                    .put("name", "Disc/chapter-01-128k.mp3")
+                    .put("original", "Disc/chapter-01.flac")
+                    .put("track", "1/1"),
+            )
+
+        val episodes = PodcastCatalog.parseAudiobookFiles("book", "book", files)
+
+        assertEquals(1, episodes.size)
+        assertEquals("book:disc/chapter-01", episodes.single().id)
+        assertEquals(
+            "https://archive.org/download/book/Disc/chapter-01-128k.mp3",
+            episodes.single().audioUrl,
+        )
+    }
+
+    @Test
     fun rssUsesHttpCharsetAndItunesNamespaceUriRegardlessOfPrefix() = runBlocking {
         MockWebServer().use { server ->
             server.start()

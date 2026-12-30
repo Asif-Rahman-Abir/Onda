@@ -105,7 +105,7 @@ fun TvDetailScreen(
         reopen()
     }
 
-    LaunchedEffect(browseId) {
+    LaunchedEffect(browseId, page == null) {
         if (browseId == "local:all" &&
             com.music.bitchord.data.LocalLibraryIndex.songs.value.isEmpty() &&
             !com.music.bitchord.data.LocalLibraryIndex.progress.value.isActive &&

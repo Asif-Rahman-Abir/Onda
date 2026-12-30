@@ -29,6 +29,9 @@ object FlowController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val buildLock = Any()
     private var buildJob: Job? = null
+    private var userRebuildPending = false
+    private var latestLikeStatuses: Map<String, LikeStatus> = emptyMap()
+    private var latestDislikedIds: Set<String> = emptySet()
 
     private val _tracksState = MutableStateFlow<UiState<List<Song>>>(UiState.Loading)
     val tracksState: StateFlow<UiState<List<Song>>> = _tracksState.asStateFlow()
@@ -74,9 +77,14 @@ object FlowController {
         favArtistCount: Int = _status.value.favArtistCount,
     ) {
         updateStatus(pool.favorites.size, favArtistCount)
+        val pendingUserRebuild = synchronized(buildLock) {
+            updateLikeStatusesLocked(likeStatuses)
+            userRebuildPending && buildJob?.isActive == true
+        }
 
-        if (!forceRebuild) {
+        if (!forceRebuild && !pendingUserRebuild) {
             val restoredAgeMs = synchronized(buildLock) {
+                if (userRebuildPending && buildJob?.isActive == true) return@synchronized null
                 val snapshot = FlowStore.readSnapshot() ?: return@synchronized null
                 val (cached, builtAt) = snapshot
                 val ageMs = System.currentTimeMillis() - builtAt
@@ -96,6 +104,7 @@ object FlowController {
                 if (filtered.isNotEmpty() && ageMs < FlowStore.FLOW_TTL_MS) {
                     buildJob?.cancel()
                     buildJob = null
+                    userRebuildPending = false
                     _tracksState.value = UiState.Success(filtered)
                     _isGrowing.value = false
                     _rebuilding.value = false
@@ -122,6 +131,7 @@ object FlowController {
             likeStatuses = likeStatuses,
             genreOf = genreOf,
             silentRefresh = false,
+            userRequestedRebuild = forceRebuild || pendingUserRebuild,
         )
     }
 
@@ -139,6 +149,7 @@ object FlowController {
         favArtistCount: Int = _status.value.favArtistCount,
     ) {
         synchronized(buildLock) {
+            updateLikeStatusesLocked(likeStatuses)
             FlowStore.setMood(mood)
             FlowStore.setDiscovery(discovery)
             FlowStore.setMemory(memory)
@@ -149,6 +160,7 @@ object FlowController {
                 likeStatuses = likeStatuses,
                 genreOf = genreOf,
                 silentRefresh = false,
+                userRequestedRebuild = true,
             )
         }
     }
@@ -176,6 +188,13 @@ object FlowController {
         }
     }
 
+    /** Updates like-status exclusions without rebuilding the mix. */
+    fun updateLikeStatuses(likeStatuses: Map<String, LikeStatus>) {
+        synchronized(buildLock) {
+            updateLikeStatusesLocked(likeStatuses)
+        }
+    }
+
     /** Records a user-initiated skip toward demotion/exclusion in [FlowEngine]. */
     fun recordSkip(videoId: String) {
         FlowStore.recordSkip(videoId)
@@ -186,8 +205,11 @@ object FlowController {
         likeStatuses: Map<String, LikeStatus>,
         genreOf: (String) -> List<String>,
         silentRefresh: Boolean,
+        userRequestedRebuild: Boolean = false,
     ) {
         synchronized(buildLock) {
+            val keepUserRebuildPending =
+                userRequestedRebuild || (userRebuildPending && buildJob?.isActive == true)
             buildJob?.cancel()
             val hasExisting = (_tracksState.value as? UiState.Success)?.data?.isNotEmpty() == true
             if (!silentRefresh) {
@@ -235,7 +257,8 @@ object FlowController {
                             if (preview.isNotEmpty()) {
                                 publishIfCurrent(currentJob) {
                                     val filteredPreview = preview.filterNot {
-                                        it.videoId in FlowStore.bannedIds.value
+                                        it.videoId in FlowStore.bannedIds.value ||
+                                            it.videoId in latestDislikedIds
                                     }
                                     if (filteredPreview.isNotEmpty()) {
                                         _tracksState.value = UiState.Success(filteredPreview)
@@ -262,13 +285,30 @@ object FlowController {
                     synchronized(buildLock) {
                         if (buildJob === currentJob) {
                             val finalTracks = built.filterNot {
-                                it.videoId in FlowStore.bannedIds.value
+                                it.videoId in FlowStore.bannedIds.value ||
+                                    it.videoId in latestDislikedIds
                             }
                             if (finalTracks.isNotEmpty()) {
                                 _tracksState.value = UiState.Success(finalTracks)
                                 FlowStore.saveSnapshot(finalTracks)
-                            } else if (!silentRefresh && (_tracksState.value !is UiState.Success)) {
-                                _tracksState.value = UiState.Success(emptyList())
+                            } else if (!silentRefresh) {
+                                val activeConfig = FlowStore.config
+                                val activeBans = FlowStore.bannedIds.value
+                                val activeSkips = FlowStore.skipCounts.value
+                                val retainedTracks = (_tracksState.value as? UiState.Success)
+                                    ?.data.orEmpty()
+                                    .filterNot {
+                                        FlowEngine.isExcluded(
+                                            candidate = it,
+                                            bannedIds = activeBans,
+                                            likeStatuses = latestLikeStatuses,
+                                            skipCounts = activeSkips,
+                                            tuner = activeConfig.tuner,
+                                            genreOf = genreOf,
+                                        )
+                                    }
+                                _tracksState.value = UiState.Success(retainedTracks)
+                                if (retainedTracks.isNotEmpty()) FlowStore.saveSnapshot(retainedTracks)
                             }
                         }
                     }
@@ -288,6 +328,7 @@ object FlowController {
                 } finally {
                     synchronized(buildLock) {
                         if (buildJob === currentJob) {
+                            userRebuildPending = false
                             _isGrowing.value = false
                             _rebuilding.value = false
                         }
@@ -295,7 +336,30 @@ object FlowController {
                 }
             }
             buildJob = job
+            userRebuildPending = keepUserRebuildPending
             job.start()
+        }
+    }
+
+    private fun updateLikeStatusesLocked(likeStatuses: Map<String, LikeStatus>) {
+        latestLikeStatuses = likeStatuses
+        setDislikedIdsLocked(
+            likeStatuses.filterValues { it == LikeStatus.DISLIKE }.keys,
+        )
+    }
+
+    private fun setDislikedIdsLocked(dislikedIds: Set<String>) {
+        val nextDislikedIds = dislikedIds.toSet()
+        if (nextDislikedIds == latestDislikedIds) return
+        latestDislikedIds = nextDislikedIds
+        latestLikeStatuses = latestLikeStatuses.filterValues { it != LikeStatus.DISLIKE } +
+            nextDislikedIds.associateWith { LikeStatus.DISLIKE }
+
+        val current = (_tracksState.value as? UiState.Success)?.data ?: return
+        val filtered = current.filterNot { it.videoId in nextDislikedIds }
+        if (filtered.size != current.size) {
+            _tracksState.value = UiState.Success(filtered)
+            if (filtered.isNotEmpty()) FlowStore.saveSnapshot(filtered)
         }
     }
 

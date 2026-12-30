@@ -86,14 +86,17 @@ jobs:
       - name: Resolve release tag and version metadata
         id: meta
         shell: bash
+        env:
+          RELEASE_TAG_INPUT: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE_INPUT: ${{ github.event.release.prerelease }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
-            PRERELEASE="${{ github.event.release.prerelease }}"
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            TAG="$RELEASE_TAG_INPUT"
+            PRERELEASE="$RELEASE_PRERELEASE_INPUT"
           elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
-            PRERELEASE="false"
           else
             VERSION="$(sed -nE 's/.*bitchordVersionName.*= *"([^"]+)".*/\1/p' build.gradle.kts | head -n 1)"
             if [ -n "$VERSION" ]; then
@@ -101,12 +104,70 @@ jobs:
             else
               TAG="build-${GITHUB_SHA::7}"
             fi
-            PRERELEASE="false"
           fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
-          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+
+          if [ "$GITHUB_EVENT_NAME" != "release" ]; then
+            encoded_tag="$(jq -rn --arg tag "$TAG" '$tag | @uri')"
+            release_response=""
+            if release_response="$(gh api --include "repos/${GITHUB_REPOSITORY}/releases/tags/${encoded_tag}" 2>&1)"; then
+              release_api_status=0
+            else
+              release_api_status=$?
+            fi
+            http_status="$(printf '%s\n' "$release_response" |
+              sed -nE 's#^HTTP/[^ ]+ ([0-9]{3}).*#\1#p' | tail -n 1)"
+            case "$http_status" in
+              200)
+                release_json="$(printf '%s\n' "$release_response" | awk '{
+                  sub(/\r$/, "")
+                  if (body) print
+                  else if ($0 == "") body = 1
+                }')"
+                PRERELEASE="$(printf '%s\n' "$release_json" |
+                  jq -er '.prerelease | select(type == "boolean") | tostring')"
+                ;;
+              404)
+                PRERELEASE="false"
+                ;;
+              *)
+                echo "::error::Unable to determine the existing release status (HTTP ${http_status:-unknown}, gh exit ${release_api_status})"
+                exit 1
+                ;;
+            esac
+          fi
+
+          SAFE_TAG="$(printf '%s' "$TAG" | LC_ALL=C sed -E 's/[^A-Za-z0-9._-]+/_/g')"
+          if [ -z "$SAFE_TAG" ]; then
+            echo "::error::Resolved release tag has no filename-safe characters"
+            exit 1
+          fi
+          printf 'tag=%s\n' "$TAG" >> "$GITHUB_OUTPUT"
+          printf 'safe_tag=%s\n' "$SAFE_TAG" >> "$GITHUB_OUTPUT"
+          printf 'prerelease=%s\n' "$PRERELEASE" >> "$GITHUB_OUTPUT"
+          printf 'RELEASE_TAG_SAFE=%s\n' "$SAFE_TAG" >> "$GITHUB_ENV"
           echo "Resolved release tag: $TAG (prerelease=$PRERELEASE)"
+
+      - name: Verify release tag commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          tag_refs="$(git ls-remote --tags origin \
+            "refs/tags/${RELEASE_TAG}" \
+            "refs/tags/${RELEASE_TAG}^{}")"
+          tag_commit=""
+          while IFS=$'\t' read -r sha ref; do
+            if [ "$ref" = "refs/tags/${RELEASE_TAG}^{}" ]; then
+              tag_commit="$sha"
+            elif [ "$ref" = "refs/tags/${RELEASE_TAG}" ] && [ -z "$tag_commit" ]; then
+              tag_commit="$sha"
+            fi
+          done <<< "$tag_refs"
+          if [ -n "$tag_commit" ] && [ "$tag_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::Release tag ${RELEASE_TAG} points to ${tag_commit}, not this build commit ${GITHUB_SHA}"
+            exit 1
+          fi
 
       - name: Configure local properties and release signing
         id: signing
@@ -205,7 +266,7 @@ jobs:
             esac
             unsigned_tag=""
             if [ "$SIGNED" != "true" ]; then unsigned_tag="-unsigned"; fi
-            target="release-assets/ReChord-${RELEASE_TAG}${suffix}${unsigned_tag}.apk"
+            target="release-assets/ReChord-${RELEASE_TAG_SAFE}${suffix}${unsigned_tag}.apk"
             if [ -e "$target" ]; then
               echo "::error::Duplicate mobile APK asset: $target"
               exit 1
@@ -241,7 +302,7 @@ jobs:
             esac
             unsigned_tag=""
             if [ "$SIGNED" != "true" ]; then unsigned_tag="-unsigned"; fi
-            tv_target="release-assets/ReChordTV-${RELEASE_TAG}${tv_suffix}${unsigned_tag}.apk"
+            tv_target="release-assets/ReChordTV-${RELEASE_TAG_SAFE}${tv_suffix}${unsigned_tag}.apk"
             if [ -e "$tv_target" ]; then
               echo "::error::Duplicate TV APK asset: $tv_target"
               exit 1
@@ -256,7 +317,7 @@ jobs:
       - name: Upload release APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: rechord-${{ steps.meta.outputs.tag }}-mobile-tv-release
+          name: rechord-${{ steps.meta.outputs.safe_tag }}-mobile-tv-release
           path: release-assets/*
           if-no-files-found: error
           compression-level: 0
@@ -267,5 +328,6 @@ jobs:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ReChord ${{ steps.meta.outputs.tag }}
           prerelease: ${{ steps.meta.outputs.prerelease }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: release-assets/*

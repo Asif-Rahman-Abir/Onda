@@ -24,7 +24,7 @@ Delegate Gradle/CI to `flash_lite` (`gradle-ci-scout`) with `--console=plain --q
 - **Graphify Index:** Keep `graphify-out/` synced to `HEAD` (check `graph_stats`; run `graphify update .` when behind `HEAD`, after pulls/merges, or after commits) and query `graphify-local` (`affected`, `query_graph`, `import_cycles`) before every `/plan` and Gap Audit so no cross-module callers are missed. Never stage/commit `graphify-out/`.
 - **No Attribution & Clean Naming:** Never add AI author/co-author trailers to commits or PRs. Never mention `BitChord`/`bitchord` (any case) in Git branches, commits, or PR titles—credits stay in `README.md`, `NOTICE`, and `docs/UPSTREAM-SYNC-POLICY.md`.
 - **Context Hygiene:** Recommend `/compact` after verified milestones, 2+ UI screenshots, or ~15 turns / ~150k tokens.
-- **Action Logs (`action-logs/`):** Log every agent action (audits, findings, edits, builds, tests, emulator checks, and decisions) in the `action-logs/` folder as timestamped Markdown files so future agents have full context of what was done, why, and what remains.
+- **Action Logs (`action-logs/`):** Log actions for authorized work (audits, findings, edits, builds, tests, emulator checks, and decisions) in the `action-logs/` folder as timestamped Markdown files so future agents have full context of what was done, why, and what remains. Read-only inspections and findings before user approval are exempt.
 
 ## Hard Guardrails
 - **Giant Files:** Never read `NowPlayingScreen.kt`, `MainActivity.kt`, or `SettingsSheet.kt` in full; use outlines or targeted ranges.
