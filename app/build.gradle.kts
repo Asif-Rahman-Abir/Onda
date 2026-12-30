@@ -483,6 +483,9 @@ dependencies {
     // Android's org.json is a stub in JVM unit tests, so stored playlist JSON
     // would read back as empty instead of exercising the real parser.
     testImplementation("org.json:json:20240303")
+    // Android's XmlPullParserFactory is a stub in JVM unit tests; xpp3 backs
+    // RSS parsing tests with a real namespace-aware pull parser.
+    testImplementation("xpp3:xpp3:1.1.4c")
     // A real HTTP server for the addon tests. The addon protocol is entirely
     // "what does this app send, and what does it do with what comes back", and
     // a hand-rolled fake of the client would be a test of the fake. Pinned to
