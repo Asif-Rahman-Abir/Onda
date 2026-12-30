@@ -104,3 +104,8 @@ All 4 read-only audit workers completed:
 - Triggers automatically on `release` (`published`), `push` tags (`v*`), and `workflow_dispatch`.
 - Configures release signing automatically when `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_PASSWORD`, and `RELEASE_KEY_ALIAS` secrets exist (verifying both mobile and TV APKs with `apksigner`), and falls back to clearly named `-unsigned.apk` assets if secrets are missing.
 - Generates `SHA256SUMS.txt`, uploads all assets as workflow artifacts, and publishes/attaches them automatically to the GitHub Release via `softprops/action-gh-release@v2`.
+
+### 2026-12-30 18:01 +06:00 — Fix `:app:compileDevDebugUnitTestKotlin` failure
+- CI passed `:shared:jvmTest`, `:sharedUi:jvmTest`, `:app:compileDevDebugKotlin`, `:tv:compileDevDebugKotlin`, and `:tv:testDevDebugUnitTest`.
+- Only failure: `app/src/test/java/com/music/bitchord/data/podcasts/PodcastCatalogTest.kt` imported `kotlin.test.{assertEquals, assertFailsWith, assertTrue}`, which is not on `:app`'s test classpath (uses JUnit 4 `org.junit.Assert.*`).
+- Replaced with `org.junit.Assert.{assertEquals, assertThrows, assertTrue}` and updated `assertFailsWith<T>` to `assertThrows(T::class.java)`.
