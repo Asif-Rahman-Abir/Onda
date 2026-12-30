@@ -6,13 +6,13 @@ import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.xmlpull.v1.XmlPullParserException
 import java.io.IOException
 import java.nio.charset.Charset
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 class PodcastCatalogTest {
 
@@ -116,12 +116,12 @@ class PodcastCatalogTest {
         MockWebServer().use { server ->
             server.start()
             server.enqueue(MockResponse().setResponseCode(503))
-            assertFailsWith<IOException> {
+            assertThrows(IOException::class.java) {
                 runBlocking { PodcastCatalog.fetchPodcastEpisodes(server.url("/unavailable").toString()) }
             }
 
             server.enqueue(MockResponse().setBody("<rss><channel>"))
-            assertFailsWith<XmlPullParserException> {
+            assertThrows(XmlPullParserException::class.java) {
                 runBlocking { PodcastCatalog.fetchPodcastEpisodes(server.url("/malformed").toString()) }
             }
         }
