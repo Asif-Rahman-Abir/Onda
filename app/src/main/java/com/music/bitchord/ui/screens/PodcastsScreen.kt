@@ -59,7 +59,9 @@ import com.music.bitchord.data.podcasts.PodcastCatalog
 import com.music.bitchord.data.podcasts.PodcastEpisode
 import com.music.bitchord.data.podcasts.PodcastShow
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -141,29 +143,39 @@ fun PodcastsScreen(
 
     fun loadDetail(selection: PodcastDetailSelection) {
         detailJob?.cancel()
+        detailJob = null
         detailEpisodes = emptyList()
         detailError = null
         detailLoading = true
-        detailJob = scope.launch {
+        val request = scope.launch(start = CoroutineStart.LAZY) {
+            val requestJob = checkNotNull(currentCoroutineContext()[Job])
             try {
                 val items = if (selection.isPodcast) {
                     PodcastCatalog.fetchPodcastEpisodes(selection.feedOrIdentifier)
                 } else {
                     PodcastCatalog.fetchAudiobookChapters(selection.feedOrIdentifier)
                 }
-                detailEpisodes = items
+                if (detailJob === requestJob) {
+                    detailEpisodes = items
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                detailError = if (selection.isPodcast) {
-                    "Couldn't load episodes. Check your connection and retry."
-                } else {
-                    "Couldn't load chapters. Check your connection and retry."
+                if (detailJob === requestJob) {
+                    detailError = if (selection.isPodcast) {
+                        "Couldn't load episodes. Check your connection and retry."
+                    } else {
+                        "Couldn't load chapters. Check your connection and retry."
+                    }
                 }
             } finally {
-                detailLoading = false
+                if (detailJob === requestJob) {
+                    detailLoading = false
+                }
             }
         }
+        detailJob = request
+        request.start()
     }
 
     fun openDetail(selection: PodcastDetailSelection) {
@@ -173,6 +185,7 @@ fun PodcastsScreen(
 
     fun dismissDetail() {
         detailJob?.cancel()
+        detailJob = null
         selectedDetail = null
         detailLoading = false
         detailError = null

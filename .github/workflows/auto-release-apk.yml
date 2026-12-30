@@ -1,8 +1,9 @@
-name: Auto Build & Publish Release APK
+name: Build & Publish Mobile + TV Release
 
 on:
+  release:
+    types: [published]
   push:
-    branches: [main, develop]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -10,13 +11,14 @@ permissions:
   contents: write
 
 concurrency:
-  group: onda-auto-release-${{ github.ref }}
-  cancel-in-progress: true
+  group: onda-release-${{ github.event.release.tag_name || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   build-and-release:
+    name: Build & Publish Release APKs (Mobile + TV)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout repository
@@ -30,6 +32,22 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache mobile native C++ build outputs
+        uses: actions/cache@v4
+        with:
+          path: app/.cxx
+          key: release-app-cxx-${{ hashFiles('app/src/main/cpp/**', 'native/**', 'app/build.gradle.kts') }}
+          restore-keys: |
+            release-app-cxx-
+
+      - name: Cache TV native C++ build outputs
+        uses: actions/cache@v4
+        with:
+          path: tv/.cxx
+          key: release-tv-cxx-${{ hashFiles('app/src/main/cpp/**', 'native/**', 'tv/build.gradle.kts') }}
+          restore-keys: |
+            release-tv-cxx-
 
       - name: Verify Android NDK
         shell: bash
@@ -49,57 +67,205 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(command -v sdkmanager || true)"
           fi
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "ndk;$NDK_VERSION"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found"
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "ndk;$NDK_VERSION" &&
+               [ -x "$SDK_ROOT/ndk/$NDK_VERSION/ndk-build" ]; then
+              echo "NDK verified: $NDK_VERSION"
+              exit 0
+            fi
+            rm -rf "$SDK_ROOT/ndk/$NDK_VERSION"
+            if [ "$attempt" -lt 3 ]; then sleep 10; fi
+          done
+          echo "::error::NDK installation failed after three attempts"
+          exit 1
 
-      - name: Build APK
-        run: ./gradlew :app:assembleDevDebug "-Pbitchord.bundleWear=false" --console=plain --no-daemon
-
-      - name: Locate built APK
-        id: apk
+      - name: Resolve release tag and version metadata
+        id: meta
         shell: bash
         run: |
           set -euo pipefail
-          ARM64_APK="app/build/outputs/apk/dev/debug/app-dev-arm64-v8a-debug.apk"
-          UNIVERSAL_APK="app/build/outputs/apk/dev/debug/app-dev-universal-debug.apk"
-          if [ -f "$ARM64_APK" ]; then
-            echo "path=$ARM64_APK" >> "$GITHUB_OUTPUT"
-            echo "Built APK: $ARM64_APK"
-          elif [ -f "$UNIVERSAL_APK" ]; then
-            echo "path=$UNIVERSAL_APK" >> "$GITHUB_OUTPUT"
-            echo "Built APK: $UNIVERSAL_APK"
-          else
-            echo "::error::No arm64-v8a or universal APK found in app/build/outputs/apk/dev/debug"
-            ls -la app/build/outputs/apk/dev/debug || true
-            exit 1
-          fi
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: onda-debug-apk
-          path: ${{ steps.apk.outputs.path }}
-          if-no-files-found: error
-
-      - name: Compute release tag
-        id: tag
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+          if [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+            PRERELEASE="${{ github.event.release.prerelease }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
             PRERELEASE="false"
           else
-            SHORT_SHA="${GITHUB_SHA::7}"
-            TAG="build-${SHORT_SHA}"
-            PRERELEASE="true"
+            VERSION="$(sed -nE 's/.*bitchordVersionName.*= *"([^"]+)".*/\1/p' build.gradle.kts | head -n 1)"
+            if [ -n "$VERSION" ]; then
+              TAG="v${VERSION}"
+            else
+              TAG="build-${GITHUB_SHA::7}"
+            fi
+            PRERELEASE="false"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "Resolved release tag: $TAG (prerelease=$PRERELEASE)"
 
-      - name: Publish GitHub Release
+      - name: Configure local properties and release signing
+        id: signing
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          LISTEN_TOGETHER_SERVER: ${{ secrets.LISTEN_TOGETHER_SERVER }}
+        run: |
+          set -euo pipefail
+          : > local.properties
+          if [ -n "$LASTFM_API_KEY" ] || [ -n "$LASTFM_SECRET" ]; then
+            printf 'LASTFM_API_KEY=%s\nLASTFM_SECRET=%s\n' \
+              "$LASTFM_API_KEY" "$LASTFM_SECRET" >> local.properties
+          fi
+          if [ -n "$LISTEN_TOGETHER_SERVER" ]; then
+            printf 'LISTEN_TOGETHER_SERVER=%s\n' "$LISTEN_TOGETHER_SERVER" >> local.properties
+          fi
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] &&
+             [ -n "$RELEASE_STORE_PASSWORD" ] &&
+             [ -n "$RELEASE_KEY_PASSWORD" ] &&
+             [ -n "$RELEASE_KEY_ALIAS" ]; then
+            umask 077
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > bitchord-release.p12
+            test -s bitchord-release.p12
+            keytool -list -storetype PKCS12 -keystore bitchord-release.p12 \
+              -storepass "$RELEASE_STORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" >/dev/null
+            printf 'storeFile=bitchord-release.p12\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$RELEASE_STORE_PASSWORD" "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD" > keystore.properties
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Configured release signing certificate."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets missing; building unsigned release APKs."
+          fi
+
+      - name: Build release APKs (Mobile + TV)
+        env:
+          STATS_API_URL: ${{ vars.STATS_API_URL }}
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleProdRelease :tv:assembleProdRelease \
+            "-Pbitchord.bundleWear=false" \
+            --build-cache --parallel --max-workers=4 --console=plain --no-daemon
+
+      - name: Collect and verify APKs
+        shell: bash
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          TOOLS="$SDK_ROOT/build-tools/$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n1)"
+          EXPECTED_DIGEST=""
+          if [ "$SIGNED" = "true" ]; then
+            EXPECTED_DIGEST="$(keytool -exportcert -storetype PKCS12 -keystore bitchord-release.p12 \
+              -storepass "$RELEASE_STORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" 2>/dev/null |
+              sha256sum | awk '{print $1}')"
+          fi
+
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          shopt -s nullglob
+          mobile_apks=(app/build/outputs/apk/prod/release/*.apk)
+          if [ "${#mobile_apks[@]}" -eq 0 ]; then
+            echo "::error::No mobile release APK found in app/build/outputs/apk/prod/release"
+            ls -la app/build/outputs/apk/prod/release || true
+            exit 1
+          fi
+          for apk in "${mobile_apks[@]}"; do
+            if [ "$SIGNED" = "true" ]; then
+              "$TOOLS/apksigner" verify --verbose "$apk"
+              signer="$("$TOOLS/apksigner" verify --print-certs "$apk" |
+                sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+)[[:space:]]*$/\1/p' |
+                head -n1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+              if [ "$signer" != "$EXPECTED_DIGEST" ]; then
+                echo "::error::Mobile signing mismatch: $apk"
+                exit 1
+              fi
+            fi
+            name="$(basename "$apk")"
+            case "$name" in
+              *arm64-v8a*) suffix="_arm64-v8a" ;;
+              *armeabi-v7a*) suffix="_armeabi-v7a" ;;
+              *x86_64*) suffix="_x86_64" ;;
+              *x86*) suffix="_x86" ;;
+              *) suffix="" ;;
+            esac
+            unsigned_tag=""
+            if [ "$SIGNED" != "true" ]; then unsigned_tag="-unsigned"; fi
+            target="release-assets/ReChord-${RELEASE_TAG}${suffix}${unsigned_tag}.apk"
+            if [ -e "$target" ]; then
+              echo "::error::Duplicate mobile APK asset: $target"
+              exit 1
+            fi
+            cp "$apk" "$target"
+            echo "Collected: $target"
+          done
+
+          tv_apks=(tv/build/outputs/apk/prod/release/*.apk)
+          if [ "${#tv_apks[@]}" -eq 0 ]; then
+            echo "::error::No TV release APK found in tv/build/outputs/apk/prod/release"
+            ls -la tv/build/outputs/apk/prod/release || true
+            exit 1
+          fi
+          for tv_apk in "${tv_apks[@]}"; do
+            if [ "$SIGNED" = "true" ]; then
+              "$TOOLS/apksigner" verify --verbose "$tv_apk"
+              tv_signer="$("$TOOLS/apksigner" verify --print-certs "$tv_apk" |
+                sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]:]+)[[:space:]]*$/\1/p' |
+                head -n1 | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+              if [ "$tv_signer" != "$EXPECTED_DIGEST" ]; then
+                echo "::error::TV signing mismatch: $tv_apk"
+                exit 1
+              fi
+            fi
+            tv_name="$(basename "$tv_apk")"
+            case "$tv_name" in
+              *arm64-v8a*) tv_suffix="_arm64-v8a" ;;
+              *armeabi-v7a*) tv_suffix="_armeabi-v7a" ;;
+              *x86_64*) tv_suffix="_x86_64" ;;
+              *x86*) tv_suffix="_x86" ;;
+              *) tv_suffix="" ;;
+            esac
+            unsigned_tag=""
+            if [ "$SIGNED" != "true" ]; then unsigned_tag="-unsigned"; fi
+            tv_target="release-assets/ReChordTV-${RELEASE_TAG}${tv_suffix}${unsigned_tag}.apk"
+            if [ -e "$tv_target" ]; then
+              echo "::error::Duplicate TV APK asset: $tv_target"
+              exit 1
+            fi
+            cp "$tv_apk" "$tv_target"
+            echo "Collected: $tv_target"
+          done
+
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Upload release APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rechord-${{ steps.meta.outputs.tag }}-mobile-tv-release
+          path: release-assets/*
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Publish release assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          name: Onda ${{ steps.tag.outputs.tag }}
-          prerelease: ${{ steps.tag.outputs.prerelease }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ReChord ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
           generate_release_notes: true
-          files: ${{ steps.apk.outputs.path }}
+          files: release-assets/*

@@ -433,8 +433,9 @@ private fun AppRoutePage(
             val likeStatuses by viewModel.likeStatuses.collectAsStateWithLifecycle()
 
             var showFlowSave by remember { mutableStateOf(false) }
-            var flowSaved by remember { mutableStateOf(false) }
+            var flowSavedIds by remember { mutableStateOf<List<String>?>(null) }
             val favSongs = (libraryState as? UiState.Success)?.data?.likedSongs.orEmpty()
+            val favArtistCount = (libraryState as? UiState.Success)?.data?.favoriteArtistCount ?: 0
             val historySongs = (historyState as? UiState.Success)?.data.orEmpty()
             val quickPickSongs = remember(homeState) {
                 (homeState as? UiState.Success)?.data
@@ -452,15 +453,17 @@ private fun AppRoutePage(
             val genreOf: (String) -> List<String> = remember {
                 { artist -> com.music.bitchord.data.stats.ArtistFacts.genresFor(artist) }
             }
-            LaunchedEffect(seedPool) {
+            LaunchedEffect(seedPool, favArtistCount) {
                 com.music.bitchord.data.flow.FlowController.loadOrBuild(
                     pool = seedPool,
                     likeStatuses = likeStatuses,
                     genreOf = genreOf,
+                    favArtistCount = favArtistCount,
                 )
             }
             val flowLabel = stringResource(R.string.flow)
             val flowSongs = (flowTracksState as? UiState.Success)?.data.orEmpty()
+            val flowSongIds = flowSongs.map { it.videoId }
             val currentLiked = player.song?.let {
                 likeStatuses[it.videoId] == com.music.bitchord.data.model.LikeStatus.LIKE
             } ?: false
@@ -471,7 +474,7 @@ private fun AppRoutePage(
                 tuner = flowTuner,
                 status = flowStatus,
                 bannedIds = flowBannedIds,
-                isSaved = flowSaved,
+                isSaved = flowSavedIds == flowSongIds,
                 isGrowing = flowIsGrowing,
                 rebuilding = flowRebuilding,
                 listState = flowListState,
@@ -489,12 +492,12 @@ private fun AppRoutePage(
                     if (flowSongs.isNotEmpty()) showFlowSave = true
                 },
                 onNewMix = {
-                    flowSaved = false
                     com.music.bitchord.data.flow.FlowController.loadOrBuild(
                         pool = seedPool,
                         likeStatuses = likeStatuses,
                         genreOf = genreOf,
                         forceRebuild = true,
+                        favArtistCount = favArtistCount,
                     )
                 },
                 onToggleLike = {
@@ -502,7 +505,6 @@ private fun AppRoutePage(
                 },
                 currentLiked = currentLiked,
                 onApply = { mood, discovery, memory, excluded ->
-                    flowSaved = false
                     com.music.bitchord.data.flow.FlowController.apply(
                         mood = mood,
                         discovery = discovery,
@@ -511,6 +513,7 @@ private fun AppRoutePage(
                         pool = seedPool,
                         likeStatuses = likeStatuses,
                         genreOf = genreOf,
+                        favArtistCount = favArtistCount,
                     )
                 },
                 onUnban = com.music.bitchord.data.flow.FlowController::unban,
@@ -523,6 +526,7 @@ private fun AppRoutePage(
                         likeStatuses = likeStatuses,
                         genreOf = genreOf,
                         forceRebuild = true,
+                        favArtistCount = favArtistCount,
                     )
                 },
                 contentPadding = listPadding,
@@ -535,12 +539,13 @@ private fun AppRoutePage(
                     onDismiss = { showFlowSave = false },
                     onConfirm = { name ->
                         showFlowSave = false
+                        val savedIds = flowSongIds
                         viewModel.createPlaylistWithVideoIds(
                             title = name,
                             privacy = com.music.bitchord.data.model.PlaylistPrivacy.PRIVATE,
-                            videoIds = flowSongs.map { it.videoId },
+                            videoIds = savedIds,
                             songs = flowSongs,
-                            onResult = { _, _, _ -> flowSaved = true },
+                            onResult = { _, _, _ -> flowSavedIds = savedIds },
                         )
                     },
                 )

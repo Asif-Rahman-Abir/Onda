@@ -2,13 +2,16 @@ package com.music.bitchord.data.podcasts
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
-import java.io.StringReader
+import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.nio.charset.Charset
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -17,6 +20,10 @@ import java.util.Locale
  * from the Internet Archive. No API key required.
  */
 object PodcastCatalog {
+
+    private const val ARCHIVE_BASE_URL = "https://archive.org"
+    private const val RSS_NAMESPACE = "http://purl.org/rss/1.0/"
+    private const val ITUNES_NAMESPACE = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 
     private val AUDIO_EXTENSIONS = listOf(".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac")
     private val PUB_DATE_PATTERNS = listOf(
@@ -30,140 +37,103 @@ object PodcastCatalog {
         withContext(Dispatchers.IO) {
             val term = query.trim()
             if (term.isEmpty() || limit <= 0) return@withContext emptyList()
-            runCatching {
-                val encoded = URLEncoder.encode(term, "UTF-8")
-                val url = "https://itunes.apple.com/search?media=podcast&term=$encoded&limit=$limit"
-                val body = httpGet(url) ?: return@runCatching emptyList()
-                val results = JSONObject(body).optJSONArray("results") ?: return@runCatching emptyList()
-                buildList {
-                    for (i in 0 until results.length()) {
-                        val obj = results.optJSONObject(i) ?: continue
-                        val feedUrl = obj.optString("feedUrl")
-                        if (feedUrl.isBlank()) continue
-                        add(
-                            PodcastShow(
-                                id = obj.optLong("collectionId").toString(),
-                                title = obj.optString("collectionName"),
-                                author = obj.optString("artistName"),
-                                feedUrl = feedUrl,
-                                artworkUrl = obj.optString("artworkUrl600").ifBlank {
-                                    obj.optString("artworkUrl100").ifBlank { null }
-                                },
-                                genre = obj.optString("primaryGenreName").ifBlank { null },
-                                episodeCount = obj.optInt("trackCount", 0),
-                            ),
-                        )
-                    }
+            val encoded = URLEncoder.encode(term, "UTF-8")
+            val url = "https://itunes.apple.com/search?media=podcast&term=$encoded&limit=$limit"
+            val body = responseBody(httpGet(url))
+            val results = JSONObject(body).getJSONArray("results")
+            buildList {
+                for (i in 0 until results.length()) {
+                    val obj = results.optJSONObject(i) ?: continue
+                    val feedUrl = obj.optString("feedUrl")
+                    if (feedUrl.isBlank()) continue
+                    add(
+                        PodcastShow(
+                            id = obj.optLong("collectionId").toString(),
+                            title = obj.optString("collectionName"),
+                            author = obj.optString("artistName"),
+                            feedUrl = feedUrl,
+                            artworkUrl = obj.optString("artworkUrl600").ifBlank {
+                                obj.optString("artworkUrl100").ifBlank { null }
+                            },
+                            genre = obj.optString("primaryGenreName").ifBlank { null },
+                            episodeCount = obj.optInt("trackCount", 0),
+                        ),
+                    )
                 }
-            }.getOrDefault(emptyList())
+            }
         }
 
     suspend fun searchAudiobooks(query: String, limit: Int = 25): List<AudiobookItem> =
         withContext(Dispatchers.IO) {
             val term = query.trim()
             if (term.isEmpty() || limit <= 0) return@withContext emptyList()
-            runCatching {
-                val encoded = URLEncoder.encode("collection:(librivoxaudio) AND ($term)", "UTF-8")
-                val url = "https://archive.org/advancedsearch.php?q=$encoded" +
-                    "&fl[]=identifier,title,creator,description&rows=$limit&output=json"
-                val body = httpGet(url) ?: return@runCatching emptyList()
-                val docs = JSONObject(body)
-                    .optJSONObject("response")
-                    ?.optJSONArray("docs") ?: return@runCatching emptyList()
-                buildList {
-                    for (i in 0 until docs.length()) {
-                        val obj = docs.optJSONObject(i) ?: continue
-                        val id = obj.optString("identifier")
-                        if (id.isBlank()) continue
-                        add(
-                            AudiobookItem(
-                                identifier = id,
-                                title = obj.optString("title"),
-                                author = obj.optString("creator").ifBlank { "Unknown" },
-                                description = obj.optString("description"),
-                                artworkUrl = "https://archive.org/services/img/$id",
-                            ),
-                        )
-                    }
+            val encoded = URLEncoder.encode("collection:(librivoxaudio) AND ($term)", "UTF-8")
+            val url = "$ARCHIVE_BASE_URL/advancedsearch.php?q=$encoded" +
+                "&fl[]=identifier,title,creator,description&rows=$limit&output=json"
+            val body = responseBody(httpGet(url))
+            val docs = JSONObject(body).getJSONObject("response").getJSONArray("docs")
+            buildList {
+                for (i in 0 until docs.length()) {
+                    val obj = docs.optJSONObject(i) ?: continue
+                    val id = obj.optString("identifier")
+                    if (id.isBlank()) continue
+                    add(
+                        AudiobookItem(
+                            identifier = id,
+                            title = obj.optString("title"),
+                            author = obj.optString("creator").ifBlank { "Unknown" },
+                            description = obj.optString("description"),
+                            artworkUrl = "$ARCHIVE_BASE_URL/services/img/$id",
+                        ),
+                    )
                 }
-            }.getOrDefault(emptyList())
+            }
         }
 
     /**
      * Fetches and parses playable audio episodes from a podcast RSS feed.
-     * Returns an empty list on network, HTTP, or XML parse errors.
+     * Returns an empty list for a valid feed with no playable episodes.
+     * Network, HTTP, and XML parse errors propagate to the caller.
      */
     suspend fun fetchPodcastEpisodes(feedUrl: String, limit: Int = 30): List<PodcastEpisode> =
         withContext(Dispatchers.IO) {
             val url = feedUrl.trim()
             if (url.isEmpty() || limit <= 0) return@withContext emptyList()
-            runCatching {
-                val xml = httpGet(url) ?: return@runCatching emptyList()
-                parseRssEpisodes(feedUrl = url, xml = xml, limit = limit)
-            }.getOrDefault(emptyList())
+            val response = httpGet(url) ?: throw IOException("Request failed")
+            parseRssEpisodes(
+                feedUrl = url,
+                xml = response.body,
+                charset = httpCharset(response.contentType),
+                limit = limit,
+            )
         }
 
     /**
-     * Fetches playable MP3 chapters for an Internet Archive audiobook identifier.
-     * Returns an empty list on network, HTTP, or JSON parse errors.
+     * Fetches playable audio chapters for an Internet Archive audiobook identifier.
+     * Returns an empty list for a valid response with no playable audio files.
+     * Network, HTTP, and JSON parse errors propagate to the caller.
      */
     suspend fun fetchAudiobookChapters(identifier: String): List<PodcastEpisode> =
         withContext(Dispatchers.IO) {
             val id = identifier.trim()
             if (id.isEmpty()) return@withContext emptyList()
-            runCatching {
-                val encodedId = encodePathSegment(id)
-                val body = httpGet("https://archive.org/metadata/$encodedId")
-                    ?: return@runCatching emptyList()
-                val files = JSONObject(body).optJSONArray("files")
-                    ?: return@runCatching emptyList()
-                val artworkUrl = "https://archive.org/services/img/$encodedId"
-
-                data class RawChapter(val order: Int, val name: String, val episode: PodcastEpisode)
-
-                val chapters = buildList {
-                    for (i in 0 until files.length()) {
-                        val obj = files.optJSONObject(i) ?: continue
-                        val name = obj.optString("name").trim()
-                        if (name.isEmpty() || !name.endsWith(".mp3", ignoreCase = true)) continue
-                        val title = obj.optString("title").trim().ifBlank {
-                            name.substringAfterLast('/')
-                                .removeSuffix(".mp3")
-                                .removeSuffix(".MP3")
-                                .replace('_', ' ')
-                                .trim()
-                        }
-                        val audioUrl = "https://archive.org/download/$encodedId/${encodePath(name)}"
-                        val durationMs = parseDurationMs(obj.optString("length"))
-                        val order = parseTrackOrder(obj.optString("track"))
-                        add(
-                            RawChapter(
-                                order = order,
-                                name = name,
-                                episode = PodcastEpisode(
-                                    id = "$id:$name",
-                                    showId = id,
-                                    title = title.ifBlank { name },
-                                    audioUrl = audioUrl,
-                                    durationMs = durationMs,
-                                    artworkUrl = artworkUrl,
-                                ),
-                            ),
-                        )
-                    }
-                }
-                chapters.sortedWith(compareBy<RawChapter>({ it.order }, { it.name }))
-                    .map { it.episode }
-                    .distinctBy { it.id }
-            }.getOrDefault(emptyList())
+            val encodedId = encodePathSegment(id)
+            val body = responseBody(httpGet("$ARCHIVE_BASE_URL/metadata/$encodedId"))
+            val files = JSONObject(body).getJSONArray("files")
+            parseAudiobookFiles(id, encodedId, files)
         }
 
-    private fun parseRssEpisodes(feedUrl: String, xml: String, limit: Int): List<PodcastEpisode> {
+    private fun parseRssEpisodes(
+        feedUrl: String,
+        xml: ByteArray,
+        charset: String?,
+        limit: Int,
+    ): List<PodcastEpisode> {
         val factory = XmlPullParserFactory.newInstance().apply {
-            isNamespaceAware = false
+            isNamespaceAware = true
         }
         val parser = factory.newPullParser()
-        parser.setInput(StringReader(xml))
+        parser.setInput(ByteArrayInputStream(xml), charset)
 
         val episodes = mutableListOf<PodcastEpisode>()
         val seenIds = mutableSetOf<String>()
@@ -185,9 +155,14 @@ object PodcastCatalog {
             when (eventType) {
                 XmlPullParser.START_TAG -> {
                     val tag = parser.name?.lowercase(Locale.US).orEmpty()
-                    currentTag = tag
+                    val namespace = parser.namespace.orEmpty()
+                    currentTag = when {
+                        parser.isRssNamespace() -> "rss:$tag"
+                        namespace == ITUNES_NAMESPACE -> "itunes:$tag"
+                        else -> ""
+                    }
                     when {
-                        tag == "item" -> {
+                        parser.isRssTag("item") -> {
                             inItem = true
                             titleBuf.setLength(0)
                             guidBuf.setLength(0)
@@ -196,18 +171,18 @@ object PodcastCatalog {
                             audioUrl = ""
                             itemArtwork = null
                         }
-                        tag == "image" && !inItem -> {
+                        parser.isRssTag("image") && !inItem -> {
                             inChannelImage = true
                             channelImgUrlBuf.setLength(0)
                         }
-                        tag == "enclosure" && inItem -> {
+                        parser.isRssTag("enclosure") && inItem -> {
                             val encUrl = parser.getAttributeValue(null, "url")?.trim().orEmpty()
                             val encType = parser.getAttributeValue(null, "type")?.trim().orEmpty()
                             if (encUrl.isNotEmpty() && isAudioEnclosure(encUrl, encType)) {
                                 audioUrl = encUrl
                             }
                         }
-                        tag == "itunes:image" -> {
+                        namespace == ITUNES_NAMESPACE && tag == "image" -> {
                             val href = parser.getAttributeValue(null, "href")?.trim().orEmpty()
                             if (href.isNotEmpty()) {
                                 if (inItem) {
@@ -224,20 +199,19 @@ object PodcastCatalog {
                     if (text.isNotEmpty()) {
                         if (inItem) {
                             when (currentTag) {
-                                "title" -> titleBuf.append(text)
-                                "guid" -> guidBuf.append(text)
-                                "pubdate" -> pubDateBuf.append(text)
+                                "rss:title" -> titleBuf.append(text)
+                                "rss:guid" -> guidBuf.append(text)
+                                "rss:pubdate" -> pubDateBuf.append(text)
                                 "itunes:duration" -> durationBuf.append(text)
                             }
-                        } else if (inChannelImage && currentTag == "url" && channelArtwork == null) {
+                        } else if (inChannelImage && currentTag == "rss:url" && channelArtwork == null) {
                             channelImgUrlBuf.append(text)
                         }
                     }
                 }
                 XmlPullParser.END_TAG -> {
-                    val tag = parser.name?.lowercase(Locale.US).orEmpty()
                     when {
-                        tag == "item" && inItem -> {
+                        parser.isRssTag("item") && inItem -> {
                             if (audioUrl.isNotEmpty()) {
                                 val id = guidBuf.toString().trim().ifBlank { audioUrl }
                                 if (seenIds.add(id)) {
@@ -257,7 +231,7 @@ object PodcastCatalog {
                             }
                             inItem = false
                         }
-                        tag == "image" && inChannelImage -> {
+                        parser.isRssTag("image") && inChannelImage -> {
                             val imgUrl = channelImgUrlBuf.toString().trim()
                             if (imgUrl.isNotEmpty() && channelArtwork == null) {
                                 channelArtwork = imgUrl
@@ -280,19 +254,33 @@ object PodcastCatalog {
         return AUDIO_EXTENSIONS.any { path.endsWith(it) }
     }
 
-    private fun parseDurationMs(raw: String): Long {
+    private fun XmlPullParser.isRssNamespace(): Boolean =
+        namespace.isNullOrEmpty() || namespace == RSS_NAMESPACE
+
+    private fun XmlPullParser.isRssTag(localName: String): Boolean =
+        isRssNamespace() && name.equals(localName, ignoreCase = true)
+
+    internal fun parseDurationMs(raw: String): Long {
         val text = raw.trim()
         if (text.isEmpty()) return 0L
         return if (text.contains(':')) {
-            val parts = text.split(':').mapNotNull { it.trim().toDoubleOrNull() }
-            when (parts.size) {
-                3 -> ((parts[0] * 3600) + (parts[1] * 60) + parts[2]).toLong() * 1000L
-                2 -> ((parts[0] * 60) + parts[1]).toLong() * 1000L
-                1 -> (parts[0] * 1000.0).toLong()
-                else -> 0L
-            }.coerceAtLeast(0L)
+            val components = text.split(':')
+            if (components.size !in 2..3) return 0L
+            val parts = components.map { component ->
+                component.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 }
+                    ?: return 0L
+            }
+            val seconds = if (parts.size == 3) {
+                parts[0] * 3600 + parts[1] * 60 + parts[2]
+            } else {
+                parts[0] * 60 + parts[1]
+            }
+            seconds.toLong().coerceAtLeast(0L) * 1000L
         } else {
-            text.toDoubleOrNull()?.let { (it * 1000.0).toLong().coerceAtLeast(0L) } ?: 0L
+            text.toDoubleOrNull()
+                ?.takeIf { it.isFinite() && it >= 0.0 }
+                ?.let { (it * 1000.0).toLong().coerceAtLeast(0L) }
+                ?: 0L
         }
     }
 
@@ -319,7 +307,84 @@ object PodcastCatalog {
     private fun encodePath(path: String): String =
         path.split('/').joinToString("/") { encodePathSegment(it) }
 
-    private fun httpGet(urlString: String): String? {
+    private data class HttpResponse(val body: ByteArray, val contentType: String?)
+
+    private fun responseBody(response: HttpResponse?): String {
+        val body = response?.body ?: throw IOException("Request failed")
+        return String(body, Charsets.UTF_8)
+    }
+
+    private fun httpCharset(contentType: String?): String? {
+        val charsetName = contentType
+            ?.split(';')
+            ?.drop(1)
+            ?.firstOrNull { it.substringBefore('=').trim().equals("charset", ignoreCase = true) }
+            ?.substringAfter('=', "")
+            ?.trim()
+            ?.trim('"', '\'')
+            ?.takeIf(String::isNotEmpty)
+            ?: return null
+        return runCatching { Charset.forName(charsetName).name() }.getOrNull()
+    }
+
+    private data class RawChapter(
+        val order: Int,
+        val sourceName: String,
+        val extension: String,
+        val episode: PodcastEpisode,
+    )
+
+    internal fun parseAudiobookFiles(
+        identifier: String,
+        encodedId: String,
+        files: JSONArray,
+    ): List<PodcastEpisode> {
+        val artworkUrl = "$ARCHIVE_BASE_URL/services/img/$encodedId"
+        val chapters = buildList {
+            for (i in 0 until files.length()) {
+                val obj = files.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim()
+                val extension = AUDIO_EXTENSIONS.firstOrNull { name.endsWith(it, ignoreCase = true) }
+                    ?: continue
+                val sourceName = name.substringBeforeLast('.')
+                val sourceKey = sourceName.lowercase(Locale.US)
+                val title = obj.optString("title").trim().ifBlank {
+                    sourceName.substringAfterLast('/').replace('_', ' ').trim()
+                }
+                val audioUrl = "$ARCHIVE_BASE_URL/download/$encodedId/${encodePath(name)}"
+                add(
+                    RawChapter(
+                        order = parseTrackOrder(obj.optString("track")),
+                        sourceName = sourceName,
+                        extension = extension,
+                        episode = PodcastEpisode(
+                            id = "$identifier:$sourceKey",
+                            showId = identifier,
+                            title = title.ifBlank { sourceName },
+                            audioUrl = audioUrl,
+                            durationMs = parseDurationMs(obj.optString("length")),
+                            artworkUrl = artworkUrl,
+                        ),
+                    ),
+                )
+            }
+        }
+        return chapters
+            .groupBy { it.episode.id }
+            .values
+            .map { variants ->
+                variants.minWith(
+                    compareBy<RawChapter>(
+                        { if (it.extension == ".mp3") 0 else AUDIO_EXTENSIONS.indexOf(it.extension) + 1 },
+                        { it.sourceName },
+                    ),
+                )
+            }
+            .sortedWith(compareBy<RawChapter>({ it.order }, { it.sourceName }))
+            .map { it.episode }
+    }
+
+    private fun httpGet(urlString: String): HttpResponse? {
         val conn = runCatching {
             (URL(urlString).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -331,7 +396,8 @@ object PodcastCatalog {
         }.getOrNull() ?: return null
         return try {
             if (conn.responseCode in 200..299) {
-                conn.inputStream.bufferedReader().use { it.readText() }
+                val body = conn.inputStream.use { it.readBytes() }
+                HttpResponse(body, conn.getHeaderField("Content-Type"))
             } else {
                 null
             }

@@ -98,3 +98,9 @@ All 4 read-only audit workers completed:
 ### 2026-12-30 16:40 +06:00 — Gradle retry update (`gradle-ci-scout`)
 - Build attempted with Java `25.0.5.1`, which failed with `java.lang.IllegalArgumentException: 25.0.5.1` (Kotlin/Gradle version in this repo requires JDK 17 or 21).
 - No JDK 17/21 was found in the default sandbox paths (`/home/asifrahmanabir/.jdks`, `/usr/lib/jvm`, `/opt/java`).
+
+### 2026-12-30 16:57 +06:00 — coordinator (GitHub Actions Mobile + TV Release)
+- Updated `.github/workflows/auto-release-apk.yml` to build both `:app:assembleProdRelease` and `:tv:assembleProdRelease` on JDK 17 with NDK `27.0.12077973` and C++ caches.
+- Triggers automatically on `release` (`published`), `push` tags (`v*`), and `workflow_dispatch`.
+- Configures release signing automatically when `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_PASSWORD`, and `RELEASE_KEY_ALIAS` secrets exist (verifying both mobile and TV APKs with `apksigner`), and falls back to clearly named `-unsigned.apk` assets if secrets are missing.
+- Generates `SHA256SUMS.txt`, uploads all assets as workflow artifacts, and publishes/attaches them automatically to the GitHub Release via `softprops/action-gh-release@v2`.

@@ -193,12 +193,6 @@ fun TvApp(
     }
 
     val openPlayerRequested by PlayerDeepLink.pending.collectAsState()
-    LaunchedEffect(openPlayerRequested, isRunningSetup) {
-        if (openPlayerRequested && !isRunningSetup) {
-            isNowPlayingOpen = true
-            PlayerDeepLink.handled()
-        }
-    }
 
     val appContext = LocalContext.current.applicationContext
     LaunchedEffect(Unit) {
@@ -234,6 +228,7 @@ fun TvApp(
                         mediaController = mediaController,
                         playerState = playerState,
                         covered = isNowPlayingOpen,
+                        openPlayerRequested = openPlayerRequested,
                         onOpenNowPlaying = { isNowPlayingOpen = true },
                         onCloseNowPlaying = { isNowPlayingOpen = false },
                         onOpenAccount = {
@@ -314,6 +309,7 @@ private fun TvMainShell(
     mediaController: MediaController?,
     playerState: PlayerState,
     covered: Boolean,
+    openPlayerRequested: Boolean,
     onOpenNowPlaying: () -> Unit,
     onCloseNowPlaying: () -> Unit,
     onOpenAccount: () -> Unit,
@@ -325,6 +321,12 @@ private fun TvMainShell(
     val openNowPlaying: () -> Unit = {
         focusBeforePlayer = chrome.lastFocused
         onOpenNowPlaying()
+    }
+    LaunchedEffect(openPlayerRequested) {
+        if (openPlayerRequested) {
+            openNowPlaying()
+            PlayerDeepLink.handled()
+        }
     }
     val stateHolder = rememberSaveableStateHolder()
     var destination by remember { mutableStateOf(TvDestination.HOME) }

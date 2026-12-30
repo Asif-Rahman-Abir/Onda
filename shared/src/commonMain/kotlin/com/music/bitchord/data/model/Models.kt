@@ -687,6 +687,10 @@ data class LibraryPage(
      */
     val likedContinuation: String? = null,
 ) {
+    /** Number of saved artists, as reported by the library's Artists feed. */
+    val favoriteArtistCount: Int
+        get() = shelves.firstOrNull { it.title == "Artists" }?.items?.size ?: 0
+
     val isEmpty: Boolean
         get() = likedSongs.isEmpty() && librarySongs.isEmpty() && shelves.isEmpty()
 }
