@@ -149,6 +149,7 @@ fun ListenTogetherScreen(
     val state by ListenTogether.state.collectAsStateWithLifecycle()
     val customServer by ListenTogether.customServerUrl.collectAsStateWithLifecycle()
     val connectionState by ListenTogether.serverConnectionState.collectAsStateWithLifecycle()
+    val serverStatus by ListenTogether.serverStatus.collectAsStateWithLifecycle()
     val activity by ListenTogether.activity.collectAsStateWithLifecycle()
 
     var codeInput by remember(inviteCode) { mutableStateOf(inviteCode.orEmpty()) }
@@ -477,6 +478,11 @@ fun ListenTogetherScreen(
             .padding(contentPadding),
     ) {
         SettingsPageTitle(stringResource(R.string.listen_together))
+
+        ServerHealthRow(
+            status = serverStatus,
+            onRecheck = { ListenTogether.refreshServerHealth(showChecking = true) },
+        )
 
         if (!signedIn) {
             SettingsGroup(footer = stringResource(R.string.listen_together_sign_in_footer), topSpacing = 0.dp) {

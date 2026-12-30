@@ -1,5 +1,7 @@
 package com.music.bitchord.ui.tv
 
+import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -59,9 +61,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.media3.session.MediaController
 import com.music.bitchord.R
+import com.music.bitchord.data.LocalMediaRepository
+import com.music.bitchord.data.YtMusicRepository
 import com.music.bitchord.data.model.BrowseType
+import com.music.bitchord.data.model.SearchFilter
+import com.music.bitchord.data.model.SearchResult
 import com.music.bitchord.data.settings.TvSettings
+import com.music.bitchord.playback.LinkRequest
+import com.music.bitchord.playback.MusicLink
+import com.music.bitchord.playback.PlayerDeepLink
 import com.music.bitchord.playback.PlayerState
+import com.music.bitchord.playback.playSongs
 import com.music.bitchord.ui.MainViewModel
 import com.music.bitchord.ui.tv.components.LocalTvChrome
 import com.music.bitchord.ui.tv.components.TvArtwork
@@ -82,6 +92,7 @@ import com.music.bitchord.ui.tv.screens.TvSearchScreen
 import com.music.bitchord.ui.tv.screens.TvSettingsScreen
 import com.music.bitchord.ui.tv.theme.TvGlass
 import com.music.bitchord.ui.tv.theme.TvThemeColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /** The tabs of the top bar. Now Playing is a tab too, but it opens the player rather than a page. */
@@ -181,6 +192,14 @@ fun TvApp(
         }
     }
 
+    val openPlayerRequested by PlayerDeepLink.pending.collectAsState()
+    LaunchedEffect(openPlayerRequested, isRunningSetup) {
+        if (openPlayerRequested && !isRunningSetup) {
+            isNowPlayingOpen = true
+            PlayerDeepLink.handled()
+        }
+    }
+
     val appContext = LocalContext.current.applicationContext
     LaunchedEffect(Unit) {
         com.music.bitchord.data.TvUsbMusic.ensureInitialized(appContext)
@@ -216,6 +235,7 @@ fun TvApp(
                         playerState = playerState,
                         covered = isNowPlayingOpen,
                         onOpenNowPlaying = { isNowPlayingOpen = true },
+                        onCloseNowPlaying = { isNowPlayingOpen = false },
                         onOpenAccount = {
                             sessionAuthenticated = false
                             showAccountDialog = true
@@ -295,6 +315,7 @@ private fun TvMainShell(
     playerState: PlayerState,
     covered: Boolean,
     onOpenNowPlaying: () -> Unit,
+    onCloseNowPlaying: () -> Unit,
     onOpenAccount: () -> Unit,
     onRunSetupAgain: () -> Unit,
 ) {
@@ -345,6 +366,70 @@ private fun TvMainShell(
     val openDetail: TvOpenDetail = { browseId, title, subtitle, thumb, type ->
         returnFocus.add(chrome.lastFocused)
         detailStack.add(TvDetailRoute(browseId, title, subtitle, thumb, type))
+    }
+
+    val context = LocalContext.current
+    val linkRequest by MusicLink.pending.collectAsState()
+    LaunchedEffect(linkRequest, mediaController) {
+        val request = linkRequest ?: return@LaunchedEffect
+        val session = mediaController ?: return@LaunchedEffect
+        try {
+            when (request) {
+                is LinkRequest.Track -> {
+                    val song = YtMusicRepository.trackLinks(request.videoId).getOrNull()
+                    if (song == null) {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.couldnt_open_link),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        session.playSongs(listOf(song), 0)
+                        openNowPlaying()
+                    }
+                }
+                is LinkRequest.Page -> {
+                    onCloseNowPlaying()
+                    detailStack.clear()
+                    returnFocus.clear()
+                    viewModel.clearDetail()
+                    openDetail(request.browseId, "", "", null, BrowseType.OTHER)
+                }
+                is LinkRequest.Search -> {
+                    val top = if (!request.play) null else {
+                        YtMusicRepository.search(request.query, SearchFilter.SONGS).getOrNull()
+                            ?.filterIsInstance<SearchResult.Track>()
+                            ?.firstOrNull()
+                            ?.song
+                    }
+                    if (top != null) {
+                        session.playSongs(listOf(top), 0)
+                        openNowPlaying()
+                    } else {
+                        onCloseNowPlaying()
+                        select(TvDestination.SEARCH)
+                        viewModel.searchFor(request.query)
+                    }
+                }
+                LinkRequest.Resume -> if (session.mediaItemCount > 0) session.play()
+                is LinkRequest.LocalFile -> {
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            request.uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                        )
+                    }
+                    val song = LocalMediaRepository.songFromUri(context, request.uri)
+                    session.playSongs(listOf(song), 0)
+                    openNowPlaying()
+                }
+            }
+            MusicLink.handled(request)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            MusicLink.handled(request)
+        }
     }
     val activeDetail = detailStack.lastOrNull()
     val contentFocus = remember { FocusRequester() }

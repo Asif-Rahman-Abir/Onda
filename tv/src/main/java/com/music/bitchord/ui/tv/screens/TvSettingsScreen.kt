@@ -58,6 +58,7 @@ import com.music.bitchord.ui.tv.components.TvChromePinned
 import com.music.bitchord.ui.tv.components.TvListHeader
 import com.music.bitchord.ui.tv.components.TvListRow
 import com.music.bitchord.ui.tv.dialogs.TvAboutDialog
+import com.music.bitchord.ui.tv.dialogs.TvDiscordDialog
 import com.music.bitchord.ui.tv.dialogs.TvEqualizerDialog
 import com.music.bitchord.ui.tv.dialogs.TvLyricsSourcesDialog
 import com.music.bitchord.ui.tv.dialogs.TvPlayerLayoutDialog
@@ -75,8 +76,7 @@ import com.music.bitchord.ui.tv.theme.TvDimensions
 import com.music.bitchord.ui.tv.theme.TvGlass
 import com.music.bitchord.ui.tv.theme.TvType
 
-// Discord Rich Presence is hidden on TV for now; TvDiscordDialog is kept for when it returns.
-private enum class SettingsSheet { Theme, RefreshRate, Equalizer, ReplayGain, PlayerLayout, Scrobbling, LyricsSources, Update, About }
+private enum class SettingsSheet { Theme, RefreshRate, Equalizer, ReplayGain, PlayerLayout, Discord, Scrobbling, LyricsSources, Update, About }
 
 private const val DefaultBlurb = "Playback, sound and display preferences for ReChord on this TV."
 
@@ -127,6 +127,7 @@ fun TvSettingsScreen(
     val refreshRate by TvRefreshRateController.preference.collectAsState()
     val reduceMotion by AppSettings.reduceAnimation.collectAsState()
     val reduceTransparency by AppSettings.reduceDynamicBlur.collectAsState()
+    val discordRpcEnabled by AppSettings.discordRpcEnabled.collectAsState()
 
     var blurb by remember { mutableStateOf(DefaultBlurb) }
     var sheet by remember { mutableStateOf<SettingsSheet?>(null) }
@@ -453,6 +454,14 @@ fun TvSettingsScreen(
             item { TvListHeader("Connections") }
             item {
                 TvListRow(
+                    title = "Discord Rich Presence",
+                    value = onOff(discordRpcEnabled),
+                    onFocused = { blurb = "Show what you're listening to in your Discord status." },
+                    onClick = { sheet = SettingsSheet.Discord },
+                )
+            }
+            item {
+                TvListRow(
                     title = "Scrobbling",
                     onFocused = { blurb = "ListenBrainz." },
                     onClick = { sheet = SettingsSheet.Scrobbling },
@@ -494,6 +503,7 @@ fun TvSettingsScreen(
         SettingsSheet.Equalizer -> TvEqualizerDialog(onDismiss = { sheet = null })
         SettingsSheet.ReplayGain -> TvReplayGainDialog(onDismiss = { sheet = null })
         SettingsSheet.PlayerLayout -> TvPlayerLayoutDialog(onDismiss = { sheet = null })
+        SettingsSheet.Discord -> TvDiscordDialog(onDismiss = { sheet = null })
         SettingsSheet.Scrobbling -> TvScrobbleDialog(onDismiss = { sheet = null })
         SettingsSheet.LyricsSources -> TvLyricsSourcesDialog(onDismiss = { sheet = null })
         SettingsSheet.Update -> update?.let { TvUpdateDialog(update = it, onDismiss = { sheet = null }) }

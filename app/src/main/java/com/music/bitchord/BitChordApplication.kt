@@ -195,6 +195,7 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         com.music.bitchord.playback.PartyPersonalQueueStash.init(this)
         OriginalVersion.init(this)
         SpotifyToken.init(this)
+        com.music.bitchord.data.flow.FlowStore.init(this)
         com.music.bitchord.data.presence.AndroidPresence.install(this)
         val versionUpdated = AppSettings.consumeVersionUpdate(BuildConfig.VERSION_CODE)
         // Join the 3 parallel critical workers so playback/resolution/offline

@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -419,40 +420,144 @@ private fun AppRoutePage(
         )
         pageRoute == AppRoute.Flow -> {
             val flowListState = androidx.compose.foundation.lazy.rememberLazyListState()
-            val flowStatus = remember {
-                com.music.bitchord.data.flow.FlowStatus(
-                    unlocked = false,
-                    favTrackCount = 0,
-                    favArtistCount = 0,
+            val flowTracksState by com.music.bitchord.data.flow.FlowController.tracksState.collectAsStateWithLifecycle()
+            val flowMood by com.music.bitchord.data.flow.FlowController.mood.collectAsStateWithLifecycle()
+            val flowTuner by com.music.bitchord.data.flow.FlowController.tuner.collectAsStateWithLifecycle()
+            val flowStatus by com.music.bitchord.data.flow.FlowController.status.collectAsStateWithLifecycle()
+            val flowBannedIds by com.music.bitchord.data.flow.FlowController.bannedIds.collectAsStateWithLifecycle()
+            val flowIsGrowing by com.music.bitchord.data.flow.FlowController.isGrowing.collectAsStateWithLifecycle()
+            val flowRebuilding by com.music.bitchord.data.flow.FlowController.rebuilding.collectAsStateWithLifecycle()
+            val libraryState by viewModel.library.collectAsStateWithLifecycle()
+            val historyState by viewModel.history.collectAsStateWithLifecycle()
+            val homeState by viewModel.home.collectAsStateWithLifecycle()
+            val likeStatuses by viewModel.likeStatuses.collectAsStateWithLifecycle()
+
+            var showFlowSave by remember { mutableStateOf(false) }
+            var flowSaved by remember { mutableStateOf(false) }
+            val favSongs = (libraryState as? UiState.Success)?.data?.likedSongs.orEmpty()
+            val historySongs = (historyState as? UiState.Success)?.data.orEmpty()
+            val quickPickSongs = remember(homeState) {
+                (homeState as? UiState.Success)?.data
+                    ?.filter { HomeSections.key(it) == HomeSections.QUICK_PICKS }
+                    ?.flatMap { shelf -> shelf.items.mapNotNull(actions::shelfSong) }
+                    .orEmpty()
+            }
+            val seedPool = remember(favSongs, historySongs, quickPickSongs) {
+                com.music.bitchord.data.flow.FlowEngine.SeedPool(
+                    favorites = favSongs,
+                    history = historySongs,
+                    quickPicks = quickPickSongs,
                 )
             }
+            val genreOf: (String) -> List<String> = remember {
+                { artist -> com.music.bitchord.data.stats.ArtistFacts.genresFor(artist) }
+            }
+            LaunchedEffect(seedPool) {
+                com.music.bitchord.data.flow.FlowController.loadOrBuild(
+                    pool = seedPool,
+                    likeStatuses = likeStatuses,
+                    genreOf = genreOf,
+                )
+            }
+            val flowLabel = stringResource(R.string.flow)
+            val flowSongs = (flowTracksState as? UiState.Success)?.data.orEmpty()
+            val currentLiked = player.song?.let {
+                likeStatuses[it.videoId] == com.music.bitchord.data.model.LikeStatus.LIKE
+            } ?: false
+
             com.music.bitchord.ui.screens.FlowScreen(
-                tracksState = com.music.bitchord.data.model.UiState.Success(emptyList()),
-                mood = com.music.bitchord.data.flow.FlowMood.FLOW,
-                tuner = com.music.bitchord.data.flow.FlowTuner(),
+                tracksState = flowTracksState,
+                mood = flowMood,
+                tuner = flowTuner,
                 status = flowStatus,
-                bannedIds = emptySet(),
-                isSaved = false,
-                isGrowing = false,
-                rebuilding = false,
+                bannedIds = flowBannedIds,
+                isSaved = flowSaved,
+                isGrowing = flowIsGrowing,
+                rebuilding = flowRebuilding,
                 listState = flowListState,
-                onPlay = {},
-                onShuffle = {},
-                onSave = {},
-                onNewMix = {},
-                onToggleLike = {},
-                currentLiked = false,
-                onApply = { _, _, _, _ -> },
-                onUnban = {},
-                onBan = {},
-                onSongClick = { _, _ -> },
-                onSongLongPress = {},
-                onRetry = {},
+                onPlay = {
+                    if (flowSongs.isNotEmpty()) {
+                        actions.play(flowSongs, 0)
+                    }
+                },
+                onShuffle = {
+                    if (flowSongs.isNotEmpty()) {
+                        actions.play(flowSongs.shuffled(), 0)
+                    }
+                },
+                onSave = {
+                    if (flowSongs.isNotEmpty()) showFlowSave = true
+                },
+                onNewMix = {
+                    flowSaved = false
+                    com.music.bitchord.data.flow.FlowController.loadOrBuild(
+                        pool = seedPool,
+                        likeStatuses = likeStatuses,
+                        genreOf = genreOf,
+                        forceRebuild = true,
+                    )
+                },
+                onToggleLike = {
+                    player.song?.let { viewModel.toggleLike(it.videoId, it) }
+                },
+                currentLiked = currentLiked,
+                onApply = { mood, discovery, memory, excluded ->
+                    flowSaved = false
+                    com.music.bitchord.data.flow.FlowController.apply(
+                        mood = mood,
+                        discovery = discovery,
+                        memory = memory,
+                        excludedGenres = excluded,
+                        pool = seedPool,
+                        likeStatuses = likeStatuses,
+                        genreOf = genreOf,
+                    )
+                },
+                onUnban = com.music.bitchord.data.flow.FlowController::unban,
+                onBan = com.music.bitchord.data.flow.FlowController::ban,
+                onSongClick = { songs, index -> actions.play(songs, index) },
+                onSongLongPress = { song -> shell.openSongMenu(song) },
+                onRetry = {
+                    com.music.bitchord.data.flow.FlowController.loadOrBuild(
+                        pool = seedPool,
+                        likeStatuses = likeStatuses,
+                        genreOf = genreOf,
+                        forceRebuild = true,
+                    )
+                },
                 contentPadding = listPadding,
+                currentSong = player.song,
+                isPlaying = player.isPlaying,
             )
+            if (showFlowSave) {
+                com.music.bitchord.ui.screens.FlowSaveDialog(
+                    initial = "$flowLabel — ${flowMood.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                    onDismiss = { showFlowSave = false },
+                    onConfirm = { name ->
+                        showFlowSave = false
+                        viewModel.createPlaylistWithVideoIds(
+                            title = name,
+                            privacy = com.music.bitchord.data.model.PlaylistPrivacy.PRIVATE,
+                            videoIds = flowSongs.map { it.videoId },
+                            songs = flowSongs,
+                            onResult = { _, _, _ -> flowSaved = true },
+                        )
+                    },
+                )
+            }
         }
         pageRoute == AppRoute.Podcasts -> com.music.bitchord.ui.screens.PodcastsScreen(
             contentPadding = listPadding,
+            onPlayEpisode = { title, author, audioUrl, artworkUrl ->
+                val episodeSong = Song(
+                    videoId = audioUrl,
+                    title = title,
+                    artist = author,
+                    thumbnailUrl = artworkUrl,
+                    localUri = audioUrl,
+                )
+                actions.play(listOf(episodeSong), 0)
+            },
         )
         pageRoute == AppRoute.Replay -> ReplayScreen(
             state = replay,
@@ -977,6 +1082,14 @@ private fun HomeTabContent(
         onRadioClick = {
             navigator.push(AppRoute.Radio)
             viewModel.onMixesShown()
+        },
+        flowTitle = stringResource(R.string.flow),
+        onFlowClick = {
+            navigator.push(AppRoute.Flow)
+        },
+        podcastsTitle = stringResource(R.string.podcasts),
+        onPodcastsClick = {
+            navigator.push(AppRoute.Podcasts)
         },
         artworkMotion = artworkMotion,
         replayYear = replayYearBadge,

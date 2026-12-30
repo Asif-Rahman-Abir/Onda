@@ -177,6 +177,12 @@ fun HomeScreen(
     /** Compact Radio shortcut row directly below Explore (null hides it). */
     radioTitle: String = "",
     onRadioClick: (() -> Unit)? = null,
+    /** Compact Flow shortcut row below Radio (null hides it). */
+    flowTitle: String = "",
+    onFlowClick: (() -> Unit)? = null,
+    /** Compact Podcasts shortcut row below Flow (null hides it). */
+    podcastsTitle: String = "",
+    onPodcastsClick: (() -> Unit)? = null,
     /** Whether the Top Picks and mood artwork may animate — see [LocalArtworkMotion]. */
     artworkMotion: Boolean = true,
     homeSections: Map<String, Boolean> = emptyMap(),
@@ -382,6 +388,10 @@ fun HomeScreen(
                         onExploreClick = onExploreClick?.takeIf { HomeSections.visible(HomeSections.EXPLORE, homeSections) },
                         radioTitle = radioTitle,
                         onRadioClick = onRadioClick?.takeIf { HomeSections.visible(HomeSections.RADIO, homeSections) },
+                        flowTitle = flowTitle,
+                        onFlowClick = onFlowClick,
+                        podcastsTitle = podcastsTitle,
+                        onPodcastsClick = onPodcastsClick,
                         onItemClick = onItemClick,
                         onItemLongPress = onItemLongPress,
                         currentSong = currentSong,
@@ -433,6 +443,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     onExploreClick: (() -> Unit)? = null,
     radioTitle: String = "",
     onRadioClick: (() -> Unit)? = null,
+    flowTitle: String = "",
+    onFlowClick: (() -> Unit)? = null,
+    podcastsTitle: String = "",
+    onPodcastsClick: (() -> Unit)? = null,
 ) {
     val explorePosition = shelves.indexOfFirst {
         HomeSections.key(it) != HomeSections.RECENTS && !it.title.equals(RECENTS_TITLE, ignoreCase = true)
@@ -442,7 +456,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
     }.takeIf { it >= 0 } ?: shelves.size
     val showExplore = onExploreClick != null && exploreTitle.isNotBlank()
     val showRadio = onRadioClick != null && radioTitle.isNotBlank()
-    val showShortcuts = showExplore || showRadio
+    val showFlow = onFlowClick != null && flowTitle.isNotBlank()
+    val showPodcasts = onPodcastsClick != null && podcastsTitle.isNotBlank()
+    val showShortcuts = showExplore || showRadio || showFlow || showPodcasts
     shelves.forEachIndexed { index, shelf ->
         if (index == explorePosition && showShortcuts) {
             item(key = "home-shortcuts") {
@@ -451,6 +467,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
                     onExploreClick = onExploreClick.takeIf { showExplore },
                     radioTitle = radioTitle.takeIf { showRadio },
                     onRadioClick = onRadioClick.takeIf { showRadio },
+                    flowTitle = flowTitle.takeIf { showFlow },
+                    onFlowClick = onFlowClick.takeIf { showFlow },
+                    podcastsTitle = podcastsTitle.takeIf { showPodcasts },
+                    onPodcastsClick = onPodcastsClick.takeIf { showPodcasts },
                 )
             }
         }
@@ -490,6 +510,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemsIndexedShelves(
                 onExploreClick = onExploreClick.takeIf { showExplore },
                 radioTitle = radioTitle.takeIf { showRadio },
                 onRadioClick = onRadioClick.takeIf { showRadio },
+                flowTitle = flowTitle.takeIf { showFlow },
+                onFlowClick = onFlowClick.takeIf { showFlow },
+                podcastsTitle = podcastsTitle.takeIf { showPodcasts },
+                onPodcastsClick = onPodcastsClick.takeIf { showPodcasts },
             )
         }
     }
@@ -505,35 +529,44 @@ private fun HomeShortcutsBlock(
     onExploreClick: (() -> Unit)?,
     radioTitle: String?,
     onRadioClick: (() -> Unit)?,
+    flowTitle: String?,
+    onFlowClick: (() -> Unit)?,
+    podcastsTitle: String?,
+    onPodcastsClick: (() -> Unit)?,
 ) {
-    val hasExplore = exploreTitle != null && onExploreClick != null
-    val hasRadio = radioTitle != null && onRadioClick != null
-    if (!hasExplore && !hasRadio) return
+    val rows = buildList {
+        if (exploreTitle != null && onExploreClick != null) {
+            add(Triple(BitChordIcons.TabExplore, exploreTitle, onExploreClick))
+        }
+        if (radioTitle != null && onRadioClick != null) {
+            add(Triple(BitChordIcons.TabRadio, radioTitle, onRadioClick))
+        }
+        if (flowTitle != null && onFlowClick != null) {
+            add(Triple(BitChordIcons.Infinity, flowTitle, onFlowClick))
+        }
+        if (podcastsTitle != null && onPodcastsClick != null) {
+            add(Triple(BitChordIcons.Library, podcastsTitle, onPodcastsClick))
+        }
+    }
+    if (rows.isEmpty()) return
     Column(Modifier.padding(top = 4.dp, bottom = 18.dp)) {
         HorizontalDivider(
             modifier = Modifier.padding(horizontal = PAGE_GUTTER),
             thickness = 0.5.dp,
             color = MaterialTheme.colorScheme.outline,
         )
-        if (hasExplore) {
+        rows.forEachIndexed { index, (icon, title, onClick) ->
+            if (index > 0) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = PAGE_GUTTER + 24.dp + 16.dp, end = PAGE_GUTTER),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
             HomeShortcutRow(
-                icon = BitChordIcons.TabExplore,
-                title = exploreTitle,
-                onClick = onExploreClick,
-            )
-        }
-        if (hasExplore && hasRadio) {
-            HorizontalDivider(
-                modifier = Modifier.padding(start = PAGE_GUTTER + 24.dp + 16.dp, end = PAGE_GUTTER),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-        if (hasRadio) {
-            HomeShortcutRow(
-                icon = BitChordIcons.TabRadio,
-                title = radioTitle,
-                onClick = onRadioClick,
+                icon = icon,
+                title = title,
+                onClick = onClick,
             )
         }
         HorizontalDivider(
